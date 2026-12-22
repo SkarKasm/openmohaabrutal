@@ -39,6 +39,7 @@ around any renderer restart.
 #include "vr_common.h"
 #include "../qcommon/qcommon.h"
 #include "../client/client.h"
+#ifdef __ANDROID__
 #include "../sys/sys_android.h"
 
 #include <dlfcn.h>
@@ -52,6 +53,17 @@ around any renderer restart.
 #define XR_USE_GRAPHICS_API_OPENGL_ES
 
 #include <jni.h>
+
+#define VR_XR_SWAPCHAIN_IMAGE_TYPE XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_ES_KHR
+typedef struct XrSwapchainImageOpenGLESKHR vrSwapchainImage_t;
+#define VR_GLSL_VERSION "#version 300 es\n"
+#elif defined(_WIN32)
+// PCVR: desktop OpenGL through the renderer's WGL context
+#include "vr_gl_desktop.h"
+#else
+#error "The VR layer has a backend for Android and Windows only"
+#endif
+
 #include <openxr/openxr.h>
 #include <openxr/openxr_platform.h>
 
@@ -65,6 +77,88 @@ around any renderer restart.
 // here rather than by including the renderer's headers, which would pull the
 // whole of tr_local into a file that has no business seeing it.
 qboolean GLimp_MakeCurrent(void);
+
+#ifndef __ANDROID__
+/*
+==================
+Desktop GL entry points (PCVR)
+
+Loaded from the renderer's context through SDL, which on Windows asks
+wglGetProcAddress and falls back to opengl32.dll's own exports for GL 1.1.
+==================
+*/
+vrDesktopGL_t vrgl;
+
+qboolean VR_DesktopLoadGL(void)
+{
+	static qboolean loaded;
+	qboolean        ok = qtrue;
+
+	if (loaded) {
+		return qtrue;
+	}
+
+#define VR_GL_LOAD(name, ret, args) \
+	vrgl.name = (vrgl_##name##_t)SDL_GL_GetProcAddress("gl" #name); \
+	if (!vrgl.name) { \
+		Com_Printf("VR: missing gl" #name "\n"); \
+		ok = qfalse; \
+	}
+	VR_GL_FUNCS(VR_GL_LOAD)
+#undef VR_GL_LOAD
+
+#define VR_GL_LOAD_OPTIONAL(name, ret, args) \
+	vrgl.name = (vrgl_##name##_t)SDL_GL_GetProcAddress("gl" #name);
+	VR_GL_OPTIONAL_FUNCS(VR_GL_LOAD_OPTIONAL)
+#undef VR_GL_LOAD_OPTIONAL
+
+	loaded = ok;
+	return ok;
+}
+
+void VR_DesktopTexStorage2D(GLenum target, GLsizei levels, GLenum format, GLsizei width, GLsizei height)
+{
+	GLsizei level;
+
+	if (vrgl.TexStorage2D) {
+		vrgl.TexStorage2D(target, levels, format, width, height);
+		return;
+	}
+
+	// GL 3.x without ARB_texture_storage: mutable storage, one call per level
+	for (level = 0; level < levels && vrgl.TexImage2D; level++) {
+		vrgl.TexImage2D(target, level, format, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+		width = width > 1 ? width / 2 : 1;
+		height = height > 1 ? height / 2 : 1;
+	}
+}
+
+qboolean VR_DesktopGetWGL(HDC *dc, HGLRC *context)
+{
+	typedef HDC   (WINAPI *getDC_t)(void);
+	typedef HGLRC (WINAPI *getContext_t)(void);
+	// The client links no GL library; opengl32.dll is already loaded by the
+	// renderer, so this only finds it.
+	HMODULE      opengl = GetModuleHandleA("opengl32.dll");
+	getDC_t      getDC;
+	getContext_t getContext;
+
+	if (!opengl) {
+		return qfalse;
+	}
+
+	getDC = (getDC_t)(void *)GetProcAddress(opengl, "wglGetCurrentDC");
+	getContext = (getContext_t)(void *)GetProcAddress(opengl, "wglGetCurrentContext");
+
+	if (!getDC || !getContext) {
+		return qfalse;
+	}
+
+	*dc = getDC();
+	*context = getContext();
+	return *dc && *context;
+}
+#endif
 
 
 
@@ -350,7 +444,7 @@ typedef struct {
 	uint32_t        width;
 	uint32_t        height;
 	uint32_t        imageCount;
-	XrSwapchainImageOpenGLESKHR *images;
+	vrSwapchainImage_t *images;
 	GLuint         *depthBuffers;
 	GLuint         *frameBuffers;
 	uint32_t        acquiredIndex;
@@ -373,7 +467,9 @@ static struct {
 	// Something for the engine's GL context to be current against when the
 	// window has no surface, which in a headset is the ordinary case. See
 	// VR_CreateSession.
+#ifdef __ANDROID__
 	EGLSurface      eglTinySurface;
+#endif
 
 	uint32_t        eyeWidth;
 	uint32_t        eyeHeight;
@@ -758,6 +854,11 @@ other OpenXR call is made.
 */
 static qboolean VR_InitLoader(void)
 {
+#ifndef __ANDROID__
+	// The desktop loader needs no setup: it finds the active runtime itself
+	// (the registry key that SteamVR, the Oculus app or WMR sets)
+	return qtrue;
+#else
 	PFN_xrInitializeLoaderKHR   xrInitializeLoaderKHR = NULL;
 	XrLoaderInitInfoAndroidKHR  loaderInfo;
 
@@ -795,6 +896,7 @@ static qboolean VR_InitLoader(void)
 	}
 
 	return XR_CHECK(xrInitializeLoaderKHR((const XrLoaderInitInfoBaseHeaderKHR *)&loaderInfo));
+#endif
 }
 
 /*
@@ -962,7 +1064,9 @@ qboolean VR_Init(void)
 	uint32_t    extensionCount = 0;
 	qboolean    wantRefreshRate;
 
+#ifdef __ANDROID__
 	XrInstanceCreateInfoAndroidKHR androidInfo;
+#endif
 	XrInstanceCreateInfo           instanceInfo;
 	XrSystemGetInfo                systemInfo;
 	XrInstanceProperties           instanceProperties;
@@ -970,8 +1074,13 @@ qboolean VR_Init(void)
 	uint32_t                       viewCount = 0;
 	int                            i;
 
+#ifdef __ANDROID__
 	PFN_xrGetOpenGLESGraphicsRequirementsKHR pfnGetRequirements = NULL;
 	XrGraphicsRequirementsOpenGLESKHR        requirements;
+#else
+	PFN_xrGetOpenGLGraphicsRequirementsKHR   pfnGetRequirements = NULL;
+	XrGraphicsRequirementsOpenGLKHR          requirements;
+#endif
 
 	memset(&vr, 0, sizeof(vr));
 
@@ -1123,14 +1232,24 @@ qboolean VR_Init(void)
 		return qfalse;
 	}
 
+#ifdef __ANDROID__
 	extensions[extensionCount++] = XR_KHR_OPENGL_ES_ENABLE_EXTENSION_NAME;
 	extensions[extensionCount++] = XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME;
+#else
+	if (!VR_ExtensionSupported(XR_KHR_OPENGL_ENABLE_EXTENSION_NAME)) {
+		Com_Printf("OpenXR: the runtime has no OpenGL support (XR_KHR_opengl_enable); "
+			"running without VR\n");
+		return qfalse;
+	}
+	extensions[extensionCount++] = XR_KHR_OPENGL_ENABLE_EXTENSION_NAME;
+#endif
 
 	wantRefreshRate = VR_ExtensionSupported(XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME);
 	if (wantRefreshRate) {
 		extensions[extensionCount++] = XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME;
 	}
 
+#ifdef __ANDROID__
 	memset(&androidInfo, 0, sizeof(androidInfo));
 	androidInfo.type = XR_TYPE_INSTANCE_CREATE_INFO_ANDROID_KHR;
 	{
@@ -1141,10 +1260,13 @@ qboolean VR_Init(void)
 		androidInfo.applicationVM = vm;
 		androidInfo.applicationActivity = SDL_AndroidGetActivity();
 	}
+#endif
 
 	memset(&instanceInfo, 0, sizeof(instanceInfo));
 	instanceInfo.type = XR_TYPE_INSTANCE_CREATE_INFO;
+#ifdef __ANDROID__
 	instanceInfo.next = (const void *)&androidInfo;
+#endif
 	instanceInfo.applicationInfo.apiVersion = XR_API_VERSION_1_0;
 	Q_strncpyz(instanceInfo.applicationInfo.applicationName, "OpenMoHAA",
 		sizeof(instanceInfo.applicationInfo.applicationName));
@@ -1190,10 +1312,17 @@ qboolean VR_Init(void)
 
 	// Must be called before the session is created, even though the result is
 	// only advisory for us - the runtime treats skipping it as an error.
+#ifdef __ANDROID__
 	if (XR_CHECK(xrGetInstanceProcAddr(vr.instance, "xrGetOpenGLESGraphicsRequirementsKHR",
 			(PFN_xrVoidFunction *)&pfnGetRequirements)) && pfnGetRequirements) {
 		memset(&requirements, 0, sizeof(requirements));
 		requirements.type = XR_TYPE_GRAPHICS_REQUIREMENTS_OPENGL_ES_KHR;
+#else
+	if (XR_CHECK(xrGetInstanceProcAddr(vr.instance, "xrGetOpenGLGraphicsRequirementsKHR",
+			(PFN_xrVoidFunction *)&pfnGetRequirements)) && pfnGetRequirements) {
+		memset(&requirements, 0, sizeof(requirements));
+		requirements.type = XR_TYPE_GRAPHICS_REQUIREMENTS_OPENGL_KHR;
+#endif
 		XR_CHECK(pfnGetRequirements(vr.instance, vr.systemId, &requirements));
 	}
 
@@ -1384,6 +1513,15 @@ static void VR_InitMultisampling(void)
 		return;
 	}
 
+#ifndef __ANDROID__
+	// Multisampled render to texture is an ES (tiler) extension. Desktop GL
+	// would need a multisampled renderbuffer and a resolve blit per eye, which
+	// this layer does not do yet; supersampling with vr_renderScale works.
+	(void)extensionList;
+	(void)maxSamples;
+	Com_Printf("OpenXR: vr_msaa is not supported on PC yet, ignored\n");
+	return;
+#else
 	if (!extensionList || !strstr(extensionList, "GL_EXT_multisampled_render_to_texture")) {
 		Com_Printf("OpenXR: no GL_EXT_multisampled_render_to_texture, vr_samples ignored\n");
 		return;
@@ -1408,6 +1546,7 @@ static void VR_InitMultisampling(void)
 
 	vr.samples = want > maxSamples ? maxSamples : want;
 	Com_Printf("OpenXR: %dx MSAA, resolved in tile memory\n", vr.samples);
+#endif
 }
 
 /*
@@ -1501,7 +1640,7 @@ static qboolean VR_CreateSwapchain(vrSwapchain_t *swapchain, uint32_t width, uin
 	swapchain->images = Z_Malloc(swapchain->imageCount * sizeof(*swapchain->images));
 	for (i = 0; i < swapchain->imageCount; i++) {
 		memset(&swapchain->images[i], 0, sizeof(swapchain->images[i]));
-		swapchain->images[i].type = XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_ES_KHR;
+		swapchain->images[i].type = VR_XR_SWAPCHAIN_IMAGE_TYPE;
 	}
 
 	if (!XR_CHECK(xrEnumerateSwapchainImages(swapchain->handle, swapchain->imageCount,
@@ -1561,9 +1700,14 @@ VR_CreateSession
 */
 void VR_CreateSession(void)
 {
+#ifdef __ANDROID__
 	XrGraphicsBindingOpenGLESAndroidKHR binding;
+#else
+	XrGraphicsBindingOpenGLWin32KHR     binding;
+#endif
 	XrSessionCreateInfo                 createInfo;
 	XrReferenceSpaceCreateInfo          spaceInfo;
+#ifdef __ANDROID__
 	EGLDisplay                          display;
 	EGLContext                          context;
 	EGLint                              configId = 0;
@@ -1655,6 +1799,29 @@ void VR_CreateSession(void)
 	binding.display = display;
 	binding.config = config;
 	binding.context = context;
+
+#else
+	int i;
+
+	if (!vr.enabled || vr.session != XR_NULL_HANDLE) {
+		return;
+	}
+
+	// On Windows the window always has a surface, so the renderer's WGL
+	// context is current on this thread by now; the runtime wants both halves.
+	memset(&binding, 0, sizeof(binding));
+	binding.type = XR_TYPE_GRAPHICS_BINDING_OPENGL_WIN32_KHR;
+	if (!VR_DesktopGetWGL(&binding.hDC, &binding.hGLRC)) {
+		Com_Printf("OpenXR: no current WGL context; cannot create a session\n");
+		return;
+	}
+
+	if (!VR_DesktopLoadGL()) {
+		Com_Printf("OpenXR: the GL driver lacks what the VR layer needs (OpenGL 3.0); "
+			"cannot create a session\n");
+		return;
+	}
+#endif
 
 	memset(&createInfo, 0, sizeof(createInfo));
 	createInfo.type = XR_TYPE_SESSION_CREATE_INFO;
@@ -3719,6 +3886,7 @@ void VR_Shutdown(void)
 		vr.instance = XR_NULL_HANDLE;
 	}
 
+#ifdef __ANDROID__
 	if (vr.eglTinySurface != EGL_NO_SURFACE) {
 		EGLDisplay display = eglGetCurrentDisplay();
 
@@ -3732,6 +3900,7 @@ void VR_Shutdown(void)
 
 		vr.eglTinySurface = EGL_NO_SURFACE;
 	}
+#endif
 
 	vr.enabled = qfalse;
 }
@@ -4426,7 +4595,7 @@ would mean the renderer knowing about a mode it has no other reason to have.
 */
 
 static const char *beamVertexShader =
-	"#version 300 es\n"
+	VR_GLSL_VERSION
 	"layout(location = 0) in vec3 aPosition;\n"
 	"uniform mat4 uMvp;\n"
 	"void main() {\n"
@@ -4434,7 +4603,7 @@ static const char *beamVertexShader =
 	"}\n";
 
 static const char *beamFragmentShader =
-	"#version 300 es\n"
+	VR_GLSL_VERSION
 	"precision mediump float;\n"
 	"uniform vec4 uColor;\n"
 	"out vec4 fragColor;\n"
@@ -4459,7 +4628,7 @@ good enough stand-in for coverage, and it does not care which path drew what.
 */
 
 static const char *panelVertexShader =
-	"#version 300 es\n"
+	VR_GLSL_VERSION
 	"out vec2 vTexCoord;\n"
 	"void main() {\n"
 	// One oversized triangle rather than two, from the vertex index alone, so
@@ -4470,7 +4639,7 @@ static const char *panelVertexShader =
 	"}\n";
 
 static const char *panelFragmentShader =
-	"#version 300 es\n"
+	VR_GLSL_VERSION
 	"precision mediump float;\n"
 	"uniform sampler2D uTexture;\n"
 	// xy is the corner, zw the size, in texture coordinates.

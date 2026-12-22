@@ -49,3 +49,9 @@ elseif (NOT APPLE AND NOT ANDROID AND NOT WIN32)
     list(APPEND CLIENT_LIBRARIES rt)
     list(APPEND SERVER_LIBRARIES rt)
 endif()
+if(MINGW)
+    # Fold the MinGW runtime into each binary, so a cross compiled build runs
+    # without libgcc, libstdc++ and winpthread DLLs shipped beside it
+    add_link_options(-static-libgcc -static-libstdc++
+        -Wl,-Bstatic,--whole-archive -lwinpthread -Wl,--no-whole-archive,-Bdynamic)
+endif()

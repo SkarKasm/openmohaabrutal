@@ -31,6 +31,11 @@ if(ANDROID)
     set_target_properties(openxr_loader PROPERTIES PREFIX ${ANDROID_APK_LIBRARY_PREFIX})
 endif()
 
+if(WIN32)
+    # The client imports the loader, so it has to sit next to the executable
+    list(APPEND CLIENT_DEPLOY_LIBRARIES $<TARGET_FILE:openxr_loader>)
+endif()
+
 list(APPEND CLIENT_DEFINITIONS USE_OPENXR)
 list(APPEND CLIENT_LIBRARIES OpenXR::openxr_loader)
 list(APPEND CLIENT_LIBRARY_SOURCES ${SOURCE_DIR}/vr/vr_openxr.c)

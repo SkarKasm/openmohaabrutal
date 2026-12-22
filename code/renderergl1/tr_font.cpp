@@ -757,8 +757,8 @@ void R_DrawString_sgl(fontheader_sgl_t* font, const char* text, float x, float y
             qglGetIntegerv(GL_TEXTURE_BINDING_2D, &boundTex);
             qglGetIntegerv(GL_BLEND_SRC, &srcBlend);
             qglGetIntegerv(GL_BLEND_DST, &dstBlend);
-            blendOn = glIsEnabled(GL_BLEND);
-            texOn   = glIsEnabled(GL_TEXTURE_2D);
+            qglGetBooleanv(GL_BLEND, &blendOn);
+            qglGetBooleanv(GL_TEXTURE_2D, &texOn);
 
             ri.Printf(
                 PRINT_ALL,
