@@ -22,7 +22,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #pragma once
 
-#include "g_local.h"
+#include "navigation_bsp_env.h"
 #include "../qcommon/qfiles.h"
 
 class gameLump_c

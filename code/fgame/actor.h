@@ -295,6 +295,7 @@ typedef struct {
 #define MAX_ORIGIN_HISTORY 4
 #define MAX_COVER_NODES    16
 #define MAX_BODYQUEUE      5
+#define MAX_KEPT_CORPSES   64 // Brutally MoHAA: g_keepcorpses
 
 typedef enum {
     AI_GREN_TOSS_NONE,

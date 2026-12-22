@@ -891,6 +891,8 @@ void CL_InitCGameDLL( clientGameImport_t *cgi, clientGameExport_t **cge ) {
 	cgi->VR_GetWheel                 = CL_VR_GetWheel;
 
 	cgi->fsDebug					= fs_debug;
+	cgi->TIKI_GetSkeleton			= TIKI_GetSkeletonInternal;
+	cgi->TIKI_SetRagdollPose		= TIKI_SetRagdollPoseInternal;
 	cgi->HudDrawElements			= cls.HudDrawElements;
 	cgi->anim						= &cls.anim;
 	cgi->stopWatch					= &cls.stopwatch;
