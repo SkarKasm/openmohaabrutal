@@ -240,6 +240,9 @@ static keyNum_t IN_TranslateSDLToQ3Key( SDL_Keysym *keysym, qboolean down )
 			case SDLK_KP_8:         key = K_KP_UPARROW;    break;
 			case SDLK_UP:           key = K_UPARROW;       break;
 			case SDLK_ESCAPE:       key = K_ESCAPE;        break;
+#ifdef __ANDROID__
+			case SDLK_AC_BACK:      key = K_ESCAPE;        break;  // Android's Back button: the menu
+#endif
 			case SDLK_KP_ENTER:     key = K_KP_ENTER;      break;
 			case SDLK_RETURN:       key = K_ENTER;         break;
 			case SDLK_TAB:          key = K_TAB;           break;
@@ -1319,7 +1322,9 @@ void IN_Init( void *windowData )
 	SDL_EventState( SDL_DROPFILE, SDL_ENABLE );
 #endif
 
+#ifndef __ANDROID__
 	SDL_StartTextInput( );
+#endif
 
 	mouseAvailable = ( in_mouse->value != 0 );
 	IN_DeactivateMouse( Cvar_VariableIntegerValue( "r_fullscreen" ) != 0 );
