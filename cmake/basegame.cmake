@@ -4,6 +4,7 @@ endif()
 
 include(utils/set_output_dirs)
 include(shared_script)
+include(hitreact)
 
 file(GLOB_RECURSE BG_SOURCES
     ${SOURCE_DIR}/fgame/bg_misc.cpp
@@ -14,6 +15,16 @@ file(GLOB_RECURSE BG_SOURCES
 
 file(GLOB_RECURSE CGAME_SOURCES
     ${SOURCE_DIR}/cgame/*.c ${SOURCE_DIR}/cgame/*.cpp
+)
+
+# Brutally MoHAA: the ragdolls' physics world is read by the navigation's BSP loader
+list(APPEND CGAME_SOURCES
+    ${SOURCE_DIR}/fgame/navigation_bsp.cpp
+    ${SOURCE_DIR}/fgame/navigation_bsp_load_brush.cpp
+    ${SOURCE_DIR}/fgame/navigation_bsp_load_curve.cpp
+    ${SOURCE_DIR}/fgame/navigation_bsp_load_terrain.cpp
+    ${SOURCE_DIR}/fgame/navigation_bsp_lump.cpp
+    ${SOURCE_DIR}/fgame/navigation_bsp_utils.cpp
 )
 
 set(CGAME_BINARY_SOURCES)
@@ -78,6 +89,7 @@ if(BUILD_GAME_LIBRARIES)
     add_library(                ${CGAME_MODULE_BINARY_BASEGAME} SHARED ${CGAME_SOURCES_BASEGAME} ${BG_SOURCES} ${CGAME_BINARY_SOURCES})
     target_compile_definitions( ${CGAME_MODULE_BINARY_BASEGAME} PRIVATE CGAME_DLL)
     target_link_libraries(      ${CGAME_MODULE_BINARY_BASEGAME} PRIVATE ${COMMON_LIBRARIES})
+    target_link_libraries(      ${CGAME_MODULE_BINARY_BASEGAME} PRIVATE hitreact)
     set_target_properties(      ${CGAME_MODULE_BINARY_BASEGAME} PROPERTIES OUTPUT_NAME ${CGAME_MODULE_BINARY})
     set_output_dirs(            ${CGAME_MODULE_BINARY_BASEGAME} SUBDIRECTORY ${BASEGAME})
 

@@ -445,6 +445,13 @@ functions exported to the main executable
         clientAnim_t *anim;
         stopWatch_t  *stopWatch;
 
+        // Brutally MoHAA: the ragdolls (bones are 12 floats: three axis rows and the origin, in
+        // the model's space with its scale applied, like TIKI_Orientation)
+        int (*TIKI_GetSkeleton)(
+            dtiki_t *tiki, int entNum, float scale, int maxBones, int *parents, char *names, int nameLen, float *bones
+        );
+        void (*TIKI_SetRagdollPose)(dtiki_t *tiki, int entNum, float scale, const float *bones, int numBones);
+
     } clientGameImport_t;
 
     /*

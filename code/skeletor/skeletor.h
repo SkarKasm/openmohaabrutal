@@ -107,6 +107,11 @@ private:
     class skelBone_Base     *m_rightFoot;
     skelChannelList_c        m_morphTargetList;
     class skelBone_Base    **m_bone;
+    // Brutally MoHAA: a pose that replaces the animation's (the ragdolls), set from cgame
+    SkelMat4                *m_ragdollBones;
+    int                      m_ragdollNumBones;
+    SkelVec3                 m_ragdollBounds[2];
+    float                    m_ragdollRadius;
 
 public:
     skeletor_c(dtiki_t *tiki);
@@ -134,6 +139,10 @@ public:
     void SetPose(const frameInfo_t *frameInfo, const int *contIndices, const vec4_t *contValues, float actionWeight);
     void SetEyeTargetPos(const float *pEyeTargetPos);
     int  GetBoneParent(int boneIndex);
+    // Brutally MoHAA: every bone's frame (12 floats each: three axis rows, then the offset, in the
+    // same space as GetBoneFrame) used in place of the animation until cleared (NULL or 0 bones)
+    void SetRagdollPose(const float *bones, int numBones);
+    bool HasRagdollPose() const;
     static class ChannelNameTable *ChannelNames();
 
 private:

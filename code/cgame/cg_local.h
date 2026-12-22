@@ -974,3 +974,6 @@ qboolean CG_LightStyleColor(int style, int realtime, vec4_t color, qboolean clam
 #ifdef __cplusplus
 }
 #endif
+
+// Brutally MoHAA: the ragdolls
+#include "cg_ragdoll.h"
