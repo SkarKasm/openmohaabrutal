@@ -27,23 +27,33 @@ still; the client's active ragdolls (HitReact on Jolt) draw the body.
   `hrgetupyaw <ent> <yaw>`, the same as RealRTCW-VR's `vrfell`, `vrdownpos`, `vrstagger`,
   `vrgetupyaw`. Honoured in single player only; in multiplayer the server's timers alone decide.
 
-## Client (`code/cgame/cg_hitreact.c`)
+## Client (`code/cgame/cg_hitreact.c`, `code/cgame/cg_ragdoll.cpp`)
 
-`CG_HitReact_State(cent)` reads the two bits. `CG_HitReact_HostEvent(entnum, event, args)`
-turns HitReact's events into the commands above. The ragdoll code (branch `port/ragdolls`)
-drives the bodies, as RealRTCW-VR's `CG_Ragdoll_Apply` does:
+`CG_HitReact_State(cent)` reads the two bits. The ragdoll code drives the living bodies:
 
-```c
-int st = CG_HitReact_State(cent);
-qboolean downed = st == CG_HR_DOWNED, hit = st == CG_HR_STUNNED;
-// first hit on a living body: HR_BodySetSkeleton, HR_BodyBuild, HR_BodyShot (bullet speed x 0.25),
-// then HR_KnockDown(&hb) if downed, else HR_Stun(&hb); later hits HR_Rehit
-if (HR_Living(&hb, hit, downed)) { /* he's himself again: back to his animation, HR_BodyFree */ }
-// hrHost_t.event = a callback that calls CG_HitReact_HostEvent(entityNum, event, args)
-```
+- Stunned or downed and not yet a ragdoll: `CG_Ragdoll_Apply` builds a HitReact body from his
+  pose (`RD_Build`, living), takes the bullet kept by `CG_Ragdoll_Hit` a moment earlier
+  (braced: velocity x 0.25; with no bullet heard of, a jolt in the chest from the player's
+  side), then `HR_Stun` or `HR_KnockDown`.
+- Every frame `CG_Ragdoll_Think` calls `HR_Living(stunned, downed)`. When it says he's himself
+  again the body is freed and his animation takes over. Killed meanwhile: `HR_Killed`, the
+  same body dies (no pop).
+- Coming to on his feet (450 ms) and the end of the get-up (the last 26% of 3.2 s) are eased
+  into the animation the server plays (`RD_DrawLiving`).
+- HitReact's events go to the server through `CG_HitReact_HostEvent` (`hrfell`, `hrdownpos`,
+  `hrstagger`, `hrgetupyaw`).
+- Later bullets into a living body: `HR_BodyShot` (x 0.25) and `HR_Rehit`.
+- Cvar `cg_ragdollLiving` (1): 0 leaves the living to their animations. Needs `cg_ragdolls`
+  and `cg_ragdollActive`, and counts against `cg_ragdollMaxActive`.
 
-The living hit itself (point and direction of each bullet) comes from the new bullet-hit
-message planned for the ragdoll and gore work.
+Bullet hits reach `CG_Ragdoll_Hit` from the gore branch's `CGM_BRUTAL_GORE_HIT` message once
+the two are merged; until then a stun starts with the chest jolt.
+
+## Checks
+
+`misc/brutally/hitreact_living_test.c` runs HitReact against the server's timings (no game
+data needed). Dec 22: a single shot, a burst, a blast and hard shoves all come to, and the
+server lets the AI go 0.1 to 0.2 s after the body is back in its animation.
 
 ## Not ported yet
 
