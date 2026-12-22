@@ -26,6 +26,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "cm_public.h"
 #include "alias.h"
 
+#include "vr_shared.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -1549,6 +1551,9 @@ extern huffman_t clientHuffTables;
 #define DLF_NO_REDIRECT 2
 #define DLF_NO_UDP 4
 #define DLF_NO_DISCONNECT 8
+
+// VR: the headset state the client writes and the game modules read (common.c)
+extern vrShared_t com_vr;
 
 #ifdef __cplusplus
 }

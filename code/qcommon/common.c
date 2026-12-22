@@ -79,6 +79,9 @@ cvar_t	*config;
 cvar_t	*fps;
 cvar_t	*fps_location;
 cvar_t	*com_speeds;
+
+// VR: headset state shared by the client (cl_vr.cpp), cgame and fgame
+vrShared_t com_vr;
 cvar_t	*developer;
 cvar_t	*com_dedicated;
 cvar_t	*com_timescale;
