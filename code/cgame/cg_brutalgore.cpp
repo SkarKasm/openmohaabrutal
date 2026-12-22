@@ -918,7 +918,7 @@ void CG_BrutalGore_AddFrame(void)
             }
         }
         if (cg.time - p->start < 3000 && cg.time >= p->nextDrip) {
-            vec3_t v = {crandom() * 20, crandom() * 20, -20};
+            vec3_t v = {(float)(crandom() * 20), (float)(crandom() * 20), -20};
             BG_Drop(p->pos, v);
             p->nextDrip = cg.time + 150 + rand() % 200;
         }
