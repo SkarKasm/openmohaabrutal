@@ -49,6 +49,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "smokesprite.h"
 
 #include <cmath>
+#include "g_hitreact.h"
 
 extern Vector PLAYER_BASE_MIN;
 extern Vector PLAYER_BASE_MAX;
@@ -5158,6 +5159,9 @@ void Actor::EventPain(Event *ev)
         ShowInfo();
     }
 
+    // HitReact: stunned or knocked down (held in pain by Think_Pain)
+    G_HitReact_Pain(this, ev);
+
     GlobalFuncs_t *func = &GlobalFuncs[CurrentThink()];
 
     if (func->Pain) {
@@ -5188,6 +5192,8 @@ Hangled killed event.
 */
 void Actor::HandleKilled(Event *ev, bool bPlayDeathAnim)
 {
+    G_HitReact_Killed(this);
+
     deadflag = DEAD_DEAD;
     health   = 0.0;
 
@@ -7564,6 +7570,9 @@ void Actor::Think(void)
     m_eNextAnimMode = -1;
     FixAIParameters();
     UpdateEnableEnemy();
+
+    // HitReact: stunned, down or getting up, he stays in pain (before the think state transitions)
+    G_HitReact_Think(this);
 
     if (m_pTetherEnt) {
         m_vHome = m_pTetherEnt->origin;

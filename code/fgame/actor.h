@@ -498,7 +498,8 @@ enum eActorState_Cover {
 enum eActorState_Pain {
     ACTOR_STATE_PAIN_START   = ACTOR_STATE_PAIN,
     ACTOR_STATE_PAIN_INITIAL = ACTOR_STATE_PAIN_START,
-    ACTOR_STATE_PAIN_MAIN
+    ACTOR_STATE_PAIN_MAIN,
+    ACTOR_STATE_PAIN_HITREACT // Added for HitReact: the pain anim is over, held until he's himself
 };
 
 //
