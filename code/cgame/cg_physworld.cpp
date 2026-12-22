@@ -166,6 +166,7 @@ static bool  pwReady;   // and it worked
 static int   pwSimTime; // physics time simulated up to
 static float pwUnits;   // HR_SetHostSpace's units per inch, as the world was built
 static char  pwMap[MAX_QPATH];
+static int   pwLastFrame = -1; // cg.time of the last frame stepped
 
 static void PW_Print(const char *msg)
 {
@@ -293,9 +294,10 @@ void CG_Physics_Shutdown(void)
             HRP_Shutdown();
         }
     }
-    pwBuilt  = false;
-    pwReady  = false;
-    pwMap[0] = 0;
+    pwBuilt     = false;
+    pwReady     = false;
+    pwMap[0]    = 0;
+    pwLastFrame = -1;
 }
 
 /*
@@ -336,6 +338,12 @@ void CG_Physics_Frame(void)
     if (!pwReady) {
         return;
     }
+
+    // (in VR the scene is drawn once for each eye: the bodies move once a frame)
+    if (cg.time == pwLastFrame) {
+        return;
+    }
+    pwLastFrame = cg.time;
 
     CG_Ragdoll_Frame();
 
