@@ -169,3 +169,121 @@ void TIKI_SetEyeTargetPos(dtiki_t *tiki, int entnum, vec3_t pos)
     skeletor_c *skeletor = (skeletor_c *)TIKI_GetSkeletor(tiki, entnum);
     skeletor->SetEyeTargetPos(pos);
 }
+
+/*
+==============================================================================
+
+Brutally MoHAA: the skeleton for the ragdolls
+
+Bones are 12 floats each: three axis rows, then the origin, in the model's space with its load
+origin and scale applied (as TIKI_OrientationInternal gives a tag).
+
+==============================================================================
+*/
+
+/*
+===============
+TIKI_GetSkeletonInternal
+
+The number of bones; their parents (-1: none), names (nameLen chars each) and pose as it was
+last set, each where non-NULL, for at most maxBones of them
+===============
+*/
+int TIKI_GetSkeletonInternal(
+    dtiki_t *tiki, int entnum, float scale, int maxBones, int *parents, char *names, int nameLen, float *bones
+)
+{
+    skeletor_c *skeletor;
+    int         numBones;
+    int         i, k;
+    float       s;
+
+    if (!tiki) {
+        return 0;
+    }
+
+    skeletor = (skeletor_c *)TIKI_GetSkeletor(tiki, entnum);
+    if (!skeletor) {
+        return 0;
+    }
+
+    numBones = tiki->m_boneList.NumChannels();
+    s        = scale * tiki->load_scale;
+
+    for (i = 0; i < numBones && i < maxBones; i++) {
+        if (parents) {
+            parents[i] = skeletor->GetBoneParent(i);
+        }
+        if (names && nameLen > 0) {
+            const char *name = tiki->GetBoneNameFromNum(i);
+            Q_strncpyz(names + i * nameLen, name ? name : "", nameLen);
+        }
+        if (bones) {
+            const SkelMat4& m = skeletor->GetBoneFrame(i);
+            float          *b = bones + i * 12;
+            for (k = 0; k < 3; k++) {
+                b[k * 3 + 0] = m.val[k][0];
+                b[k * 3 + 1] = m.val[k][1];
+                b[k * 3 + 2] = m.val[k][2];
+                b[9 + k]     = (m.val[3][k] + tiki->load_origin[k]) * s;
+            }
+        }
+    }
+
+    return numBones;
+}
+
+/*
+===============
+TIKI_SetRagdollPoseInternal
+
+The bones (as TIKI_GetSkeletonInternal gives them) replace the animation until cleared
+(bones NULL or numBones 0)
+===============
+*/
+void TIKI_SetRagdollPoseInternal(dtiki_t *tiki, int entnum, float scale, const float *bones, int numBones)
+{
+    static float *raw;
+    static int    rawSize;
+    skeletor_c   *skeletor;
+    int           i, k;
+    float         s;
+
+    if (!tiki) {
+        return;
+    }
+
+    skeletor = (skeletor_c *)TIKI_GetSkeletor(tiki, entnum);
+    if (!skeletor) {
+        return;
+    }
+
+    if (!bones || numBones <= 0) {
+        skeletor->SetRagdollPose(NULL, 0);
+        return;
+    }
+
+    if (numBones > rawSize) {
+        free(raw);
+        rawSize = numBones;
+        raw     = (float *)malloc(sizeof(float) * 12 * rawSize);
+    }
+
+    s = scale * tiki->load_scale;
+    if (s < 0.0001f) {
+        s = 0.0001f;
+    }
+
+    for (i = 0; i < numBones; i++) {
+        const float *in  = bones + i * 12;
+        float       *out = raw + i * 12;
+        for (k = 0; k < 9; k++) {
+            out[k] = in[k];
+        }
+        for (k = 0; k < 3; k++) {
+            out[9 + k] = in[9 + k] / s - tiki->load_origin[k];
+        }
+    }
+
+    skeletor->SetRagdollPose(raw, numBones);
+}

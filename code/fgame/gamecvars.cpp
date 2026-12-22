@@ -156,6 +156,10 @@ cvar_t *g_animdump;
 cvar_t *g_showdamage;
 cvar_t *g_ai_notifyradius;
 cvar_t *g_ai_noticescale;
+
+// Brutally MoHAA: the dead stay where they fell (the ragdolls)
+cvar_t *g_keepcorpses;
+cvar_t *g_maxcorpses;
 cvar_t *g_ai_soundscale;
 cvar_t *ai_debug_grenades;
 
@@ -479,6 +483,8 @@ void CVAR_Init(void)
 
     g_ai_notifyradius = gi.Cvar_Get("g_ai_notifyradius", "1024", 0);
     g_ai_noticescale  = gi.Cvar_Get("g_ai_noticescale", "1", 0);
+    g_keepcorpses     = gi.Cvar_Get("g_keepcorpses", "1", CVAR_ARCHIVE);
+    g_maxcorpses      = gi.Cvar_Get("g_maxcorpses", "24", CVAR_ARCHIVE);
     g_ai_soundscale   = gi.Cvar_Get("g_ai_soundscale", "1", 0);
     ai_debug_grenades = gi.Cvar_Get("ai_debug_grenades", "0", CVAR_CHEAT);
 

@@ -40,6 +40,10 @@ extern "C" {
     float TIKI_GetCentroidRadiusInternal(dtiki_t *tiki, int entnum, float scale, float *centroid);
     void  TIKI_GetFrameInternal(dtiki_t *tiki, int entnum, skelAnimFrame_t *newFrame);
     void  TIKI_SetEyeTargetPos(dtiki_t *tiki, int entnum, vec3_t pos);
+    int   TIKI_GetSkeletonInternal(
+          dtiki_t *tiki, int entnum, float scale, int maxBones, int *parents, char *names, int nameLen, float *bones
+      );
+    void TIKI_SetRagdollPoseInternal(dtiki_t *tiki, int entnum, float scale, const float *bones, int numBones);
 
 #ifdef __cplusplus
 }

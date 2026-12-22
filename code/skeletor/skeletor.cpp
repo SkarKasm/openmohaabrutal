@@ -220,6 +220,10 @@ skeletor_c::skeletor_c(dtiki_t *tiki)
 
     m_Tiki = tiki;
 
+    m_ragdollBones    = NULL;
+    m_ragdollNumBones = 0;
+    m_ragdollRadius   = 0;
+
     m_morphTargetList.InitChannels();
     m_morphTargetList.ZeroChannels();
 
@@ -264,6 +268,86 @@ skeletor_c::~skeletor_c()
     m_morphTargetList.CleanUpChannels();
     Skel_Free(m_bone);
     m_bone = NULL;
+
+    if (m_ragdollBones) {
+        Skel_Free(m_ragdollBones);
+        m_ragdollBones = NULL;
+    }
+}
+
+/*
+===============
+skeletor_c::SetRagdollPose
+
+Brutally MoHAA: the ragdolls. The pose is copied, so the caller's memory may go away.
+===============
+*/
+void skeletor_c::SetRagdollPose(const float *bones, int numBones)
+{
+    int numChannels = m_Tiki->m_boneList.NumChannels();
+    int i, k;
+
+    if (!bones || numBones <= 0) {
+        if (m_ragdollBones) {
+            Skel_Free(m_ragdollBones);
+            m_ragdollBones = NULL;
+        }
+        m_ragdollNumBones = 0;
+        return;
+    }
+
+    if (numBones > numChannels) {
+        numBones = numChannels;
+    }
+
+    if (!m_ragdollBones) {
+        m_ragdollBones = (SkelMat4 *)Skel_Alloc(sizeof(SkelMat4) * numChannels);
+    }
+    m_ragdollNumBones = numBones;
+
+    for (i = 0; i < numBones; i++) {
+        const float *b = bones + i * 12;
+        for (k = 0; k < 4; k++) {
+            m_ragdollBones[i].val[k][0] = b[k * 3 + 0];
+            m_ragdollBones[i].val[k][1] = b[k * 3 + 1];
+            m_ragdollBones[i].val[k][2] = b[k * 3 + 2];
+        }
+    }
+    // (bones the caller didn't give keep the animation's frame)
+    for (; i < numChannels; i++) {
+        m_ragdollBones[i] = m_bone[i]->GetTransform(&m_frameList);
+    }
+
+    // bounds and radius from where the bones are now: the body lies far from where its
+    // animation would have it, and culled by the animation's bounds it vanished
+    m_ragdollBounds[0].set(99999, 99999, 99999);
+    m_ragdollBounds[1].set(-99999, -99999, -99999);
+    m_ragdollRadius = 0;
+    for (i = 0; i < numBones; i++) {
+        const float *o = m_ragdollBones[i].val[3];
+        float        d = sqrtf(o[0] * o[0] + o[1] * o[1] + o[2] * o[2]);
+        for (k = 0; k < 3; k++) {
+            if (o[k] < m_ragdollBounds[0][k]) {
+                m_ragdollBounds[0][k] = o[k];
+            }
+            if (o[k] > m_ragdollBounds[1][k]) {
+                m_ragdollBounds[1][k] = o[k];
+            }
+        }
+        if (d > m_ragdollRadius) {
+            m_ragdollRadius = d;
+        }
+    }
+    for (k = 0; k < 3; k++) {
+        m_ragdollBounds[0][k] -= 16.0f;
+        m_ragdollBounds[1][k] += 16.0f;
+    }
+    m_ragdollRadius += 16.0f;
+}
+
+bool skeletor_c::HasRagdollPose() const
+{
+    return m_ragdollBones && m_ragdollNumBones > 0;
 }
 
 void skelAnimDataGameHeader_s::DeallocAnimData(skelAnimDataGameHeader_t *data)
@@ -1035,6 +1119,13 @@ void skeletor_c::GetFrame(skelAnimFrame_t *newFrame)
         newFrame->bones[boneNum] = GetBoneFrame(boneNum);
     }
 
+    if (HasRagdollPose()) {
+        newFrame->bounds[0] = m_ragdollBounds[0];
+        newFrame->bounds[1] = m_ragdollBounds[1];
+        newFrame->radius    = m_ragdollRadius;
+        return;
+    }
+
     newFrame->bounds[0] = m_frameBounds[0];
     newFrame->bounds[1] = m_frameBounds[1];
     newFrame->radius    = m_frameRadius;
@@ -1042,6 +1133,9 @@ void skeletor_c::GetFrame(skelAnimFrame_t *newFrame)
 
 SkelMat4& skeletor_c::GetBoneFrame(int boneIndex) const
 {
+    if (m_ragdollBones && boneIndex < m_ragdollNumBones) {
+        return m_ragdollBones[boneIndex];
+    }
     return m_bone[boneIndex]->GetTransform(&m_frameList);
 }
 
@@ -1052,11 +1146,21 @@ bool skeletor_c::IsBoneOnGround(int boneIndex, float threshold)
 
 float skeletor_c::GetRadius()
 {
+    if (HasRagdollPose()) {
+        return m_ragdollRadius;
+    }
     return m_frameRadius;
 }
 
 float skeletor_c::GetCentroidRadius(float *centroid)
 {
+    if (HasRagdollPose()) {
+        centroid[0] = (m_ragdollBounds[0][0] + m_ragdollBounds[1][0]) * 0.5f;
+        centroid[1] = (m_ragdollBounds[0][1] + m_ragdollBounds[1][1]) * 0.5f;
+        centroid[2] = (m_ragdollBounds[0][2] + m_ragdollBounds[1][2]) * 0.5f;
+        return m_ragdollRadius;
+    }
+
     centroid[0] = (m_frameBounds[0][0] + m_frameBounds[1][0]) * 0.5f;
     centroid[1] = (m_frameBounds[0][1] + m_frameBounds[1][1]) * 0.5f;
     centroid[2] = (m_frameBounds[0][2] + m_frameBounds[1][2]) * 0.5f;

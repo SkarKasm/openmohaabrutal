@@ -826,6 +826,9 @@ Called before every level change or subsystem restart
 */
 void CG_Shutdown(void)
 {
+    // Brutally MoHAA: the ragdolls and their physics
+    CG_Ragdoll_Shutdown();
+
     L_ShutdownEvents();
     // Shutdown radar
     cgi.CL_InitRadar(NULL, NULL, -1);

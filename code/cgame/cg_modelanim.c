@@ -1665,6 +1665,9 @@ void CG_ModelAnim(centity_t *cent, qboolean bDoShaderTime)
 
     CG_InterpolateAnimParms(s1, sNext, &model);
 
+    // Brutally MoHAA: the dead are ragdolls (their bones are the physics', not the animation's)
+    CG_Ragdoll_Apply(cent, &model);
+
     if (cent->currentState.parent != ENTITYNUM_NONE) {
         int          iTagNum;
         refEntity_t *parent;

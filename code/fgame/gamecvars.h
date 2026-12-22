@@ -54,6 +54,8 @@ extern cvar_t *precache;
 extern cvar_t *dedicated;
 extern cvar_t *detail;
 extern cvar_t *com_blood;
+extern cvar_t *g_keepcorpses;
+extern cvar_t *g_maxcorpses;
 extern cvar_t *whereami;
 extern cvar_t *bosshealth;
 

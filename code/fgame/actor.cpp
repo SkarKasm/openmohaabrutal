@@ -5224,6 +5224,12 @@ void Actor::DispatchEventKilled(Event *ev, bool bPlayDeathAnim)
     assert(func->Killed);
     (this->*func->Killed)(ev, bPlayDeathAnim);
 
+    if (bPlayDeathAnim) {
+        // Brutally MoHAA: tells the client he died here, so it can take over his body as a
+        // ragdoll (scripted corpses, killed without a death animation, keep their pose)
+        edict->s.eFlags |= EF_DEAD;
+    }
+
     SetEnemy(NULL, false);
 
     DisbandSquadMate(this);
@@ -10977,6 +10983,29 @@ Add this to body queue.
 */
 void Actor::AddToBodyQue(void)
 {
+    if (g_keepcorpses && g_keepcorpses->integer) {
+        // Brutally MoHAA: the dead stay where they fell, up to g_maxcorpses of them (this
+        // queue isn't saved: after a load, the bodies already lying there aren't counted)
+        static SafePtr<Actor> keptBodies[MAX_KEPT_CORPSES];
+        static int            nextKept;
+        int                   maxKept = g_maxcorpses ? g_maxcorpses->integer : MAX_KEPT_CORPSES;
+
+        if (maxKept < MAX_BODYQUEUE) {
+            maxKept = MAX_BODYQUEUE;
+        } else if (maxKept > MAX_KEPT_CORPSES) {
+            maxKept = MAX_KEPT_CORPSES;
+        }
+        if (nextKept >= maxKept) {
+            nextKept = 0;
+        }
+        if (keptBodies[nextKept] && keptBodies[nextKept] != this) {
+            keptBodies[nextKept]->PostEvent(EV_Remove, 0);
+        }
+        keptBodies[nextKept] = this;
+        nextKept             = (nextKept + 1) % maxKept;
+        return;
+    }
+
     if (mBodyQueue[mCurBody]) {
         mBodyQueue[mCurBody]->PostEvent(EV_Remove, 0);
     }
@@ -11885,6 +11914,11 @@ void Actor::BecomeCorpse(void)
 
     // don't cast shadow
     edict->s.renderfx &= ~RF_SHADOW;
+
+    if (g_keepcorpses && g_keepcorpses->integer) {
+        // Brutally MoHAA: no sinking or vanishing, the body stays (AddToBodyQue limits how many)
+        return;
+    }
 
     PostEvent(EV_DeathSinkStart, 10);
 }
