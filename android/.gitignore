@@ -1,0 +1,4 @@
+/debug.keystore
+# the top .gitignore ignores build*
+!/build_native.sh
+!/build_apk.sh
