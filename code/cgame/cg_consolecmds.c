@@ -539,6 +539,8 @@ static consoleCommand_t commands[] = {
     {"pushcallvotesubclient",  &CG_PushCallVoteSubClient_f },
     {"pushvote",               &CG_PushVote_f              },
     {"callentryvote",          &CG_CallEntryVote_f         },
+    // Brutal gore
+    {"goretest",               &CG_BrutalGore_Test_f       },
 };
 
 /*

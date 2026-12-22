@@ -1,8 +1,9 @@
 // gore_mesh_test.cpp -- builds a skinned cylinder "body" through Gore_LoadMesh (the path the
 // OpenMoHAA SKD loader takes), shoots it and checks the skin gets a hole, the wound walls appear
 // and blood runs start. No game, no renderer:
-//   g++ -O1 -std=c++17 -I.. -I../.. gore_mesh_test.cpp ../gorecore.cpp ../bloodruns.cpp ../../cg_gore.cpp -o t && ./t
-#include "../../cg_gore.h"
+//   built by CMake as test_gore_mesh (cmake/tests/gore.cmake), or by hand from code/tests:
+//   g++ -O1 -std=c++17 test_gore_mesh.cpp ../cgame/gore/gorecore.cpp ../cgame/gore/bloodruns.cpp ../cgame/cg_gore.cpp -o t
+#include "../cgame/cg_gore.h"
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
@@ -96,7 +97,7 @@ int main() {
 	}
 
 	// blood runs (TTWVR's): a wound starts some, and they move on over a second
-	Gore_RunsSettings( 0.02f * 70.0f / 1.0f, 24, 1.0f );
+	Gore_RunsSettings( ( 1.0f / unit ) / 70.0f, 24, 1.0f );     // game units to one of TTWVR's (70 a metre)
 	float hint[3] = { -1, 0, 0 };
 	int runs = Gore_Bleed( body, pose, r.restEntry, hint, 2.4f, 0, 1234u );
 	CHECK( runs > 0, "the wound started %d blood runs", runs );

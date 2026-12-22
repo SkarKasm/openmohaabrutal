@@ -82,6 +82,11 @@ include(version)
 include(server)
 include(renderer_gl1)
 include(renderer_gl2)
+
+# Brutal gore: a test of the voxel gore and blood runs, with no game or renderer
+if(BUILD_TESTING)
+    include(tests/gore)
+endif()
 include(client)
 include(basegame)
 #include(missionpack)

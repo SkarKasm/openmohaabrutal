@@ -705,6 +705,8 @@ void CG_GameStateReceived(void)
 
     CG_InitMarks();
 
+    CG_BrutalGore_Init();
+
     CG_RegisterSounds();
 
     CG_PrepRefresh();
@@ -736,6 +738,8 @@ void CG_ServerRestarted(void)
     CG_RestartCommandManager();
     // get rid of left over decals from the last game
     CG_InitMarks();
+    // and wounds
+    CG_BrutalGore_Clear();
     // clear all the swipes
     CG_ClearSwipes();
     // Reset tempmodels
@@ -826,6 +830,7 @@ Called before every level change or subsystem restart
 */
 void CG_Shutdown(void)
 {
+    CG_BrutalGore_Shutdown();
     L_ShutdownEvents();
     // Shutdown radar
     cgi.CL_InitRadar(NULL, NULL, -1);
