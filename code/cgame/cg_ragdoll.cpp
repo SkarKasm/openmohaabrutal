@@ -444,16 +444,16 @@ static bool RD_Build(ragdoll_t *rd, centity_t *cent, refEntity_t *model, bool fr
     }
 
     // segments: which are there, and the bone each one turns from
+    // (parents come before their children in HitReact's order)
     for (s = 0; s < HR_S_COUNT; s++) {
         int parent = HR_SegmentParent(s);
         rd->segKeyBone[s] = s == HR_S_TORSO ? pointBone[HR_P_PELVIS] : pointBone[rdSegments[s].from];
         segValid[s]       = s == HR_S_TORSO
                       || (rd->segKeyBone[s] >= 0 && hasPoint[rdSegments[s].from] && hasPoint[rdSegments[s].to]
-                          && parent >= 0 && segValid[parent]);
-    }
-    // (the chest only if it's its own bone, not the pelvis's)
-    if (rd->segKeyBone[HR_S_CHEST] == rd->segKeyBone[HR_S_TORSO]) {
-        segValid[HR_S_CHEST] = 0;
+                          && parent >= 0 && parent < s && segValid[parent]);
+        if (s == HR_S_CHEST && rd->segKeyBone[s] == rd->segKeyBone[HR_S_TORSO]) {
+            segValid[s] = 0; // (the chest only if it's its own bone, not the pelvis's)
+        }
     }
     for (i = 0; i < n; i++) {
         rd->boneSeg[i] = HR_S_TORSO;
@@ -756,7 +756,16 @@ qboolean CG_Ragdoll_Apply(centity_t *cent, refEntity_t *model)
     t = &rdTrack[num];
 
     if (!(s1->eFlags & EF_DEAD)) {
-        // alive: where he is and how he's moving, for when he dies
+        // alive: never drawn in a pose a ragdoll left on his number (a body gone while the
+        // game was elsewhere: a load, a restart)
+        if (!t->time || t->tiki != model->tiki || RD_Find(num)) {
+            ragdoll_t *old = RD_Find(num);
+            if (old) {
+                RD_Free(old);
+            }
+            cgi.TIKI_SetRagdollPose(model->tiki, num, model->scale, NULL, 0);
+        }
+        // where he is and how he's moving, for when he dies
         if (t->time && t->tiki == model->tiki && cg.time > t->time && cg.time - t->time < 200) {
             float dt = (cg.time - t->time) * 0.001f;
             for (int k = 0; k < 3; k++) {
