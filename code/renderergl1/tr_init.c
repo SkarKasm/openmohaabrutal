@@ -1745,6 +1745,7 @@ void RE_Shutdown( qboolean destroyWindow ) {
 
 	// shut down platform specific OpenGL stuff
 	if ( destroyWindow ) {
+		R_VR_Shutdown();
 		GLimp_Shutdown();
 
 		Com_Memset( &glConfig, 0, sizeof( glConfig ) );
@@ -1972,6 +1973,11 @@ refexport_t *GetRefAPI ( int apiVersion, refimport_t *rimp ) {
     re.FreeRawImage = R_FreeRawImage;
 
 	re.Set2DInitialShaderTime = Set2DInitialShaderTime;
+
+	re.VR_SetEye = RE_VR_SetEye;
+	re.VR_BeginPass = RE_VR_BeginPass;
+	re.VR_EndPasses = RE_VR_EndPasses;
+	re.VR_PresentMirror = RE_VR_PresentMirror;
 
 	return &re;
 }

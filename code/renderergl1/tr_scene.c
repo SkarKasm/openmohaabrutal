@@ -585,6 +585,9 @@ void RE_RenderScene( const refdef_t *fd ) {
 	parms.farplane_cull = fd->farplane_cull;
 	parms.renderTerrain = fd->renderTerrain;
 
+	// VR: the headset eye's offset and frustum for the first person view
+	R_VR_SetupViewParms( &parms, fd->rdflags );
+
 	tr.refdef.skybox_farplane = fd->skybox_farplane;
 	tr.refdef.render_terrain = parms.renderTerrain;
 

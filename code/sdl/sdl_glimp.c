@@ -1128,6 +1128,21 @@ success:
 	glConfig.driverType = GLDRV_ICD;
 	glConfig.hardwareType = GLHW_GENERIC;
 
+	// VR: with a headset attached the renderer works at the eye image resolution,
+	// drawing into the headset's images, and the window only shows a mirror of them
+	// (RE_VR_PresentMirror). The engine sets these when it finds a headset.
+	{
+		int vrWidth = ri.Cvar_VariableIntegerValue( "vr_renderWidth" );
+		int vrHeight = ri.Cvar_VariableIntegerValue( "vr_renderHeight" );
+
+		if ( vrWidth > 0 && vrHeight > 0 ) {
+			ri.Printf( PRINT_ALL, "VR: rendering at %dx%d per eye, the window is a mirror\n", vrWidth, vrHeight );
+			glConfig.vidWidth = vrWidth;
+			glConfig.vidHeight = vrHeight;
+			glConfig.windowAspect = (float)vrWidth / (float)vrHeight;
+		}
+	}
+
 	// Only using SDL_SetWindowBrightness to determine if hardware gamma is supported
 	glConfig.deviceSupportsGamma = !r_ignorehwgamma->integer &&
 		SDL_SetWindowBrightness( SDL_window, 1.0f ) >= 0;
@@ -1226,5 +1241,20 @@ void GLimp_EndFrame( void )
 		}
 
 		r_fullscreen->modified = qfalse;
+	}
+}
+
+/*
+===============
+GLimp_GetWindowPixelSize
+
+VR: the window's real size in pixels (glConfig holds the headset's eye size then)
+===============
+*/
+void GLimp_GetWindowPixelSize( int *width, int *height )
+{
+	*width = *height = 0;
+	if ( SDL_window ) {
+		SDL_GL_GetDrawableSize( SDL_window, width, height );
 	}
 }

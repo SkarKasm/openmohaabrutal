@@ -180,6 +180,18 @@ typedef struct {
     void (*FreeRawImage)(byte *pic);
 
     void (*Set2DInitialShaderTime)(float startTime);
+
+    // VR (headset) rendering, see renderergl1/tr_vr.c and client/cl_vr.cpp
+    // the eye that RDF_VRVIEW scenes are drawn for: tangents left, right, up, down
+    // (left and down negative), offset from the head centre (forward, left, up; game
+    // units). eye -1: no eye, scenes render as on a monitor
+    void (*VR_SetEye)(int eye, const float *fovTangents, const vec3_t eyeOffset);
+    // draw into this framebuffer (a headset swapchain image) until the next pass,
+    // cleared to clearColor first when given
+    void (*VR_BeginPass)(unsigned int targetFramebuffer, const float *clearColor);
+    void (*VR_EndPasses)(void);
+    // copy a headset image into the desktop window (0: show what was copied)
+    void (*VR_PresentMirror)(unsigned int sourceFramebuffer, int sourceWidth, int sourceHeight);
 } refexport_t;
 
 //

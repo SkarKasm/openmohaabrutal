@@ -753,7 +753,20 @@ typedef struct {
 	float		farplane_color[3];
     int			farplane_cull;
     qboolean	renderTerrain; // added in 2.0
+	qboolean	vrEye;			// VR: asymmetric headset projection from vrFovTan (tr_vr.c)
+	float		vrFovTan[4];	// left, right, up, down tangents (left/down negative)
 } viewParms_t;
+
+// VR: headset rendering state, tr_vr.c
+typedef struct {
+	int			eye;			// -1: none, scenes render as on a monitor
+	float		fovTan[4];
+	vec3_t		eyeOffset;
+	unsigned int targetFbo;		// the swapchain image this pass draws into
+	qboolean	passActive;		// a headset pass: no window swaps
+} vrRenderState_t;
+
+extern vrRenderState_t vrRender;
 
 
 /*
@@ -1767,6 +1780,17 @@ void Set2DWindow(int x, int y, int w, int h, float left, float right, float bott
 
 // Added in OPM
 void Set2DInitialShaderTime(float startTime);
+
+// tr_vr.c
+void RE_VR_SetEye(int eye, const float *fovTangents, const vec3_t eyeOffset);
+void RE_VR_BeginPass(unsigned int targetFramebuffer, const float *clearColor);
+void RE_VR_EndPasses(void);
+void RE_VR_PresentMirror(unsigned int sourceFramebuffer, int sourceWidth, int sourceHeight);
+void R_VR_Shutdown(void);
+void R_VR_SetupViewParms(viewParms_t *parms, int rdflags);
+void R_VR_SetupProjection(viewParms_t *dest, float zNear, float zFar);
+void R_VR_SetupFrustum(viewParms_t *dest);
+void GLimp_GetWindowPixelSize(int *width, int *height);
 
 void RE_Scissor(int x, int y, int width, int height);
 void DrawLineLoop(const vec2_t* points, int count, int stipple_factor, int stipple_mask);

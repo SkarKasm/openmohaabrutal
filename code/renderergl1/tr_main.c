@@ -569,6 +569,12 @@ void R_SetupProjection( void ) {
 	zNear	= r_znear->value;
 	zFar	= tr.viewParms.zFar;
 
+	if (tr.viewParms.vrEye) {
+		// VR: the headset eye's own off-axis frustum
+		R_VR_SetupProjection(&tr.viewParms, zNear, zFar);
+		return;
+	}
+
 	ymax = zNear * tan( tr.refdef.fov_y * M_PI / 360.0f );
 	ymin = -ymax;
 
@@ -612,6 +618,12 @@ void R_SetupFrustum (void) {
 	float	xs, xc;
 	float	ang;
 
+	if (tr.viewParms.vrEye) {
+		// VR: the four side planes of the headset eye's off-axis frustum
+		R_VR_SetupFrustum(&tr.viewParms);
+		goto farplane;
+	}
+
 	ang = tr.viewParms.fovX / 180 * M_PI * 0.5f;
 	xs = sin( ang );
 	xc = cos( ang );
@@ -638,6 +650,7 @@ void R_SetupFrustum (void) {
 		SetPlaneSignbits( &tr.viewParms.frustum[i] );
 	}
 
+farplane:
 	if (tr.viewParms.isPortalSky) {
 		// Added in 2.0
         //  skybox farplane

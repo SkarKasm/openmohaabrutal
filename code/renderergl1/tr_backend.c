@@ -1274,7 +1274,12 @@ const void	*RB_DrawBuffer( const void *data ) {
 
 	cmd = (const drawBufferCommand_t *)data;
 
-	qglDrawBuffer( cmd->buffer );
+	// VR: a headset pass draws into its swapchain image's framebuffer
+	if ( vrRender.passActive && vrRender.targetFbo ) {
+		qglDrawBuffer( 0x8CE0 ); // GL_COLOR_ATTACHMENT0
+	} else {
+		qglDrawBuffer( cmd->buffer );
+	}
 
 	// clear screen for debugging
 	if ( r_clear->integer ) {
@@ -1425,13 +1430,17 @@ const void	*RB_SwapBuffers( const void *data ) {
 	}
 
 
-	if ( !glState.finishCalled ) {
+	// VR: headset passes are synchronised by the OpenXR runtime when the swapchain image
+	// is released, and the window is presented separately (RE_VR_PresentMirror)
+	if ( !glState.finishCalled && !vrRender.passActive ) {
 		qglFinish();
 	}
 
 	GLimp_LogComment( "***************** RB_SwapBuffers *****************\n\n\n" );
 
-	GLimp_EndFrame();
+	if ( !vrRender.passActive ) {
+		GLimp_EndFrame();
+	}
 
 	backEnd.in2D = qfalse;
 
