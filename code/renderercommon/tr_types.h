@@ -153,6 +153,12 @@ typedef struct {
 	int         bonestart;
 	int         morphstart;
 	qboolean    hasMorph;
+
+	// Brutal gore (qcommon/gore_draw.h; cgame cg_brutalgore.cpp, renderergl1 tr_model.cpp R_Gore_*):
+	// what the voxel gore makes of this body this frame, valid until the frame is drawn
+	const struct vrGoreDraw_s *goreDraw;    // NULL: drawn as ever
+	int         goreMode;                   // GORE_DRAW_SKIN: holes cut in it; GORE_DRAW_FLESH: this copy is the wound walls
+	const float *goreBones;                 // a pose to draw it in instead of the animation's (12 floats a bone), NULL: none
 } refEntity_t;
 
 

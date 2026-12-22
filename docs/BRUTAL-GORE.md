@@ -1,0 +1,76 @@
+# Brutal gore on OpenMoHAA (voxel gore and blood runs)
+
+Ported from Brutally RealRTCW VR. Flatscreen, single player.
+
+## What it does
+
+- A bullet into a soldier carves a hole through his body: a tube along the shot, out the
+  back if the round has the energy. The skin is cut away there and the wound walls (flesh,
+  darker muscle deeper in, bone where it hits a bone rod) are drawn inside it. Wounds stay
+  put on the body however he moves afterwards.
+- Each wound starts blood runs that walk down his skin the way gravity pulls, and drip off
+  where they end up hanging. Drops leave marks where they land. Exit wounds spray drops.
+- Once he is dead, parts shot clean off come off and fall, bounce and lie where they land.
+
+## Credits and permissions
+
+- Blood runs: the design and every number are KUPOkinz's, from the Dynamic Blood System of
+  TTWVR (Tale of Two Wastelands VR), used in Brutally RealRTCW VR with his permission.
+  **Credit him in anything that uses this.** His permission was given for Brutally RealRTCW VR;
+  ask him whether it covers a MoHAA version before anything is released.
+- No game art is shipped. `misc/brutalgore/make_brutalgore_pk3.py` builds `zz_brutalgore.pk3`
+  (three shaders and one blood drop texture it draws itself). Put it in the game's `main`
+  folder.
+- The low-poly gore skeleton mesh used by Brutally RealRTCW VR is **not** used here (its licence
+  may not cover a second game). Bones are rods along the skeleton, as before the mesh existed.
+  The hook is still there: `Gore_SetSkeleton(text, size)` in `cg_brutalgore.cpp`
+  `CG_BrutalGore_Init` takes a skeleton OBJ's text, fitted between the Biped joints by name.
+
+## How it fits together
+
+| Part | Where |
+|------|-------|
+| Voxels, carving, wound surface, pieces (unchanged) | `code/cgame/gore/gorecore.cpp` |
+| Blood runs (unchanged) | `code/cgame/gore/bloodruns.cpp` |
+| Bodies, shots, skin holes, flesh, runs (plus `Gore_SetUnits`, `Gore_LoadMesh`) | `code/cgame/cg_gore.cpp` |
+| MoHAA glue: SKD loading, entities, hits, drawing, drops, pieces | `code/cgame/cg_brutalgore.cpp` |
+| What the renderer draws | `code/qcommon/gore_draw.h` |
+| Renderer hooks (holes, wound walls, a pose override for pieces) | `code/renderergl1/tr_model.cpp` `R_Gore_*`, `RB_SkelMesh`, `R_AddSkelSurfaces` |
+| `refEntity_t.goreDraw`, `goreMode`, `goreBones` | `code/renderercommon/tr_types.h` |
+| cgame imports `Gore_GetSkel`, `Gore_GetLocalChannel`, `Gore_GetPose` | `code/cgame/cg_public.h`, `code/client/cl_cgame.cpp` |
+| The hit message `CGM_BRUTAL_GORE_HIT` (single player only) | `code/fgame/bg_public.h`, `code/fgame/weaputils.cpp`, `code/cgame/cg_parsemsg.cpp` |
+| Test (no game) | `code/tests/test_gore_mesh.cpp`, `ctest -R gore` |
+
+A character's voxel body is made from all the SKD meshes in its TIKI (surfaces numbered in
+the order the renderer draws them), posed as the first frame of its first animation. Bones
+of the first mesh are the TIKI's own; the others' go through their channels, as the renderer
+does. A gored body is drawn in full detail (no LOD collapse), since its holes were worked out
+on every vertex.
+
+## Cvars
+
+| Cvar | Default | |
+|------|---------|--|
+| `cg_gore` | 1 | 0 turns it all off |
+| `cg_goreUnit` | 0.02 | a model unit in metres (MoHAA's characters: roughly 0.75 to 0.8 of an inch); changing it makes the bodies again |
+| `cg_goreCell` | 0.6 | voxel size in inches (0.3 to 2) |
+| `cg_goreBloodRuns` | 1 | blood running down bodies |
+| `cg_goreSever` | 1 | parts shot off dead bodies fall off |
+| `cg_goreDebug` | 0 | prints what each shot did |
+
+`goretest [n]` shoots n rifle rounds from your eye into the character you're looking at.
+
+## Not ported yet
+
+- Wall runs and pools of blood (Brutally RealRTCW VR's `cg_vrblood.c`): drops only leave marks.
+- Blood decals soaking round the holes on the skin (`R_VRX_Decals`), knife cuts, explosions
+  taking limbs off, a living soldier losing a limb.
+- Multiplayer: the hit message is only sent in single player (stock clients don't know it).
+- Corpses go non-solid in MoHAA, so they take no more shots; the ragdoll work changes that.
+
+## Not checked
+
+Built and the gore test passes on Linux. It has not been run in the game: the SKD loading,
+the pose read, the renderer hooks and the unit factor are untested against real MoHAA models.
+Soldiers with surfaces hidden per entity (alternative gear) have those surfaces in their
+voxel body too.
