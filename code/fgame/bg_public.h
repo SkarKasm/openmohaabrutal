@@ -735,6 +735,13 @@ movement on the server game.
     void BG_PlayerStateToEntityState(playerState_t *ps, entityState_t *s, qboolean snap);
     void BG_PlayerStateToEntityStateExtraPolate(playerState_t *ps, entityState_t *s, int time, qboolean snap);
 
+    // Brutal gore (cgame cg_brutalgore.cpp): a bullet into someone, sent in single player only
+    // (fgame weaputils.cpp BulletAttack). The same number in both protocols' message sets (past
+    // the end of both, and BG_MapCGMToProtocol leaves numbers over 40 alone): entity (short),
+    // where it hit and the way it was going (3 floats each), the hit location + 1 (byte), the
+    // damage (short), the means of death (byte)
+#define CGM_BRUTAL_GORE_HIT 60
+
     enum cg_message_ver_15_e {
         CGM_NONE,
         CGM_BULLET_1,
