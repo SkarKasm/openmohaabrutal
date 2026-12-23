@@ -899,6 +899,22 @@ extern "C" {
     void CG_BB_Impact(const vec3_t point, const vec3_t dir, int entityNum, int damage);
     void CG_BB_Spurt(const vec3_t origin, const vec3_t dir, float speed, int count, float spread);
     void CG_BB_Drip(const vec3_t pos, const vec3_t vel, int owner);
+    // a wound that keeps bleeding (cg_brutalgore.cpp keeps one of these for each)
+    typedef struct {
+        int   last, phase, nextDrip;
+        float acc;
+        int   owner;                    // whose wound (his own blood doesn't land on him as it leaves)
+        int   lastDrop, lastDropBorn;   // the stream's last drop: the next one joins on to it
+    } bbWound_t;
+    enum {
+        BB_ARTERY = 1,
+        BB_FLOW,
+        BB_SEEP
+    };
+    void     CG_BB_Wound(bbWound_t *b, const vec3_t p, const vec3_t n, const vec3_t down, int kind, float strength);
+    qboolean CG_BB_Near(const vec3_t org, float radius);
+    void     CG_BB_Body(int entityNum, int numCaps, vec3_t a[], vec3_t b[], const float *r);
+    void     CG_BrutalGore_DropLanded(int entityNum, const vec3_t point, const vec3_t normal, float amount);
     void CG_BrutalGore_Body(centity_t *cent, refEntity_t *model, int parent);
     void CG_BrutalGore_AddFrame(void);
     void CG_BrutalGore_Test_f(void);

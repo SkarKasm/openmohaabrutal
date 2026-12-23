@@ -73,8 +73,25 @@ typedef struct {
     qboolean mark;
     int      owner;
     qboolean glanced;
+    qboolean clear;                 // well away from whoever it came out of: it can land on him
     int      prev, prevBorn;
 } bbDrop_t;
+
+// the bodies drawn this frame, as capsules round their bones (CG_BB_Body): blood that flies
+// into one lands on him
+#define BB_MAX_BODIES 16
+#define BB_MAX_CAPS   24
+
+typedef struct {
+    int    entityNum, time, num;
+    vec3_t a[BB_MAX_CAPS], b[BB_MAX_CAPS], mid[BB_MAX_CAPS];
+    float  r[BB_MAX_CAPS], reach[BB_MAX_CAPS];
+    vec3_t mins, maxs;
+} bbBody_t;
+
+static bbBody_t bbBodies[BB_MAX_BODIES];
+static vec3_t   bbDropMins, bbDropMaxs;     // round every drop in the air last frame (CG_BB_Near)
+static int      bbDropsLive, bbOnBodies;
 
 static bbDrop_t  bbDrops[BB_MAX];
 static int       bbNext, bbLastUpdate, bbMarkSecond, bbMarksThisSecond;
@@ -886,6 +903,247 @@ static void BB_Mark(bbDrop_t *d, const trace_t *tr)
 
 /*
 =================
+CG_BB_Near / CG_BB_Body
+
+Bodies drawn near blood in the air give their bones as capsules (a to b, radius r): blood that
+flies into one lands on him (CG_BrutalGore_DropLanded: a run or two down his clothes from where
+it hit). After Brutally RealRTCW VR's CG_VRB_Body.
+=================
+*/
+qboolean CG_BB_Near(const vec3_t org, float radius)
+{
+    int k;
+
+    if (!BB_On() || !bbDropsLive) {
+        return qfalse;
+    }
+    for (k = 0; k < 3; k++) {
+        if (org[k] + radius < bbDropMins[k] || org[k] - radius > bbDropMaxs[k]) {
+            return qfalse;
+        }
+    }
+    return qtrue;
+}
+
+void CG_BB_Body(int entityNum, int numCaps, vec3_t a[], vec3_t b[], const float *r)
+{
+    bbBody_t *bd = NULL, *old = &bbBodies[0];
+    int       i, k;
+
+    for (i = 0; i < BB_MAX_BODIES; i++) {
+        if (bbBodies[i].time && bbBodies[i].entityNum == entityNum) {
+            bd = &bbBodies[i];
+            break;
+        }
+        if (bbBodies[i].time < old->time) {
+            old = &bbBodies[i];
+        }
+    }
+    if (!bd) {
+        bd = old;
+    }
+    bd->entityNum = entityNum;
+    bd->time      = cg.time ? cg.time : 1;
+    bd->num       = numCaps > BB_MAX_CAPS ? BB_MAX_CAPS : numCaps;
+    ClearBounds(bd->mins, bd->maxs);
+    for (i = 0; i < bd->num; i++) {
+        VectorCopy(a[i], bd->a[i]);
+        VectorCopy(b[i], bd->b[i]);
+        bd->r[i] = r[i];
+        VectorAdd(a[i], b[i], bd->mid[i]);
+        VectorScale(bd->mid[i], 0.5f, bd->mid[i]);
+        bd->reach[i] = 0.5f * Distance(a[i], b[i]) + r[i];
+        for (k = 0; k < 3; k++) {
+            float lo = (a[i][k] < b[i][k] ? a[i][k] : b[i][k]) - r[i];
+            float hi = (a[i][k] > b[i][k] ? a[i][k] : b[i][k]) + r[i];
+            bd->mins[k] = lo < bd->mins[k] ? lo : bd->mins[k];
+            bd->maxs[k] = hi > bd->maxs[k] ? hi : bd->maxs[k];
+        }
+    }
+}
+
+// the closest two points of segments p0-p1 and q0-q1; the squared distance between them
+static float BB_SegSeg(const vec3_t p0, const vec3_t p1, const vec3_t q0, const vec3_t q1, vec3_t cp, vec3_t cq)
+{
+    vec3_t d1, d2, r, e;
+    float  a, b, c, f, ee, den, s, t;
+
+    VectorSubtract(p1, p0, d1);
+    VectorSubtract(q1, q0, d2);
+    VectorSubtract(p0, q0, r);
+    a   = DotProduct(d1, d1);
+    ee  = DotProduct(d2, d2);
+    f   = DotProduct(d2, r);
+    c   = DotProduct(d1, r);
+    b   = DotProduct(d1, d2);
+    den = a * ee - b * b;
+    s   = den > 1e-6f ? (b * f - c * ee) / den : 0;
+    s   = s < 0 ? 0 : s > 1 ? 1 : s;
+    t   = ee > 1e-6f ? (b * s + f) / ee : 0;
+    if (t < 0) {
+        t = 0;
+        s = a > 1e-6f ? -c / a : 0;
+    } else if (t > 1) {
+        t = 1;
+        s = a > 1e-6f ? (b - c) / a : 0;
+    }
+    s = s < 0 ? 0 : s > 1 ? 1 : s;
+    VectorMA(p0, s, d1, cp);
+    VectorMA(q0, t, d2, cq);
+    VectorSubtract(cp, cq, e);
+    return DotProduct(e, e);
+}
+
+// did this drop, moving from d->last to d->pos, land on anyone drawn this frame?
+static qboolean BB_HitBodies(bbDrop_t *d)
+{
+    vec3_t lo, hi, mid;
+    float  reach;
+    int    i, j, k;
+
+    for (k = 0; k < 3; k++) {
+        lo[k]  = d->last[k] < d->pos[k] ? d->last[k] : d->pos[k];
+        hi[k]  = d->last[k] > d->pos[k] ? d->last[k] : d->pos[k];
+        mid[k] = 0.5f * (lo[k] + hi[k]);
+    }
+    reach = 0.5f * Distance(d->last, d->pos);
+    for (i = 0; i < BB_MAX_BODIES; i++) {
+        bbBody_t *bd   = &bbBodies[i];
+        float     best = 1e9f;
+        int       bj   = -1;
+        vec3_t    bp = {0, 0, 0}, bq = {0, 0, 0};
+        qboolean  own;
+
+        if (!bd->time || cg.time - bd->time > 100 || !bd->num) {
+            continue;
+        }
+        if (hi[0] < bd->mins[0] || lo[0] > bd->maxs[0] || hi[1] < bd->mins[1] || lo[1] > bd->maxs[1]
+            || hi[2] < bd->mins[2] || lo[2] > bd->maxs[2]) {
+            if (bd->entityNum == d->owner) {
+                d->clear = qtrue; // well away from him
+            }
+            continue;
+        }
+        own = bd->entityNum == d->owner;
+        for (j = 0; j < bd->num; j++) {
+            vec3_t cp, cq, off;
+            float  d2, rr = bd->r[j];
+            VectorSubtract(mid, bd->mid[j], off);
+            if (DotProduct(off, off) > (reach + bd->reach[j]) * (reach + bd->reach[j])) {
+                continue;
+            }
+            d2 = BB_SegSeg(d->last, d->pos, bd->a[j], bd->b[j], cp, cq);
+            if (d2 < rr * rr && d2 - rr * rr < best) {
+                best = d2 - rr * rr;
+                bj   = j;
+                VectorCopy(cp, bp);
+                VectorCopy(cq, bq);
+            }
+        }
+        if (own && !d->clear) {
+            // still coming out of him: it can land on him once it has left him (with the runs
+            // on, once it has flown a moment, so a shot's spray spatters his own shoulders)
+            if (bj < 0 || (cg.time - d->born > 90 && BB_RunsOn())) {
+                d->clear = qtrue;
+            }
+            continue;
+        }
+        if (bj >= 0) {
+            vec3_t nrm, at;
+            VectorSubtract(bp, bq, nrm);
+            if (VectorNormalize(nrm) < 0.01f) {
+                VectorSubtract(d->last, bq, nrm);
+                if (VectorNormalize(nrm) < 0.01f) {
+                    VectorNegate(d->vel, nrm);
+                    VectorNormalize(nrm);
+                }
+            }
+            VectorMA(bq, bd->r[bj], nrm, at);
+            CG_BrutalGore_DropLanded(bd->entityNum, at, nrm, d->amount);
+            bbOnBodies++;
+            return qtrue;
+        }
+    }
+    return qfalse;
+}
+
+/*
+=================
+CG_BB_Wound
+
+Called once a frame for a bleeding wound (cg_brutalgore.cpp). p: the wound, n: out of it, down:
+the way blood runs on the skin there. kind: BB_ARTERY (a jet with his heartbeat), BB_FLOW (the
+chest, the belly: a weaker push) or BB_SEEP (drips only). strength 0..1. After Brutally RealRTCW
+VR's CG_VRB_Wound.
+=================
+*/
+void CG_BB_Wound(bbWound_t *b, const vec3_t p, const vec3_t n, const vec3_t down, int kind, float strength)
+{
+    int    dt, i, count;
+    float  t, beat, speed;
+    vec3_t v, side, at;
+
+    if (!BB_On() || strength <= 0.01f) {
+        return;
+    }
+    dt      = b->last ? cg.time - b->last : 16;
+    b->last = cg.time;
+    if (dt <= 0) {
+        return;
+    }
+    dt = dt > 100 ? 100 : dt;
+    if (!b->phase) {
+        b->phase = 1 + rand() % 1000;
+    }
+    t = (cg.time + b->phase) * 0.001f;
+    CrossProduct(n, down, side);
+
+    if (kind == BB_ARTERY || kind == BB_FLOW) {
+        // his heartbeat: a strong push, then a weak one, about 80 a minute
+        float ph = fmod(t * 1.35f, 1.0f);
+        beat     = ph < 0.18f ? sin(ph / 0.18f * M_PI) : ph < 0.38f ? 0.45f * sin((ph - 0.18f) / 0.2f * M_PI) : 0;
+        if (kind == BB_ARTERY) {
+            // (a drop every frame or so: the rope through them is the stream)
+            speed = (35 + 120 * beat) * (0.4f + 0.6f * strength) * BB_U;
+            b->acc += dt * 0.001f * (45 + 50 * beat) * (0.3f + 0.7f * strength);
+        } else {
+            speed = (12 + 45 * beat) * (0.5f + 0.5f * strength) * BB_U;
+            b->acc += dt * 0.001f * 40 * beat * strength;
+        }
+        count = (int)b->acc;
+        b->acc -= count;
+        for (i = 0; i < count && i < 8; i++) {
+            float     wob = sin(t * 7.0f) * 0.15f; // the jet wavers
+            bbDrop_t *d;
+            VectorMA(n, wob, side, v);
+            VectorMA(v, 0.25f + 0.04f * crandom(), down, v);
+            VectorNormalize(v);
+            VectorScale(v, speed * (0.97f + 0.06f * random()), v);
+            VectorMA(p, 0.4f * BB_U, n, at);
+            d = BB_New(
+                BB_STREAM, at, v, (kind == BB_ARTERY ? 0.4f + 0.25f * beat : 0.5f) + random() * 0.08f, 1800, b->owner
+            );
+            // joined on to the drop before (one stream until it gives out between beats)
+            if (b->lastDropBorn && cg.time - b->lastDropBorn <= 90) {
+                d->prev     = b->lastDrop;
+                d->prevBorn = b->lastDropBorn;
+            }
+            b->lastDrop     = d - bbDrops;
+            b->lastDropBorn = d->born;
+        }
+    }
+    // and it runs and drips off him
+    if (cg.time >= b->nextDrip) {
+        VectorMA(p, (0.6f + random() * 1.2f) * BB_U, down, at);
+        VectorScale(down, 8 * BB_U, v);
+        v[2] -= 15 * BB_U;
+        BB_New(BB_DRIP, at, v, 0.5f + random() * 0.3f, 3000, b->owner);
+        b->nextDrip = cg.time + (int)((kind == BB_SEEP ? 450 : 220) / (0.3f + strength)) + rand() % 250;
+    }
+}
+
+/*
+=================
 CG_BB_Frame
 
 Once a frame, after the entities: the drops moved on and drawn, the runs moved on and drawn.
@@ -917,12 +1175,24 @@ void CG_BB_Frame(void)
         for (k = 0; k < BB_MAX; k++) {
             live += bbDrops[k].life != 0;
         }
-        cgi.Printf("brutal blood: %d drops in the air, %d landed this second\n", live, bbOnWorld);
+        cgi.Printf(
+            "brutal blood: %d drops in the air, %d landed on the world and %d on bodies this second\n", live, bbOnWorld,
+            bbOnBodies
+        );
         bbOnWorld     = 0;
+        bbOnBodies    = 0;
         bbDebugSecond = cg.time / 1000;
     }
 
     if (sec > 0) {
+        vec3_t   newMins, newMaxs;
+        int      newLive = 0, k;
+        qboolean bbAnyBodies = qfalse;
+
+        ClearBounds(newMins, newMaxs);
+        for (i = 0; i < BB_MAX_BODIES; i++) {
+            bbAnyBodies |= bbBodies[i].time && cg.time - bbBodies[i].time <= 100;
+        }
         for (i = 0; i < BB_MAX; i++) {
             bbDrop_t *d = &bbDrops[i];
             float     k2, age;
@@ -941,6 +1211,15 @@ void CG_BB_Frame(void)
             d->vel[2] -= BB_GRAVITY * sec;
             VectorCopy(d->pos, d->last);
             VectorMA(d->pos, sec, d->vel, d->pos);
+            if (d->kind != BB_MIST && bbAnyBodies && BB_HitBodies(d)) {
+                d->life = 0;
+                continue;
+            }
+            for (k = 0; k < 3; k++) {
+                newMins[k] = d->pos[k] < newMins[k] ? d->pos[k] : newMins[k];
+                newMaxs[k] = d->pos[k] > newMaxs[k] ? d->pos[k] : newMaxs[k];
+            }
+            newLive++;
             // (with the runs on, the mist lands too: a cone of fine streaks on the wall behind)
             if ((d->kind != BB_MIST || BB_RunsOn()) && cg.time - d->lastTrace >= BB_TRACE_MS) {
                 trace_t tr;
@@ -961,6 +1240,9 @@ void CG_BB_Frame(void)
                 VectorCopy(d->pos, d->traced);
             }
         }
+        VectorCopy(newMins, bbDropMins);
+        VectorCopy(newMaxs, bbDropMaxs);
+        bbDropsLive = newLive;
         BB_UpdateRuns(sec);
     }
     BB_DrawRuns();
@@ -1013,6 +1295,8 @@ void CG_BB_Clear(void)
     memset(bbDrops, 0, sizeof(bbDrops));
     memset(bbCells, 0, sizeof(bbCells));
     memset(bbRuns, 0, sizeof(bbRuns));
+    memset(bbBodies, 0, sizeof(bbBodies));
+    bbDropsLive = 0;
     bbNext = bbNextRun = 0;
     bbRunAcc           = 0;
     bbLastUpdate       = cg.time;

@@ -47,6 +47,11 @@ any later version.
 #define BG_PIECE_LIFE       30000
 #define BG_MAX_DROPS        256
 #define BG_MAX_QUEUED       96              // bullet hits waiting for their frame (BG_ShotQueue)
+#define BG_MAX_WOUNDS       8               // wounds that keep bleeding, a body
+#define BG_PUMP_MS          5000            // a fresh wound pumps this long, then seeps
+#define BG_SEEP_MS          12000           // and stops
+#define BG_PUMP_RANGE       2000            // further from the eye than this: no blood from his wounds
+#define BG_PUMPS_A_FRAME    6               // wounds pumping at once (the rest seep: a shotgun's eight)
 
 static cvar_t *cg_gore;             // 0: none of this
 static cvar_t *cg_goreUnit;         // a model unit in metres (OpenMoHAA's characters: about 0.02)
@@ -66,7 +71,18 @@ typedef struct {
     int      gore;                  // cg_gore.cpp's model, -1 when it can't be had
     int      numBones;
     char     names[BG_MAX_BONES][32];
+    int      parents[BG_MAX_BONES];
+    float    capR[BG_MAX_BONES];    // the capsule from this bone's parent to it, its radius (0: none)
+    int      head, neck;            // (the head is a capsule of its own, on from the neck)
 } bgModel_t;
+
+typedef struct {
+    vec3_t    restPoint, restHint;  // where it is and which way out of him (the rest pose)
+    int       bone, born;
+    float     rate;
+    qboolean  artery;               // the neck, the head, a thigh, or where the round came out
+    bbWound_t pump;
+} bgWound_t;
 
 typedef struct {
     int         entityNum;
@@ -84,6 +100,9 @@ typedef struct {
     float       scale;              // tiki load scale times the entity's
     int         numBones;
     qboolean    posed;              // pose worked out for ref
+    int         numWounds, nextWound;
+    int         nextLand;           // blood landing on him starts a run no more often than this
+    bgWound_t   wounds[BG_MAX_WOUNDS];
     float       pose[BG_MAX_BONES * 12];
 } bgEnt_t;
 
@@ -236,6 +255,62 @@ static int BG_MapBone(dtiki_t *tiki, skelHeaderGame_t *skel, int mesh, int bone)
     return cgi.Gore_GetLocalChannel(tiki, skel->pBones[bone].channel);
 }
 
+/*
+=================
+BG_Capsules
+
+The body as capsules round its bones, for blood in the air to land on (cg_brutalblood.cpp
+CG_BB_Body): from each bone's parent to it, as thick as the parent's part of him is (world
+units: OpenMoHAA's characters are about 90 tall). Fingers, toes and tags have none.
+=================
+*/
+static float BG_PartRadius(const char *name)
+{
+    static const struct {
+        const char *part;
+        float       r;
+    } parts[] = {
+        {"Pelvis",   7.0f},
+        {"Spine",    7.5f},
+        {"Neck",     3.0f},
+        {"Clavicle", 3.5f},
+        {"UpperArm", 2.8f},
+        {"Forearm",  2.3f},
+        {"Thigh",    4.2f},
+        {"Calf",     3.0f},
+    };
+    int i;
+
+    for (i = 0; i < (int)(sizeof(parts) / sizeof(parts[0])); i++) {
+        if (Q_stristr(name, parts[i].part)) {
+            return parts[i].r;
+        }
+    }
+    return 0;
+}
+
+static void BG_Capsules(bgModel_t *m, const int *parents, const int *flags)
+{
+    int i;
+
+    m->head = m->neck = -1;
+    for (i = 0; i < m->numBones; i++) {
+        const char *name = m->names[i];
+        int         p    = parents[i];
+
+        m->parents[i] = p;
+        m->capR[i]    = 0;
+        if (Q_stristr(name, "Head") && !Q_stristr(name, "tag") && m->head < 0) {
+            m->head = i;
+            m->neck = p;
+        }
+        if (p < 0 || flags[i] || Q_stristr(name, "Finger") || Q_stristr(name, "Toe")) {
+            continue;
+        }
+        m->capR[i] = BG_PartRadius(m->names[p]);
+    }
+}
+
 static int BG_LoadModel(bgModel_t *m, dtiki_t *tiki, qhandle_t hModel)
 {
     static float  rest[BG_MAX_BONES * 12];
@@ -360,6 +435,8 @@ static int BG_LoadModel(bgModel_t *m, dtiki_t *tiki, qhandle_t hModel)
             break;
         }
     }
+
+    BG_Capsules(m, parents, flags);
 
     cell = (cg_goreCell->value < 0.3f ? 0.3f : (cg_goreCell->value > 2.0f ? 2.0f : cg_goreCell->value)) * 0.0254f
          / bgUnitLoaded;
@@ -684,6 +761,191 @@ static void BG_RunsFrame(int body, const float *pose, const vec3_t origin, vec3_
 
 /*
 =================
+BG_BodyCaps
+
+A body near blood in the air: its bones as capsules (world space), so what flies into him lands
+on him.
+=================
+*/
+static void BG_BodyCaps(bgEnt_t *e)
+{
+    vec3_t     a[24], b[24];
+    float      r[24];
+    bgModel_t *m;
+    int        i, n = 0;
+
+    if (e->model < 0 || e->model >= BG_MAX_MODELS || !BG_Pose(e)) {
+        return;
+    }
+    m = &bgModels[e->model];
+    for (i = 0; i < m->numBones && i < e->numBones && n < 24; i++) {
+        int p = m->parents[i];
+        if (m->capR[i] <= 0 || p < 0 || p >= e->numBones) {
+            continue;
+        }
+        BG_ToWorld(e->origin, e->axis, e->scale, e->pose + p * 12 + 9, a[n], qfalse);
+        BG_ToWorld(e->origin, e->axis, e->scale, e->pose + i * 12 + 9, b[n], qfalse);
+        r[n] = m->capR[i] * (e->scale > 0 ? e->scale / (e->tiki ? e->tiki->load_scale : 1.0f) : 1.0f);
+        n++;
+    }
+    if (m->head >= 0 && m->neck >= 0 && m->head < e->numBones && m->neck < e->numBones && n < 24) {
+        vec3_t up;
+        BG_ToWorld(e->origin, e->axis, e->scale, e->pose + m->neck * 12 + 9, a[n], qfalse);
+        BG_ToWorld(e->origin, e->axis, e->scale, e->pose + m->head * 12 + 9, b[n], qfalse);
+        VectorSubtract(b[n], a[n], up);
+        if (VectorNormalize(up) > 0.01f) {
+            VectorCopy(b[n], a[n]);
+            VectorMA(a[n], 6.0f, up, b[n]);
+            r[n] = 4.8f;
+            n++;
+        }
+    }
+    if (n) {
+        CG_BB_Body(e->entityNum, n, a, b, r);
+    }
+}
+
+/*
+=================
+BG_AddWound / BG_Pump
+
+Each wound a round made keeps bleeding: for the first five seconds it pumps with his heartbeat
+(a jet out of the neck, the head, a thigh or where the round came out; a weaker push out of the
+chest or belly), then it seeps and drips until it stops, after Brutally RealRTCW VR's VRG_Drips.
+=================
+*/
+static void BG_AddWound(bgEnt_t *e, const vec3_t restPoint, const vec3_t restHint, qboolean artery, float rate)
+{
+    bgWound_t *w;
+
+    if (!cg_bloodFX_On() || !e->body) {
+        return;
+    }
+    if (e->numWounds < BG_MAX_WOUNDS) {
+        w = &e->wounds[e->numWounds++];
+    } else {
+        w             = &e->wounds[e->nextWound]; // (full: the oldest stops)
+        e->nextWound = (e->nextWound + 1) % BG_MAX_WOUNDS;
+    }
+    memset(w, 0, sizeof(*w));
+    VectorCopy(restPoint, w->restPoint);
+    VectorCopy(restHint, w->restHint);
+    VectorNormalize(w->restHint);
+    w->bone       = Gore_RestBone(e->body, restPoint);
+    w->born       = cg.time;
+    w->rate       = rate;
+    w->artery     = artery;
+    w->pump.owner = e->entityNum;
+}
+
+static void BG_Pump(bgEnt_t *e)
+{
+    static int pumpFrame, pumps;
+    int        i, k;
+
+    if (pumpFrame != cg.time) {
+        pumpFrame = cg.time;
+        pumps     = 0;
+    }
+    if (!e->numWounds || !e->body || !cg_bloodFX_On() || !BG_Pose(e)) {
+        return;
+    }
+    if (Distance(e->origin, cg.refdef.vieworg) > BG_PUMP_RANGE) {
+        return;
+    }
+    for (i = 0; i < e->numWounds; i++) {
+        bgWound_t *w   = &e->wounds[i];
+        int        age = cg.time - w->born;
+        vec3_t     tip, p, q, wp, wq, n, down;
+
+        if (age < 0 || age > BG_SEEP_MS || w->bone < 0) {
+            continue;
+        }
+        Gore_RestToPose(e->body, e->pose, w->bone, w->restPoint, p);
+        VectorAdd(w->restPoint, w->restHint, tip);
+        Gore_RestToPose(e->body, e->pose, w->bone, tip, q);
+        BG_ToWorld(e->origin, e->axis, e->scale, p, wp, qfalse);
+        BG_ToWorld(e->origin, e->axis, e->scale, q, wq, qfalse);
+        VectorSubtract(wq, wp, n);
+        if (VectorNormalize(n) < 0.001f) {
+            continue;
+        }
+        VectorSet(down, 0, 0, -1);
+        VectorMA(down, -DotProduct(down, n), n, down);
+        if (VectorNormalize(down) < 0.1f) {
+            PerpendicularVector(down, n);
+        }
+        if (age < BG_PUMP_MS && pumps < BG_PUMPS_A_FRAME) {
+            pumps++;
+            CG_BB_Wound(
+                &w->pump, wp, n, down, w->artery ? BB_ARTERY : BB_FLOW,
+                (1.0f - age / (float)BG_PUMP_MS) * (w->rate > 1 ? 1 : w->rate)
+            );
+        } else {
+            CG_BB_Wound(&w->pump, wp, n, down, BB_SEEP, 0.6f * (1.0f - age / (float)BG_SEEP_MS));
+        }
+    }
+    // (the oldest ones done with: their slots free)
+    for (i = k = 0; i < e->numWounds; i++) {
+        if (cg.time - e->wounds[i].born <= BG_SEEP_MS) {
+            e->wounds[k++] = e->wounds[i];
+        }
+    }
+    if (k != e->numWounds) {
+        e->numWounds = k;
+        e->nextWound = 0;
+    }
+}
+
+/*
+=================
+CG_BrutalGore_DropLanded
+
+Blood that flew into someone (cg_brutalblood.cpp) lands where it hit him: a run or two of its
+own down his clothes from there, after Brutally RealRTCW VR's CG_VRGore_DropLanded.
+=================
+*/
+void CG_BrutalGore_DropLanded(int entityNum, const vec3_t point, const vec3_t normal, float amount)
+{
+    bgEnt_t   *e;
+    bgModel_t *m;
+    vec3_t     p, tip, n, rp, rtip, hint;
+
+    if (amount < 0.2f || !BG_On() || !BG_Runs() || !cg.snap || entityNum < 0 || entityNum >= MAX_GENTITIES
+        || entityNum == cg.snap->ps.clientNum) {
+        return;
+    }
+    e = BG_Ent(entityNum);
+    if (!e || cg.time - e->lastSeen > 500 || e->model < 0 || e->model >= BG_MAX_MODELS) {
+        return;
+    }
+    m = &bgModels[e->model];
+    if (m->tiki != e->tiki || m->gore <= 0 || cg.time < e->nextLand) {
+        return;
+    }
+    e->nextLand = cg.time + 120; // (each run is the whole skin posed once: a jet's every drop would stall)
+    e->numBones = m->numBones;
+    if (!BG_Pose(e)) {
+        return;
+    }
+    if (!e->body) {
+        if (Gore_BodiesInUse() >= 16 || !(e->body = Gore_NewBody(m->gore))) {
+            return; // (no room for one more: the blood is lost on him)
+        }
+    }
+    BG_ToModel(e->origin, e->axis, e->scale, point, p, qfalse);
+    VectorNormalize2(normal, n);
+    BG_ToModel(e->origin, e->axis, e->scale, n, n, qtrue);
+    VectorAdd(p, n, tip);
+    if (!Gore_PoseToRest(e->body, e->pose, p, rp) || !Gore_PoseToRest(e->body, e->pose, tip, rtip)) {
+        return;
+    }
+    VectorSubtract(rtip, rp, hint);
+    Gore_Bleed(e->body, e->pose, rp, hint, 2.4f * sqrt(amount), 3, (unsigned)cg.time * 31u + rand());
+}
+
+/*
+=================
 BG_Sever
 
 A dead body's parts shot clean off: each falls away as itself, in the pose it had.
@@ -840,6 +1102,16 @@ static void BG_Shot(int entityNum, const vec3_t point, const vec3_t dir, int dam
             r.length,
             r.exited ? "out the back" : "stayed in"
         );
+    }
+    {
+        // the wound keeps bleeding (a jet out of an artery, or where the round came out)
+        qboolean artery = location == HITLOC_NECK || location == HITLOC_HEAD || location == HITLOC_R_LEG_UPPER
+                       || location == HITLOC_L_LEG_UPPER;
+        VectorScale(r.restDir, -1, out);
+        BG_AddWound(e, r.restEntry, out, artery, 0.6f + 0.7f * random());
+        if (r.exited) {
+            BG_AddWound(e, r.restExit, r.restDir, qtrue, 1.3f * (0.6f + 0.7f * random()));
+        }
     }
     if (BG_Runs()) {
         int kind = rIn >= 0.0135f ? 1 : 0; // a heavy round
@@ -1070,10 +1342,20 @@ void CG_BrutalGore_Body(centity_t *cent, refEntity_t *model, int parent)
     if (dead && e->body) {
         BG_Pool(e, model);
     }
+    // blood in the air near him: it can land on him
+    if (cg_bloodFX_On() && CG_BB_Near(e->origin, 64)) {
+        int mi = BG_Model(e->tiki, model->hModel, qfalse);
+        if (mi >= 0 && bgModels[mi].gore > 0) {
+            e->model    = mi;
+            e->numBones = bgModels[mi].numBones;
+            BG_BodyCaps(e);
+        }
+    }
 
     if (!e->body || !BG_Pose(e)) {
         return;
     }
+    BG_Pump(e);
     BG_RunsFrame(e->body, e->pose, e->origin, e->axis, e->scale);
     d = Gore_Draw(e->body, e->pose, bgWhite, bgNone, bgUp);
     if (!d) {
