@@ -228,18 +228,11 @@ bool G_HitReact_Holding(Actor *self)
     hrState_t *s;
     int        now = HR_Now();
 
-    if (!g_hitreact || g_hitreact->integer <= 0) {
-        return false;
-    }
     if (self->IsDead() || (s = HR_Slot(self)) == NULL) {
         return false;
     }
-    // Each time only counts once it has been set: a zeroed slot (every actor at the start of a
-    // level) would otherwise read as stunned for the first HR_SLACK ms and put every actor in
-    // pain, which held the m1l1 intro's soldiers and stalled its scripts.
-    return (s->stunUntil && now < s->stunUntil + HR_SLACK) || (s->staggerUntil && now < s->staggerUntil + HR_SLACK)
-        || (s->downedAt && !s->upAt) || (s->upAt && now < s->upAt + HR_GETUP_MS)
-        || (s->getUpHold && now < s->getUpHold);
+    return now < s->stunUntil + HR_SLACK || now < s->staggerUntil + HR_SLACK || (s->downedAt && !s->upAt)
+        || (s->upAt && now < s->upAt + HR_GETUP_MS) || now < s->getUpHold;
 }
 
 void G_HitReact_Think(Actor *self)
