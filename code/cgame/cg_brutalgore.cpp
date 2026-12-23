@@ -53,6 +53,8 @@ static cvar_t *cg_goreCell;         // voxel size, inches
 static cvar_t *cg_goreDebug;
 static cvar_t *cg_goreBloodRuns;
 static cvar_t *cg_goreSever;
+static cvar_t *cg_goreSpray;        // blood thrown off each bullet hit (0: none)
+static cvar_t *cg_gorePool;         // marks in the pool under a wounded corpse (0: none)
 
 static qhandle_t bgFleshShader, bgInsideShader, bgDropShader;
 static float     bgUnitLoaded;      // the unit the models were made in (a change starts afresh)
@@ -71,6 +73,8 @@ typedef struct {
     int         model;              // bgModels index
     int         body;               // cg_gore.cpp body once it has a wound, 0 before
     qboolean    dead;
+    int         deadAt;             // cg.time he was first seen dead (0: alive)
+    int         poolSteps, nextPool; // the pool under him: marks laid, when the next one grows it
     refEntity_t ref;                // as it was last drawn
     int         parent;
     vec3_t      origin, axis[3];
@@ -169,6 +173,8 @@ void CG_BrutalGore_Init(void)
     cg_goreUnit      = cgi.Cvar_Get("cg_goreUnit", "0.02", CVAR_ARCHIVE);
     cg_goreCell      = cgi.Cvar_Get("cg_goreCell", "0.6", CVAR_ARCHIVE);
     cg_goreDebug     = cgi.Cvar_Get("cg_goreDebug", "0", 0);
+    cg_goreSpray     = cgi.Cvar_Get("cg_goreSpray", "1", CVAR_ARCHIVE);
+    cg_gorePool      = cgi.Cvar_Get("cg_gorePool", "7", CVAR_ARCHIVE);
     cg_goreBloodRuns = cgi.Cvar_Get("cg_goreBloodRuns", "1", CVAR_ARCHIVE);
     cg_goreSever     = cgi.Cvar_Get("cg_goreSever", "1", CVAR_ARCHIVE);
 
@@ -513,7 +519,7 @@ static void BG_Drops(float dt)
                     tr.endpos,
                     tr.plane.normal,
                     random() * 360,
-                    1.0f + random() * 1.5f,
+                    2.5f + random() * 3.0f,
                     0.45f,
                     0.02f,
                     0.02f,
@@ -529,6 +535,90 @@ static void BG_Drops(float dt)
         }
         VectorCopy(end, d->pos);
     }
+}
+
+/*
+=================
+BG_Spray
+
+A bullet into someone throws blood on: a few drops out along its path (more for a heavier
+round) and one or two back towards the shooter. They fall and mark what they land on.
+=================
+*/
+static void BG_Spray(const vec3_t point, const vec3_t dir, int damage)
+{
+    vec3_t d, v;
+    int    n, i;
+
+    if (!cg_goreSpray || cg_goreSpray->integer <= 0) {
+        return;
+    }
+    VectorNormalize2(dir, d);
+    n = 3 + (damage > 0 ? damage : 30) / 25;
+    if (n > 9) {
+        n = 9;
+    }
+    for (i = 0; i < n; i++) {
+        float speed = 90 + random() * 160;
+        v[0]        = d[0] * speed + crandom() * 45;
+        v[1]        = d[1] * speed + crandom() * 45;
+        v[2]        = d[2] * speed + 40 + random() * 60;
+        BG_Drop(point, v);
+    }
+    for (i = 0; i < 2; i++) {
+        float speed = 40 + random() * 60;
+        v[0]        = -d[0] * speed + crandom() * 25;
+        v[1]        = -d[1] * speed + crandom() * 25;
+        v[2]        = 20 + random() * 40;
+        BG_Drop(point, v);
+    }
+}
+
+/*
+=================
+BG_Pool
+
+A wounded body lying dead bleeds into a pool under him: from a second after he falls, a
+mark every 0.6 s, each a little wider, up to cg_gorePool of them (0: none).
+=================
+*/
+static void BG_Pool(bgEnt_t *e, const refEntity_t *model)
+{
+    trace_t tr;
+    vec3_t  start, end;
+    int     max = cg_gorePool ? cg_gorePool->integer : 0;
+
+    if (max <= 0 || !e->deadAt || e->poolSteps >= max || cg.time < e->nextPool || !bgDropShader
+        || !cg_addMarks->integer) {
+        return;
+    }
+    // under his middle: his lighting origin (the middle of his box, or where his ragdoll lies,
+    // cg_ragdoll.cpp)
+    VectorCopy(model->lightingOrigin, start);
+    start[2] += 8;
+    VectorCopy(start, end);
+    end[2] -= 96;
+    CG_Trace(&tr, start, vec3_origin, vec3_origin, end, e->entityNum, MASK_SOLID, qfalse, qfalse, "BrutalGore pool");
+    e->nextPool = cg.time + 600;
+    if (tr.fraction >= 1.0f || tr.startsolid || tr.plane.normal[2] < 0.6f) {
+        return; // (nothing level under him yet: still falling, or on a slope it would run off)
+    }
+    e->poolSteps++;
+    CG_ImpactMarkSimple(
+        bgDropShader,
+        tr.endpos,
+        tr.plane.normal,
+        random() * 360,
+        6.0f + e->poolSteps * 3.5f,
+        0.35f,
+        0.01f,
+        0.01f,
+        0.85f,
+        qfalse,
+        qfalse,
+        qtrue,
+        qfalse
+    );
 }
 
 /*
@@ -687,6 +777,7 @@ static void BG_Shot(int entityNum, const vec3_t point, const vec3_t dir, int dam
         }
     }
     BG_Round(damage, &energy, &rIn, &rOut);
+    BG_Spray(point, dir, damage);
     BG_ToModel(e->origin, e->axis, e->scale, point, p, qfalse);
     VectorNormalize2(dir, d);
     BG_ToModel(e->origin, e->axis, e->scale, d, d, qtrue);
@@ -819,7 +910,17 @@ void CG_BrutalGore_Body(centity_t *cent, refEntity_t *model, int parent)
     if (dead && !e->dead && e->body && BG_Pose(e)) {
         BG_Sever(e, NULL);
     }
+    if (dead && !e->dead) {
+        e->deadAt    = cg.time ? cg.time : 1;
+        e->poolSteps = 0;
+        e->nextPool  = cg.time + 1000;
+    } else if (!dead) {
+        e->deadAt = 0;
+    }
     e->dead = dead;
+    if (dead && e->body) {
+        BG_Pool(e, model);
+    }
 
     if (!e->body || !BG_Pose(e)) {
         return;

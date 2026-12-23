@@ -226,7 +226,10 @@ static int PW_AddModel(const navModel_t& model)
             surf.vertices.ObjectAt(a + 1).xyz.copyTo(va);
             surf.vertices.ObjectAt(b + 1).xyz.copyTo(vb);
             surf.vertices.ObjectAt(c + 1).xyz.copyTo(vc);
-            HRP_AddWorldTriangle(va, vb, vc);
+            // (the map's triangles are clockwise seen from outside; the physics wants them the
+            // other way round and ignores back faces, so bodies fell through the level. The
+            // navigation mesh turns them round too: navigation_recast_load.cpp)
+            HRP_AddWorldTriangle(va, vc, vb);
             count++;
         }
     }

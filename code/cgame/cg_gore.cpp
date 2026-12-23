@@ -251,6 +251,7 @@ struct Body {
 	std::vector<float> fxyz, fnrm;
 	std::vector<unsigned char> frgba;
 	std::vector<int> fidx;
+	size_t fidxKey[3] = { 0, 0, 0 };   // what fidx was made for: rebuilds, wall indexes, lips
 	vrGoreDraw_t draw;
 	// what draw was worked out for: the same again (the other eye, a body lying still) is reused
 	bool drawValid = false;
@@ -856,6 +857,26 @@ static bool BoneNear( const Model &m, int a, int b ) {
 	return m.parents[a] == b || m.parents[b] == a;
 }
 
+// how far apart two bones are in the skeleton: 0 the same, 1 parent and child, 2 siblings or
+// grandparent, more for anything else (up to 3: "far")
+static int BoneDist( const Model &m, int a, int b ) {
+	if ( a == b ) {
+		return 0;
+	}
+	if ( a < 0 || b < 0 || a >= m.numBones || b >= m.numBones ) {
+		return 3;
+	}
+	const int pa = m.parents[a], pb = m.parents[b];
+	if ( pa == b || pb == a ) {
+		return 1;
+	}
+	if ( ( pa >= 0 && pa == pb ) || ( pa >= 0 && pa < m.numBones && m.parents[pa] == b ) ||
+		 ( pb >= 0 && pb < m.numBones && m.parents[pb] == a ) ) {
+		return 2;
+	}
+	return 3;
+}
+
 void FleshWeights( Body &b, Model &m ) {
 	const gore::Mesh &f = b.flesh;
 	b.fleshWt.resize( f.pos.size() );
@@ -940,6 +961,11 @@ void FleshWeights( Body &b, Model &m ) {
 			const float wv = 1.0f / ( cand[c].d2 + soft );
 			for ( int k = sf.wFirst[cand[c].v]; k < sf.wFirst[cand[c].v + 1]; k++ ) {
 				const int bn = sf.wts[k].bone;
+				// (a bone far from its own in the skeleton, an arm's next to the hip it rests
+				// against in the base pose: it would drag the flesh across the gap as he moves)
+				if ( BoneDist( m, bn, own ) > 2 ) {
+					continue;
+				}
 				if ( std::find( used.begin(), used.end(), bn ) == used.end() ) {
 					used.push_back( bn );
 					acc[bn] = 0;
@@ -2786,9 +2812,22 @@ const vrGoreDraw_t *Gore_Draw( int body, const float *pose, const float ambient[
 		}
 	}
 	{
-		const size_t want = f.idx.size() + b->lips.size() * 6;
-		if ( b->fidx.size() != want ) {
-			b->fidx.assign( f.idx.begin(), f.idx.end() );
+		const size_t key[3] = { (size_t)b->rebuilds, f.idx.size(), b->lips.size() };
+		if ( b->fidx.empty() || memcmp( key, b->fidxKey, sizeof( key ) ) ) {
+			// the walls, but not a triangle joining parts far apart in the skeleton (an arm and
+			// the hip it touched in the base pose): posed, it stretched into a strip across the gap
+			b->fidx.clear();
+			for ( size_t t = 0; t + 2 < f.idx.size(); t += 3 ) {
+				const uint32_t i0 = f.idx[t], i1 = f.idx[t + 1], i2 = f.idx[t + 2];
+				if ( i0 < f.bone.size() && i1 < f.bone.size() && i2 < f.bone.size() ) {
+					const int b0 = f.bone[i0], b1 = f.bone[i1], b2 = f.bone[i2];
+					if ( BoneDist( *m, b0, b1 ) > 2 || BoneDist( *m, b1, b2 ) > 2 || BoneDist( *m, b0, b2 ) > 2 ) {
+						continue;
+					}
+				}
+				b->fidx.insert( b->fidx.end(), { (int)i0, (int)i1, (int)i2 } );
+			}
+			memcpy( b->fidxKey, key, sizeof( key ) );
 			for ( size_t i = 0; i < b->lips.size(); i++ ) {
 				const int v = (int)( nv + i * 4 );
 				b->fidx.insert( b->fidx.end(), { v, v + 1, v + 2, v, v + 2, v + 3 } );

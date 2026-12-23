@@ -190,6 +190,16 @@ static float RD_In(float inches)
     return inches * CG_Physics_UnitsPerInch();
 }
 
+// light a body where it lies, but sampled a little above it: the light grid on the floor
+// itself is dark (lying bodies came out near black)
+static void RD_LightingOrigin(const ragdoll_t *rd, refEntity_t *model)
+{
+    int k = rd->segKeyBone[HR_S_TORSO] >= 0 ? rd->segKeyBone[HR_S_TORSO] : 0;
+
+    VectorCopy(rd->bonePos[k], model->lightingOrigin);
+    model->lightingOrigin[2] += RD_In(16.0f);
+}
+
 // model space -> world, by the entity's axes (columns)
 static void RD_ToWorld(const refEntity_t *model, const float *in, vec3_t out)
 {
@@ -934,7 +944,7 @@ static qboolean RD_DrawLiving(ragdoll_t *rd, centity_t *cent, refEntity_t *model
 
     if (a < 0.5f) {
         // light him where he is, not where his game body stands
-        VectorCopy(rd->bonePos[rd->segKeyBone[HR_S_TORSO] >= 0 ? rd->segKeyBone[HR_S_TORSO] : 0], model->lightingOrigin);
+        RD_LightingOrigin(rd, model);
     }
     return qtrue;
 }
@@ -1057,7 +1067,7 @@ qboolean CG_Ragdoll_Apply(centity_t *cent, refEntity_t *model)
     cgi.TIKI_SetRagdollPose(model->tiki, num, model->scale, rdBones, rd->numBones);
 
     // light him where he lies, not where he stood
-    VectorCopy(rd->bonePos[rd->segKeyBone[HR_S_TORSO] >= 0 ? rd->segKeyBone[HR_S_TORSO] : 0], model->lightingOrigin);
+    RD_LightingOrigin(rd, model);
 
     return qtrue;
 }

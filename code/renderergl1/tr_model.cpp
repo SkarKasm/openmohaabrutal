@@ -1050,7 +1050,7 @@ drawn with the flesh shader) is the wound walls instead, which the cgame posed i
 the model's space, before the TIKI's scale.
 =============
 */
-static void R_Gore_Room(const vrGoreDraw_t *gd, int goreSurf, int goreMode, int *verts, int *indexes)
+static void R_Gore_Room(const vrGoreDraw_t *gd, int goreSurf, int goreMode, int baseVerts, int baseIndexes, int *verts, int *indexes)
 {
     *verts = *indexes = 0;
     if (!gd || goreSurf < 0 || goreSurf >= gd->numSurfaces) {
@@ -1062,12 +1062,19 @@ static void R_Gore_Room(const vrGoreDraw_t *gd, int goreSurf, int goreMode, int 
     } else {
         *verts = *indexes = gd->surf[goreSurf].numSub > 0 ? gd->surf[goreSurf].numSub * 3 : 0;
     }
-    // (never so much that the reservation itself is an error: the gore is cut short instead)
-    if (*verts > SHADER_MAX_VERTEXES / 4) {
-        *verts = SHADER_MAX_VERTEXES / 4;
+    // all of it, with the surface's own (an overflow check starts a fresh batch for it), but
+    // never so much that the reservation itself is an error: only then is the gore cut short
+    if (*verts > SHADER_MAX_VERTEXES - 2 - baseVerts) {
+        *verts = SHADER_MAX_VERTEXES - 2 - baseVerts;
     }
-    if (*indexes > SHADER_MAX_INDEXES / 4) {
-        *indexes = SHADER_MAX_INDEXES / 4;
+    if (*indexes > SHADER_MAX_INDEXES - 2 - baseIndexes) {
+        *indexes = SHADER_MAX_INDEXES - 2 - baseIndexes;
+    }
+    if (*verts < 0) {
+        *verts = 0;
+    }
+    if (*indexes < 0) {
+        *indexes = 0;
     }
 }
 
@@ -1162,6 +1169,9 @@ static void R_Gore_Flesh(const vrGoreDraw_t *gd, int goreSurf, float scale)
         tess.indexes[tess.numIndexes++] = first + (idx >= 0 && idx < n ? idx : 0);
     }
     tess.numVertexes += n;
+    // (the flesh shader's second stage is rgbGen vertex: without this the renderer took the
+    // colours for invalid and left the lighting stage's grey)
+    tess.vertexColorValid = qtrue;
 }
 
 /*
@@ -1246,7 +1256,7 @@ void RB_SkelMesh(skelSurfaceGame_t *sf)
         }
         if (goreMode == GORE_DRAW_FLESH) {
             int goreVerts, goreIndexes;
-            R_Gore_Room(gd, goreSurf, goreMode, &goreVerts, &goreIndexes);
+            R_Gore_Room(gd, goreSurf, goreMode, 0, 0, &goreVerts, &goreIndexes);
             if (goreVerts > 0) {
                 RB_CHECKOVERFLOW(goreVerts, goreIndexes);
                 R_Gore_Flesh(gd, goreSurf, scale);
@@ -1315,7 +1325,7 @@ void RB_SkelMesh(skelSurfaceGame_t *sf)
     indexes = sf->numTriangles * 3;
     {
         int goreVerts, goreIndexes;
-        R_Gore_Room(gd, goreSurf, goreMode, &goreVerts, &goreIndexes);
+        R_Gore_Room(gd, goreSurf, goreMode, render_count, indexes, &goreVerts, &goreIndexes);
         RB_CHECKOVERFLOW(render_count + goreVerts, indexes + goreIndexes);
     }
 
