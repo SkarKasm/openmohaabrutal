@@ -231,8 +231,10 @@ bool G_HitReact_Holding(Actor *self)
     if (self->IsDead() || (s = HR_Slot(self)) == NULL) {
         return false;
     }
-    return now < s->stunUntil + HR_SLACK || now < s->staggerUntil + HR_SLACK || (s->downedAt && !s->upAt)
-        || (s->upAt && now < s->upAt + HR_GETUP_MS) || now < s->getUpHold;
+    // (every time is 0 when not set: level time starts at 0, so "now < 0 + slack" must not count)
+    return (s->stunUntil && now < s->stunUntil + HR_SLACK) || (s->staggerUntil && now < s->staggerUntil + HR_SLACK)
+        || (s->downedAt && !s->upAt) || (s->upAt && now < s->upAt + HR_GETUP_MS)
+        || (s->getUpHold && now < s->getUpHold);
 }
 
 void G_HitReact_Think(Actor *self)
@@ -248,9 +250,12 @@ void G_HitReact_Think(Actor *self)
         self->edict->s.eFlags &= ~(EF_HR_STUNNED | EF_HR_DOWNED);
         return;
     }
-    if (!g_hitreact || g_hitreact->integer <= 0) {
+    if (!HR_CanReact(self)) {
+        // off, or an actor we leave alone (pain off, scripted, animal...): never held
         memset(s, 0, sizeof(*s));
         s->spawnId = HR_SpawnId(self);
+        self->edict->s.eFlags &= ~(EF_HR_STUNNED | EF_HR_DOWNED);
+        return;
     }
 
     // time to get up: the client stands him up (HitReact's get-up), still held meanwhile
@@ -374,7 +379,7 @@ qboolean G_HitReact_ClientCommand(gentity_t *ent, const char *cmd)
 
     if (!Q_stricmp(cmd, "hrfell")) {
         if ((a = HR_CommandTarget(ent, 2, &s)) != NULL && !s->downedAt
-            && (now < s->stunUntil + 1000 || now < s->staggerUntil + 1000)) {
+            && ((s->stunUntil && now < s->stunUntil + 1000) || (s->staggerUntil && now < s->staggerUntil + 1000))) {
             s->staggerUntil = 0;
             HR_KnockDown(a, s);
         }
@@ -382,13 +387,15 @@ qboolean G_HitReact_ClientCommand(gentity_t *ent, const char *cmd)
     }
     if (!Q_stricmp(cmd, "hrdownpos")) {
         if ((a = HR_CommandTarget(ent, 4, &s)) != NULL
-            && ((s->downedAt && !s->upAt) || now < s->stunUntil + 1500 || now < s->staggerUntil + 1500)) {
+            && ((s->downedAt && !s->upAt) || (s->stunUntil && now < s->stunUntil + 1500)
+                || (s->staggerUntil && now < s->staggerUntil + 1500))) {
             HR_MoveTo(a, atof(gi.Argv(2)), atof(gi.Argv(3)), 128);
         }
         return qtrue;
     }
     if (!Q_stricmp(cmd, "hrstagger")) {
-        if ((a = HR_CommandTarget(ent, 2, &s)) != NULL && !s->downedAt && now < s->stunUntil + HR_STAGGER_MAX) {
+        if ((a = HR_CommandTarget(ent, 2, &s)) != NULL && !s->downedAt && s->stunUntil
+            && now < s->stunUntil + HR_STAGGER_MAX) {
             int until = now + 500;
             if (until > s->stunUntil + HR_STAGGER_MAX) {
                 until = s->stunUntil + HR_STAGGER_MAX;
