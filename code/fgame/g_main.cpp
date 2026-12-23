@@ -41,6 +41,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "navigation_recast_load.h"
 
 #include "../corepp/tiki.h"
+#include "g_hitreact.h"
 
 #ifdef WIN32
 #    include <intrin.h>
@@ -274,6 +275,7 @@ void G_InitGame(int levelTime, int randomSeed)
     level.svsStartTime = levelTime;
 
     G_InitConsoleCommands();
+    G_HitReact_Init();
 
     Director.Reset();
     Actor::Init();

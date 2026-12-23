@@ -24,6 +24,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 // Init functions for the cgame
 
 #include "cg_local.h"
+#include "cg_hitreact.h"
 #include "cg_parsemsg.h"
 #include "cg_archive.h"
 #include "cg_radar.h"
@@ -704,6 +705,7 @@ void CG_GameStateReceived(void)
     }
 
     CG_InitMarks();
+    CG_HitReact_Clear();
 
     CG_BrutalGore_Init();
 
@@ -740,6 +742,7 @@ void CG_ServerRestarted(void)
     CG_InitMarks();
     // and wounds
     CG_BrutalGore_Clear();
+    CG_HitReact_Clear();
     // clear all the swipes
     CG_ClearSwipes();
     // Reset tempmodels

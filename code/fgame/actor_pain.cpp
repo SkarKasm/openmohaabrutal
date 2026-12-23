@@ -23,6 +23,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 // actor_pain.cpp
 
 #include "actor.h"
+#include "g_hitreact.h"
 
 void Actor::InitPain(GlobalFuncs_t *func)
 {
@@ -50,6 +51,19 @@ void Actor::Think_Pain(void)
     } else if (m_PainState == ACTOR_STATE_PAIN_MAIN) {
         m_pszDebugState = "main";
         Anim_Pain();
+    } else if (m_PainState == ACTOR_STATE_PAIN_HITREACT) {
+        // HitReact: the pain anim is over but he's still stunned, down or getting up (the
+        // client's active ragdoll is drawing him). Still, low when on the floor.
+        m_pszDebugState = "hitreact";
+        if (!G_HitReact_Holding(this)) {
+            EndCurrentThinkState();
+            return;
+        }
+        if (G_HitReact_Downed(this)) {
+            Anim_Crouch();
+        } else {
+            Anim_Stand();
+        }
     }
 
     PostThink(false);
@@ -58,6 +72,10 @@ void Actor::Think_Pain(void)
 void Actor::FinishedAnimation_Pain(void)
 {
     if (m_PainState != ACTOR_STATE_PAIN_START) {
+        if (G_HitReact_Holding(this)) {
+            m_PainState = ACTOR_STATE_PAIN_HITREACT;
+            return;
+        }
         EndCurrentThinkState();
     }
 }

@@ -24,6 +24,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 //
 
 #include "gamecmds.h"
+#include "g_hitreact.h"
 #include "glb_local.h"
 #include "camera.h"
 #include "viewthing.h"
@@ -182,6 +183,11 @@ qboolean G_ProcessClientCommand(gentity_t *ent)
 
     player                = (Player *)ent->entity;
     player->m_lastcommand = cmd;
+
+    // HitReact's living ragdolls report back (g_hitreact.cpp)
+    if (G_HitReact_ClientCommand(ent, cmd)) {
+        return qtrue;
+    }
 
     for (cmds = G_ConsoleCmds; cmds->command != NULL; cmds++) {
         // if we have multiple clients and this command isn't allowed by multiple clients, skip it

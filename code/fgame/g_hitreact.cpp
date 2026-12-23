@@ -1,0 +1,418 @@
+/*
+===========================================================================
+Copyright (C) 2026 Brutally RealRTCW VR contributors
+
+This file is part of OpenMoHAA source code.
+
+OpenMoHAA source code is free software; you can redistribute it
+and/or modify it under the terms of the GNU General Public License as
+published by the Free Software Foundation; either version 2 of the License,
+or (at your option) any later version.
+
+OpenMoHAA source code is distributed in the hope that it will be
+useful, but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with OpenMoHAA source code; if not, write to the Free Software
+Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
+===========================================================================
+*/
+
+// g_hitreact.cpp: hit reactions on living soldiers (server side). See g_hitreact.h.
+
+#include "g_hitreact.h"
+#include "actor.h"
+#include "player.h"
+#include "level.h"
+
+// timings, from RealRTCW-VR (g_vrextras.c), in ms
+#define HR_STUN_MS    1100 // shot and still on his feet: stunned this long...
+#define HR_STUN_RAND  500  // ...plus up to this
+#define HR_STUN_MAX   5000 // however many more hits, he comes to after this long
+#define HR_STAGGER_MAX 3000 // after the stun, still reeling ("hrstagger"): at most this much longer
+#define HR_DOWN_MS    2200 // knocked down: on the floor this long...
+#define HR_DOWN_RAND  1500 // ...plus up to this
+#define HR_GETUP_MS   3400 // then getting back up (the client's physics get-up), still not fighting
+#define HR_DOWN_AGAIN 2500 // after getting up, not knocked straight back down
+#define HR_SLACK      300  // the client's view of a state lags the server's by a snapshot or two
+
+typedef struct {
+    int   stunStart;    // when this run of stuns began
+    int   stunUntil;    // stunned until then
+    int   staggerUntil; // the stun's over but the client has him still reeling, until then
+    int   downedAt;     // knocked down then (0: not down)
+    int   getUpAt;      // and gets up then
+    int   upAt;         // got up then (the get-up runs HR_GETUP_MS from here)
+    int   getUpHold;    // held facing getUpYaw until then (the client's get-up turned him)
+    float getUpYaw;
+    int   spawnId;      // which actor this slot is for (an entity number is reused)
+} hrState_t;
+
+static hrState_t hrState[MAX_GENTITIES];
+static cvar_t   *g_hitreact;
+static cvar_t   *g_hitreact_debug;
+
+#define HR_STEP       18   // a step's height, for moving his body as a man walks
+
+static int HR_Now(void)
+{
+    return level.inttime;
+}
+
+// which actor (an entity number is reused once he's gone)
+static int HR_SpawnId(Actor *self)
+{
+    return (int)(self->edict->spawntime * 1000.0f) + 1;
+}
+
+// the actor's slot, cleared if the entity number belongs to someone else now
+static hrState_t *HR_Slot(Actor *self)
+{
+    hrState_t *s;
+    int        n = self->entnum;
+
+    if (n < 0 || n >= MAX_GENTITIES) {
+        return NULL;
+    }
+    s = &hrState[n];
+    if (s->spawnId != HR_SpawnId(self)) {
+        memset(s, 0, sizeof(*s));
+        s->spawnId = HR_SpawnId(self);
+    }
+    return s;
+}
+
+static void HR_Debug(Actor *self, const char *what)
+{
+    if (g_hitreact_debug && g_hitreact_debug->integer) {
+        gi.Printf("hitreact: %d %s (%d)\n", self->entnum, what, HR_Now());
+    }
+}
+
+void G_HitReact_Init(void)
+{
+    g_hitreact       = gi.Cvar_Get("g_hitreact", "2", CVAR_ARCHIVE);
+    g_hitreact_debug = gi.Cvar_Get("g_hitreact_debug", "0", 0);
+    memset(hrState, 0, sizeof(hrState));
+}
+
+// can this actor be knocked about at all: a person, with the stock pain think, pain on
+static bool HR_CanReact(Actor *self)
+{
+    if (!g_hitreact || g_hitreact->integer <= 0) {
+        return false;
+    }
+    if (self->IsDead() || self->health <= 0 || self->m_bIsAnimal || self->IsImmortal()) {
+        return false;
+    }
+    if (!self->m_bEnablePain || self->m_bNoLongPain) {
+        return false; // (a scripted actor with pain off: the level script is driving him)
+    }
+    if (self->m_ThinkMap[THINKSTATE_PAIN] != THINK_PAIN) {
+        return false; // (someone else's pain think: we can't hold him)
+    }
+    return true;
+}
+
+static bool HR_Blast(int mod)
+{
+    switch (mod) {
+    case MOD_EXPLOSION:
+    case MOD_EXPLODEWALL:
+    case MOD_GRENADE:
+    case MOD_ROCKET:
+    case MOD_LANDMINE:
+    case MOD_AAGUN:
+        return true;
+    default:
+        return false;
+    }
+}
+
+bool G_HitReact_Downed(Actor *self)
+{
+    hrState_t *s = HR_Slot(self);
+    return s && s->downedAt && !s->upAt;
+}
+
+// knocked off his feet: on the floor a few seconds, then up again
+static void HR_KnockDown(Actor *self, hrState_t *s)
+{
+    int now = HR_Now();
+
+    if (g_hitreact->integer < 2 || s->downedAt || (s->upAt && now < s->upAt + HR_GETUP_MS + HR_DOWN_AGAIN)) {
+        return;
+    }
+    s->downedAt     = now;
+    s->getUpAt      = now + HR_DOWN_MS + (int)(G_Random() * HR_DOWN_RAND);
+    s->upAt         = 0;
+    s->stunUntil    = 0;
+    s->staggerUntil = 0;
+    s->getUpYaw     = self->angles[YAW];
+    self->velocity  = vec_zero;
+    HR_Debug(self, "knocked down");
+}
+
+// shot and still standing: stunned a moment, each hit keeps it going up to HR_STUN_MAX
+static void HR_Stun(Actor *self, hrState_t *s)
+{
+    int now = HR_Now(), until;
+
+    if (s->downedAt || (s->upAt && now < s->upAt + HR_GETUP_MS)) {
+        return; // (on the floor or getting up: the client's physics already has him)
+    }
+    if (s->stunUntil <= now) {
+        s->stunStart = now;
+    }
+    until = now + HR_STUN_MS + (int)(G_Random() * HR_STUN_RAND);
+    if (until > s->stunStart + HR_STUN_MAX) {
+        until = s->stunStart + HR_STUN_MAX;
+    }
+    if (until > s->stunUntil) {
+        s->stunUntil = until;
+    }
+    s->getUpYaw    = self->angles[YAW];
+    self->velocity = vec_zero;
+    HR_Debug(self, "stunned");
+}
+
+void G_HitReact_Pain(Actor *self, Event *ev)
+{
+    hrState_t *s;
+    Entity    *attacker;
+    float      damage;
+    int        mod;
+
+    if (!HR_CanReact(self) || (s = HR_Slot(self)) == NULL || ev->NumArgs() < 9) {
+        return;
+    }
+    attacker = ev->GetEntity(1);
+    damage   = ev->GetFloat(2);
+    mod      = ev->GetInteger(9);
+    if (damage <= 0 || mod == MOD_NONE || mod == MOD_FALLING || mod == MOD_CRUSH || mod == MOD_CRUSH_EVERY_FRAME
+        || mod == MOD_ON_FIRE) {
+        return;
+    }
+    if (!attacker || attacker == self || !attacker->IsSubclassOfSentient()) {
+        return;
+    }
+    // (a teammate's stray shot: the stock pain ignores it too, Actor::HandlePain)
+    if (self->IsTeamMate(static_cast<Sentient *>(attacker))) {
+        return;
+    }
+    if (HR_Blast(mod)) {
+        HR_KnockDown(self, s);
+        return;
+    }
+    HR_Stun(self, s);
+}
+
+void G_HitReact_Killed(Actor *self)
+{
+    hrState_t *s = HR_Slot(self);
+
+    if (s) {
+        int id = s->spawnId;
+        memset(s, 0, sizeof(*s));
+        s->spawnId = id;
+    }
+    if (self->edict) {
+        self->edict->s.eFlags &= ~(EF_HR_STUNNED | EF_HR_DOWNED);
+    }
+}
+
+bool G_HitReact_Holding(Actor *self)
+{
+    hrState_t *s;
+    int        now = HR_Now();
+
+    if (self->IsDead() || (s = HR_Slot(self)) == NULL) {
+        return false;
+    }
+    return now < s->stunUntil + HR_SLACK || now < s->staggerUntil + HR_SLACK || (s->downedAt && !s->upAt)
+        || (s->upAt && now < s->upAt + HR_GETUP_MS) || now < s->getUpHold;
+}
+
+void G_HitReact_Think(Actor *self)
+{
+    hrState_t *s;
+    int        now = HR_Now();
+    int        flags;
+
+    if (!self->edict) {
+        return;
+    }
+    if (self->IsDead() || (s = HR_Slot(self)) == NULL) {
+        self->edict->s.eFlags &= ~(EF_HR_STUNNED | EF_HR_DOWNED);
+        return;
+    }
+    if (!g_hitreact || g_hitreact->integer <= 0) {
+        memset(s, 0, sizeof(*s));
+        s->spawnId = HR_SpawnId(self);
+    }
+
+    // time to get up: the client stands him up (HitReact's get-up), still held meanwhile
+    if (s->downedAt && !s->upAt && now >= s->getUpAt) {
+        s->upAt      = now;
+        s->getUpHold = now + HR_GETUP_MS + 2000; // (the client may wait for him to lie still first)
+        HR_Debug(self, "getting up");
+    }
+    if (s->upAt && now >= s->upAt + HR_GETUP_MS && now >= s->getUpHold) {
+        s->downedAt = s->getUpAt = s->upAt = s->getUpHold = 0;
+        HR_Debug(self, "up");
+    }
+
+    flags = self->edict->s.eFlags & ~(EF_HR_STUNNED | EF_HR_DOWNED);
+    if (now < s->stunUntil) {
+        flags |= EF_HR_STUNNED;
+    }
+    if (s->downedAt && !s->upAt) {
+        flags |= EF_HR_DOWNED;
+    }
+    self->edict->s.eFlags = flags;
+
+    if (G_HitReact_Holding(self)) {
+        // held where he is, facing the way he was (or the way the get-up turned him)
+        self->velocity[0] = self->velocity[1] = 0;
+        if (self->velocity[2] > 0) {
+            self->velocity[2] = 0;
+        }
+        if (s->getUpHold && now < s->getUpHold) {
+            self->setAngles(Vector(0, s->getUpYaw, 0));
+        }
+        // and in pain, which keeps him from fighting or walking (Actor::Think_Pain holds the state)
+        // (only if nothing has it at the pain level already; a higher level, the noclip
+        // failsafe, still goes first)
+        if (self->m_ThinkStates[THINKLEVEL_PAIN] != THINKSTATE_PAIN
+            && self->m_ThinkStates[THINKLEVEL_KILLED] == THINKSTATE_VOID) {
+            self->SetThinkState(THINKSTATE_PAIN, THINKLEVEL_PAIN);
+        }
+    }
+}
+
+/*
+===============
+Client commands from the cgame's HitReact (cg_hitreact.cpp)
+
+"hrfell <entity>"              stunned and shoved over: knock him down
+"hrdownpos <entity> <x> <y>"   his body staggered or fell to there: move his game body
+"hrstagger <entity>"           the stun is over but he's still reeling: hold him a moment
+"hrgetupyaw <entity> <yaw>"    getting up he faces this way
+
+Single player only: in multiplayer every client runs its own ragdolls, and their positions
+would fight. There the server's timers alone decide.
+===============
+*/
+static Actor *HR_CommandTarget(gentity_t *ent, int argc, hrState_t **slot)
+{
+    Entity *e;
+    Actor  *a;
+    int     n;
+
+    if (!g_hitreact || g_hitreact->integer <= 0 || g_gametype->integer != GT_SINGLE_PLAYER) {
+        return NULL;
+    }
+    if (!ent || !ent->entity || gi.Argc() < argc) {
+        return NULL;
+    }
+    n = atoi(gi.Argv(1));
+    if (n <= 0 || n >= globals.num_entities) {
+        return NULL;
+    }
+    e = G_GetEntity(n);
+    if (!e || !e->IsSubclassOfActor()) {
+        return NULL;
+    }
+    a = static_cast<Actor *>(e);
+    if (a->IsDead() || a->health <= 0 || !HR_CanReact(a)) {
+        return NULL;
+    }
+    *slot = HR_Slot(a);
+    return *slot ? a : NULL;
+}
+
+// move his game body to (x, y), as a man walks: up a step, across, down; never off a ledge
+static void HR_MoveTo(Actor *a, float x, float y, float maxDist)
+{
+    Vector  start = a->origin, up, across, down, to(x, y, a->origin[2]);
+    trace_t tr;
+    int     mask = MASK_PATHSOLID | CONTENTS_PLAYERCLIP | CONTENTS_MONSTERCLIP;
+
+    if ((to - start).length() > maxDist) {
+        return;
+    }
+    up = start;
+    up[2] += HR_STEP;
+    tr = G_Trace(start, a->mins, a->maxs, up, a, mask, qfalse, "HR_MoveTo up");
+    if (tr.startsolid || tr.allsolid) {
+        return;
+    }
+    up     = tr.endpos;
+    across = to;
+    across[2] = up[2];
+    tr = G_Trace(up, a->mins, a->maxs, across, a, mask, qfalse, "HR_MoveTo across");
+    if (tr.startsolid || tr.allsolid) {
+        return;
+    }
+    across = tr.endpos;
+    down   = across;
+    down[2] -= HR_STEP + 24;
+    tr = G_Trace(across, a->mins, a->maxs, down, a, mask, qfalse, "HR_MoveTo down");
+    if (tr.startsolid || tr.allsolid || tr.fraction >= 1.0f) {
+        return; // (nothing under him there: his body stays on this side of the ledge)
+    }
+    a->setOrigin(Vector(tr.endpos));
+}
+
+qboolean G_HitReact_ClientCommand(gentity_t *ent, const char *cmd)
+{
+    hrState_t *s = NULL;
+    Actor     *a;
+    int        now = HR_Now();
+
+    if (!Q_stricmp(cmd, "hrfell")) {
+        if ((a = HR_CommandTarget(ent, 2, &s)) != NULL && !s->downedAt
+            && (now < s->stunUntil + 1000 || now < s->staggerUntil + 1000)) {
+            s->staggerUntil = 0;
+            HR_KnockDown(a, s);
+        }
+        return qtrue;
+    }
+    if (!Q_stricmp(cmd, "hrdownpos")) {
+        if ((a = HR_CommandTarget(ent, 4, &s)) != NULL
+            && ((s->downedAt && !s->upAt) || now < s->stunUntil + 1500 || now < s->staggerUntil + 1500)) {
+            HR_MoveTo(a, atof(gi.Argv(2)), atof(gi.Argv(3)), 128);
+        }
+        return qtrue;
+    }
+    if (!Q_stricmp(cmd, "hrstagger")) {
+        if ((a = HR_CommandTarget(ent, 2, &s)) != NULL && !s->downedAt && now < s->stunUntil + HR_STAGGER_MAX) {
+            int until = now + 500;
+            if (until > s->stunUntil + HR_STAGGER_MAX) {
+                until = s->stunUntil + HR_STAGGER_MAX;
+            }
+            if (until > s->staggerUntil) {
+                s->staggerUntil = until;
+            }
+        }
+        return qtrue;
+    }
+    if (!Q_stricmp(cmd, "hrgetupyaw")) {
+        if ((a = HR_CommandTarget(ent, 3, &s)) != NULL && s->downedAt) {
+            // (the get-up from now: the client may have waited for him to lie still)
+            if (s->upAt) {
+                s->upAt = now;
+            }
+            s->getUpYaw  = AngleNormalize360(atof(gi.Argv(2)));
+            s->getUpHold = now + HR_GETUP_MS - 400;
+            a->setAngles(Vector(0, s->getUpYaw, 0));
+            if (gi.Argc() >= 5) {
+                HR_MoveTo(a, atof(gi.Argv(3)), atof(gi.Argv(4)), 96);
+            }
+        }
+        return qtrue;
+    }
+    return qfalse;
+}

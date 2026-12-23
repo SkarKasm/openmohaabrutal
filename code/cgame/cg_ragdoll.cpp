@@ -38,11 +38,14 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 //   cg_ragdollMaxActive    at most this many fight at once (12)
 //   cg_ragdollMax          at most this many ragdolls (32, the oldest give way)
 //   cg_ragdollDebug        1: a line for each body made and freed, 2: and HitReact's own
+//   cg_ragdollLiving       1: the living are knocked about too (stunned, knocked down, getting
+//                          up), when the server says so (fgame g_hitreact.cpp, cg_hitreact.c)
 //   (the world, gravity, units and stepping are cg_physworld.cpp's)
 
 #include "cg_local.h"
 #include "cg_ragdoll.h"
 #include "../hitreact/hitreact.h"
+#include "cg_hitreact.h"
 
 #define RD_MAX_RAGDOLLS  32
 #define RD_MAX_BONES     160
@@ -56,6 +59,11 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #define RD_LOST_MS       60000   // a body out of view this long gives its physics back
 #define RD_REUSE_DIST    96.0f   // a body back in view within this of where it lay is the same one
 #define RD_NECK_SHARE    0.75f   // of the head's turn against the chest, taken at the foot of the neck
+#define RD_LIVING_KNOCK  0.25f   // a man alive braces against a bullet: a jolt he rocks with, not a throw
+#define RD_LIVING_LOST_MS 1000   // a living body out of view this long goes back to his animation
+#define RD_GETUP_MS      3200    // HitReact's get-up (hr_humanoid.c RD_GETUP_MS)...
+#define RD_GETUP_BLEND   0.74f   // ...from this far in, eased into his animation
+#define RD_RECOVER_MS    450     // came to on his feet: back into his animation (hr_humanoid.c)
 
 // the points, as HitReact wants them, from these bones (after "Bip01 "), first found wins
 static const char *rdPointBones[HR_P_COUNT][3] = {
@@ -105,6 +113,7 @@ static const struct {
 
 typedef struct {
     bool     inUse;
+    bool     living; // alive: stunned, knocked down or getting up (HR_Living)
     hrBody_t hb; // (must not move while built: HitReact keeps a pointer to it)
     int      entityNum;
     dtiki_t *tiki;
@@ -158,6 +167,7 @@ static cvar_t *cg_ragdollMax;
 static cvar_t *cg_ragdollDebug;
 static cvar_t *cg_ragdollGravityRD;
 static cvar_t *cg_ragdollRealWeightsRD;
+static cvar_t *cg_ragdollLiving;
 
 /*
 ==============================================================================
@@ -208,6 +218,7 @@ static void RD_Cvars(void)
     cg_ragdollDebug         = cgi.Cvar_Get("cg_ragdollDebug", "0", 0);
     cg_ragdollGravityRD     = cgi.Cvar_Get("cg_ragdollGravity", "500", CVAR_ARCHIVE);
     cg_ragdollRealWeightsRD = cgi.Cvar_Get("cg_ragdollRealWeights", "1", CVAR_ARCHIVE);
+    cg_ragdollLiving        = cgi.Cvar_Get("cg_ragdollLiving", "1", CVAR_ARCHIVE);
 }
 
 static void RD_HostPrint(const char *msg)
@@ -322,7 +333,7 @@ RD_Build
 His pose now (the frame he died in) becomes a HitReact body
 =================
 */
-static bool RD_Build(ragdoll_t *rd, centity_t *cent, refEntity_t *model, bool fresh)
+static bool RD_Build(ragdoll_t *rd, centity_t *cent, refEntity_t *model, bool fresh, int living)
 {
     static int    parents[RD_MAX_BONES];
     static char   names[RD_MAX_BONES * RD_NAME_LEN];
@@ -488,10 +499,10 @@ static bool RD_Build(ragdoll_t *rd, centity_t *cent, refEntity_t *model, bool fr
         }
     }
 
-    // how he was moving, and a fall away from his killer
+    // how he was moving, and a fall away from his killer (alive: neither, he's on his feet)
     VectorClear(vel);
     VectorClear(push);
-    if (fresh) {
+    if (fresh && !living) {
         rdTrack_t *t = &rdTrack[num];
         float      maxv = RD_In(RD_MAX_START_VEL);
 
@@ -532,7 +543,42 @@ static bool RD_Build(ragdoll_t *rd, centity_t *cent, refEntity_t *model, bool fr
     memcpy(rd->boneAxis, rd->bone0Axis, sizeof(rd->boneAxis));
     memcpy(rd->bonePos, rd->bone0Pos, sizeof(rd->bonePos));
 
-    if (!fresh) {
+    if (living) {
+        // alive: the shot that stunned him (kept a moment, it came just before the server's
+        // word), braced against; knocked down, or stunned on his feet
+        rdPending_t *shot = NULL;
+        rd->living        = true;
+        for (i = 0; i < RD_PENDING; i++) {
+            if (rdPending[i].entityNum == num && cg.time - rdPending[i].time < RD_PENDING_MS * 2) {
+                if (!shot || rdPending[i].time > shot->time) {
+                    shot = &rdPending[i];
+                }
+            }
+        }
+        if (shot) {
+            vec3_t v;
+            VectorScale(shot->vel, RD_LIVING_KNOCK, v);
+            HR_BodyShot(&rd->hb, shot->point, v);
+            shot->entityNum = -1;
+        } else {
+            // (no word of the bullet, multiplayer or a blast: a jolt in the chest from the
+            // player's side)
+            vec3_t d;
+            VectorSubtract(cent->lerpOrigin, cg.predicted_player_state.origin, d);
+            d[2] = 0;
+            if (VectorNormalize(d) < 1e-3f) {
+                VectorCopy(model->axis[0], d);
+                VectorNegate(d, d);
+            }
+            VectorScale(d, RD_In(300.0f) * RD_LIVING_KNOCK, d);
+            HR_BodyShot(&rd->hb, points[HR_P_CHEST], d);
+        }
+        if (living == CG_HR_DOWNED) {
+            HR_KnockDown(&rd->hb);
+        } else {
+            HR_Stun(&rd->hb);
+        }
+    } else if (!fresh) {
         // dead a while (back in view, or after a load): he just lies there
         rd->hb.blasted = 1;
         HR_Die(&rd->hb, -1, NULL);
@@ -571,7 +617,10 @@ static bool RD_Build(ragdoll_t *rd, centity_t *cent, refEntity_t *model, bool fr
             HR_P_COUNT,
             numSegs,
             HR_S_COUNT,
-            fresh ? "" : ", dead a while"
+            living == CG_HR_DOWNED ? ", knocked down"
+            : living           ? ", stunned"
+            : fresh            ? ""
+                               : ", dead a while"
         );
     }
 
@@ -655,6 +704,16 @@ The frame
 ==============================================================================
 */
 
+// what HitReact tells the game about the living (the dead have no events): to the server
+static void RD_HostEvent(void *user, int event, const float *args)
+{
+    ragdoll_t *rd = (ragdoll_t *)user;
+
+    if (rd && rd->inUse && rd->living) {
+        CG_HitReact_HostEvent(rd->entityNum, event, args);
+    }
+}
+
 void CG_Ragdoll_Init(void)
 {
     hrHost_t host;
@@ -662,7 +721,9 @@ void CG_Ragdoll_Init(void)
     RD_Cvars();
     memset(&host, 0, sizeof(host));
     host.print = RD_HostPrint;
-    // (trace NULL: HitReact traces the level it was given; events: the dead have none)
+    host.event = RD_HostEvent;
+    // (trace NULL: HitReact traces the level it was given; getUpPose NULL: he gets up into the
+    // pose his body was made in, standing, as he was hit)
     HR_SetHost(&host);
     RD_Options();
     rdNumNotHuman = 0;
@@ -706,10 +767,12 @@ void CG_Ragdoll_Frame(void)
             continue;
         }
         cent = &cg_entities[rd->entityNum];
-        if (cg.time < rd->lastSeen || cg.time - rd->lastSeen > RD_LOST_MS) {
+        if (cg.time < rd->lastSeen || cg.time - rd->lastSeen > (rd->living ? RD_LIVING_LOST_MS : RD_LOST_MS)) {
             RD_Free(rd); // long out of view (or time went back: a new map, a load)
-        } else if (cent->currentValid && !(cent->currentState.eFlags & EF_DEAD)) {
+        } else if (cent->currentValid && !(cent->currentState.eFlags & EF_DEAD) && !rd->living) {
             RD_Free(rd); // alive again (a player respawned), or someone else has his number
+        } else if (rd->living && (!cg_ragdollLiving->integer || !cg_ragdolls->integer)) {
+            RD_Free(rd); // (the living ragdolls turned off: back to his animation)
         }
     }
 }
@@ -729,11 +792,151 @@ void CG_Ragdoll_Think(void)
         if (!rd->inUse) {
             continue;
         }
+        if (rd->living) {
+            centity_t *cent = &cg_entities[rd->entityNum];
+            int        st   = CG_HitReact_State(cent);
+
+            if (cent->currentValid && (cent->currentState.eFlags & EF_DEAD)) {
+                // killed while knocked about, down or getting up: the same body, now dying (no pop)
+                rd->living = false;
+                HR_Killed(&rd->hb);
+            } else if (HR_Living(&rd->hb, st == CG_HR_STUNNED, st == CG_HR_DOWNED)) {
+                RD_Free(rd); // himself again: back to his animation
+                continue;
+            }
+        }
         HR_Settle(&rd->hb, 0, rd->deathOrigin);
         if (HR_Frame(&rd->hb, rd->deathOrigin, 0, NULL, 0, 0)) {
             RD_Skin(rd);
         }
     }
+}
+
+/*
+=================
+RD_LivingOn
+
+Can this living body be knocked about: living ragdolls on, the physics running, a person
+(not our own body, not riding anything), and room among those fighting
+=================
+*/
+static bool RD_LivingOn(centity_t *cent, refEntity_t *model)
+{
+    if (!cg_ragdolls || !cg_ragdolls->integer || !cg_ragdollLiving->integer || !cg_ragdollActive->integer
+        || !CG_Physics_Ready()) {
+        return false;
+    }
+    if (cent->currentState.parent != ENTITYNUM_NONE || cent->currentState.number == cg.snap->ps.clientNum) {
+        return false;
+    }
+    if (RD_IsNotHuman(model->tiki) || HR_NumActive() >= cg_ragdollMaxActive->integer) {
+        return false;
+    }
+    return true;
+}
+
+// a 3x3 of rows (an axis each, with its length: the model's scale) eased from a to b
+static void RD_LerpAxes(const float *a, const float *b, float f, float *out)
+{
+    vec3_t m[3], cr;
+    float  len[3], hand;
+
+    for (int k = 0; k < 3; k++) {
+        len[k] = VectorLength(a + k * 3) * (1 - f) + VectorLength(b + k * 3) * f;
+        for (int j = 0; j < 3; j++) {
+            m[k][j] = a[k * 3 + j] * (1 - f) + b[k * 3 + j] * f;
+        }
+    }
+    // back to a rotation, of the same handedness
+    CrossProduct(m[0], m[1], cr);
+    hand = DotProduct(cr, m[2]) < 0 ? -1.0f : 1.0f;
+    VectorNormalize(m[0]);
+    VectorMA(m[1], -DotProduct(m[1], m[0]), m[0], m[1]);
+    VectorNormalize(m[1]);
+    CrossProduct(m[0], m[1], m[2]);
+    VectorScale(m[2], hand, m[2]);
+    for (int k = 0; k < 3; k++) {
+        VectorScale(m[k], len[k], out + k * 3);
+    }
+}
+
+// seen alive just now, standing still (held by the server): if he dies, he's freshly dead
+static void RD_TrackStill(rdTrack_t *t, centity_t *cent, refEntity_t *model)
+{
+    VectorCopy(cent->lerpOrigin, t->origin);
+    VectorClear(t->vel);
+    t->time = cg.time;
+    t->tiki = model->tiki;
+}
+
+/*
+=================
+RD_DrawLiving
+
+A living body drawn from the physics; coming to on his feet, or at the end of getting up off
+the floor, eased back into the animation the server is playing for him
+=================
+*/
+static qboolean RD_DrawLiving(ragdoll_t *rd, centity_t *cent, refEntity_t *model)
+{
+    static float anim[RD_MAX_BONES * 12];
+    static int   parents[RD_MAX_BONES];
+    static char  names[RD_MAX_BONES * RD_NAME_LEN];
+    float       *o;
+    float        a = 0;
+    int          num = cent->currentState.number;
+
+    rd->lastSeen = cg.time;
+    rd->scale    = model->scale;
+    VectorCopy(cent->lerpOrigin, rd->deathOrigin); // (the tether: his game body, which the server moves)
+
+    if (rd->hb.resetDrawn) {
+        rd->hb.resetDrawn = 0; // (knocked down again on his way up: plain physics)
+    } else if (rd->hb.recoverStart) {
+        a = (cg.time - rd->hb.recoverStart) / (float)RD_RECOVER_MS;
+    } else if (rd->hb.getUpStart) {
+        a = (cg.time - rd->hb.getUpStart) / (float)RD_GETUP_MS;
+        a = (a - RD_GETUP_BLEND) / (1.0f - RD_GETUP_BLEND);
+    }
+    a = a < 0 ? 0 : (a > 1 ? 1 : a);
+    a = a * a * (3 - 2 * a);
+
+    // the physics' bones, into his model's space as it's drawn this frame
+    o = rdBones;
+    for (int i = 0; i < rd->numBones; i++, o += 12) {
+        vec3_t rel;
+        for (int k = 0; k < 3; k++) {
+            RD_ToModel(model, rd->boneAxis[i][k], o + k * 3);
+        }
+        VectorSubtract(rd->bonePos[i], model->origin, rel);
+        RD_ToModel(model, rel, o + 9);
+    }
+
+    if (a > 0.001f) {
+        int n;
+
+        // the animation's pose (the same model space), and part of the way to it
+        cgi.TIKI_SetRagdollPose(model->tiki, num, model->scale, NULL, 0);
+        cgi.ForceUpdatePose(model);
+        n = cgi.TIKI_GetSkeleton(model->tiki, num, model->scale, RD_MAX_BONES, parents, names, RD_NAME_LEN, anim);
+        if (n == rd->numBones) {
+            o = rdBones;
+            for (int i = 0; i < n; i++, o += 12) {
+                const float *b = anim + i * 12;
+                RD_LerpAxes(o, b, a, o);
+                for (int k = 0; k < 3; k++) {
+                    o[9 + k] = o[9 + k] * (1 - a) + b[9 + k] * a;
+                }
+            }
+        }
+    }
+    cgi.TIKI_SetRagdollPose(model->tiki, num, model->scale, rdBones, rd->numBones);
+
+    if (a < 0.5f) {
+        // light him where he is, not where his game body stands
+        VectorCopy(rd->bonePos[rd->segKeyBone[HR_S_TORSO] >= 0 ? rd->segKeyBone[HR_S_TORSO] : 0], model->lightingOrigin);
+    }
+    return qtrue;
 }
 
 /*
@@ -756,12 +959,34 @@ qboolean CG_Ragdoll_Apply(centity_t *cent, refEntity_t *model)
     t = &rdTrack[num];
 
     if (!(s1->eFlags & EF_DEAD)) {
+        ragdoll_t *old = RD_Find(num);
+        int        st  = CG_HitReact_State(cent);
+
+        if (old && old->living && old->tiki == model->tiki
+            && Distance(old->deathOrigin, cent->lerpOrigin) <= RD_In(RD_REUSE_DIST)) {
+            // alive in the physics: stunned, down or getting up (CG_Ragdoll_Think's HR_Living)
+            RD_TrackStill(t, cent, model);
+            return RD_DrawLiving(old, cent, model);
+        }
         // alive: never drawn in a pose a ragdoll left on his number (a body gone while the
         // game was elsewhere: a load, a restart)
-        if (!t->time || t->tiki != model->tiki || RD_Find(num)) {
-            ragdoll_t *old = RD_Find(num);
+        if (!t->time || t->tiki != model->tiki || old) {
             if (old) {
                 RD_Free(old);
+            }
+            cgi.TIKI_SetRagdollPose(model->tiki, num, model->scale, NULL, 0);
+        }
+        // shot and stunned, or knocked down: he becomes a living ragdoll (the server holds his
+        // AI meanwhile, fgame g_hitreact.cpp)
+        if (st != CG_HR_NONE && t->time && t->tiki == model->tiki && RD_LivingOn(cent, model)) {
+            ragdoll_t *nrd = RD_Alloc();
+            if (nrd && RD_Build(nrd, cent, model, true, st)) {
+                VectorCopy(cent->lerpOrigin, nrd->deathOrigin);
+                RD_TrackStill(t, cent, model);
+                return RD_DrawLiving(nrd, cent, model);
+            }
+            if (nrd) {
+                nrd->inUse = false;
             }
             cgi.TIKI_SetRagdollPose(model->tiki, num, model->scale, NULL, 0);
         }
@@ -788,6 +1013,11 @@ qboolean CG_Ragdoll_Apply(centity_t *cent, refEntity_t *model)
     }
 
     rd = RD_Find(num);
+    if (rd && rd->living) {
+        // killed while in the physics, before CG_Ragdoll_Think saw it: the same body, now dying
+        rd->living = false;
+        HR_Killed(&rd->hb);
+    }
     if (rd && (rd->tiki != model->tiki || Distance(rd->deathOrigin, cent->lerpOrigin) > RD_In(RD_REUSE_DIST))) {
         RD_Free(rd); // someone else under his number
         rd = NULL;
@@ -801,7 +1031,7 @@ qboolean CG_Ragdoll_Apply(centity_t *cent, refEntity_t *model)
         }
         fresh = t->time && t->tiki == model->tiki && cg.time >= t->time && cg.time - t->time < RD_FRESH_MS;
         rd    = RD_Alloc();
-        if (!rd || !RD_Build(rd, cent, model, fresh)) {
+        if (!rd || !RD_Build(rd, cent, model, fresh, CG_HR_NONE)) {
             if (rd) {
                 rd->inUse = false;
             }
@@ -862,6 +1092,19 @@ void CG_Ragdoll_Hit(int entityNum, const vec3_t point, const vec3_t dir, float s
     }
 
     rd = RD_Find(entityNum);
+    if (rd && rd->living) {
+        // alive: he braces against it, rocks with it; staggering, shoved the new way, clutching
+        // the new wound
+        VectorScale(vel, RD_LIVING_KNOCK, vel);
+        HR_BodyShot(&rd->hb, point, vel);
+        if (rd->hb.stun) {
+            HR_Rehit(&rd->hb);
+        }
+        if (rd->hb.phys) {
+            HRP_RagdollWake(rd->hb.phys);
+        }
+        return;
+    }
     if (rd) {
         if (rd->hb.settled && speed < RD_In(400.0f)) {
             return; // stopped for good: a bullet doesn't move it, a blast does
