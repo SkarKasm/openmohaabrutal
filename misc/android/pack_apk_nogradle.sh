@@ -13,9 +13,9 @@ ROOT=$PWD
 B=$(cd "${1:?build dir}" && pwd)
 APK=${2:-$B/BrutallyMoHAA-VR-Quest.apk}
 PKG=${OMH_PACKAGE:-com.brutallymohaa.vr}
-VCODE=${OMH_VERSION_CODE:-10}
-VNAME=${OMH_VERSION_NAME:-0.83.0-vr0.2.0-bm1}
-LABEL=${OMH_LABEL:-Brutally MoHAA VR (test)}
+VCODE=${OMH_VERSION_CODE:-11}
+VNAME=${OMH_VERSION_NAME:-0.83.0-vr0.2.0-bm2}
+LABEL=${OMH_LABEL:-MoH Brutal Assault}
 BT=$ANDROID_HOME/build-tools/35.0.0
 JAR=$ANDROID_HOME/platforms/android-34/android.jar
 TC=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64
@@ -23,7 +23,7 @@ LIBS=$B/apk-libs/arm64-v8a
 PROPS=$B/apk-libs/../android-build.properties
 SDLJAVA=$(sed -n "s/^sdlJavaDir=//p" "$PROPS")
 OUT=$B/apk-nogradle
-rm -rf "$OUT"; mkdir -p "$OUT"/{classes,lib/arm64-v8a,res/values}
+rm -rf "$OUT"; mkdir -p "$OUT"/{classes,lib/arm64-v8a,res/values,assets/main}
 
 # Java: SDL's activity classes (from the SDL the engine was linked with) and ours
 javac --release 8 -nowarn -encoding UTF-8 -classpath "$JAR" -d "$OUT/classes" \
@@ -33,6 +33,12 @@ javac --release 8 -nowarn -encoding UTF-8 -classpath "$JAR" -d "$OUT/classes" \
 
 cp "$LIBS"/*.so "$OUT/lib/arm64-v8a/"
 "$TC/bin/llvm-strip" --strip-unneeded "$OUT/lib/arm64-v8a"/*.so
+
+# files the launcher copies into the game's main folder: the VR settings (the log is kept in
+# main/qconsole.log, for reading over adb) and the gore's shaders and texture
+{ cat misc/android/autoexec.cfg; printf '\n// MoH Brutal Assault: keep the console log in main/qconsole.log\nseta logfile 1\n'; } \
+	> "$OUT/assets/main/autoexec.cfg"
+python3 misc/brutalgore/make_brutalgore_pk3.py "$OUT/assets/main" >/dev/null
 
 # resources: the app's icon, our label
 cp -r misc/android/app/src/main/res/mipmap "$OUT/res/"
@@ -45,7 +51,7 @@ XML
 sed 's|<manifest xmlns:android="http://schemas.android.com/apk/res/android"|& package="org.openmoh.openmohaa"|' \
 	misc/android/app/src/main/AndroidManifest.xml > "$OUT/AndroidManifest.xml"
 "$BT/aapt2" compile --dir "$OUT/res" -o "$OUT/res.zip"
-"$BT/aapt2" link -I "$JAR" --manifest "$OUT/AndroidManifest.xml" -o "$OUT/base.apk" "$OUT/res.zip" \
+"$BT/aapt2" link -I "$JAR" --manifest "$OUT/AndroidManifest.xml" -o "$OUT/base.apk" "$OUT/res.zip" -A "$OUT/assets" \
 	--min-sdk-version 29 --target-sdk-version 32 --version-code "$VCODE" --version-name "$VNAME" \
 	--rename-manifest-package "$PKG"
 ( cd "$OUT" && zip -q -r base.apk classes.dex && zip -q -0 -r base.apk lib )
