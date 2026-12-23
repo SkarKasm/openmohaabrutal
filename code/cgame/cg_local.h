@@ -889,6 +889,16 @@ extern "C" {
     void CG_BrutalGore_Shutdown(void);
     void CG_BrutalGore_ParseHit(void);
     void CG_BrutalGore_Explosion(const vec3_t origin, int kind);
+
+    //
+    // cg_brutalblood.cpp
+    //
+    void CG_BB_Init(void);
+    void CG_BB_Clear(void);
+    void CG_BB_Frame(void);
+    void CG_BB_Impact(const vec3_t point, const vec3_t dir, int entityNum, int damage);
+    void CG_BB_Spurt(const vec3_t origin, const vec3_t dir, float speed, int count, float spread);
+    void CG_BB_Drip(const vec3_t pos, const vec3_t vel, int owner);
     void CG_BrutalGore_Body(centity_t *cent, refEntity_t *model, int parent);
     void CG_BrutalGore_AddFrame(void);
     void CG_BrutalGore_Test_f(void);

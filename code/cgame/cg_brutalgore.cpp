@@ -192,6 +192,7 @@ void CG_BrutalGore_Init(void)
     cg_goreBloodRuns = cgi.Cvar_Get("cg_goreBloodRuns", "1", CVAR_ARCHIVE);
     cg_goreSever     = cgi.Cvar_Get("cg_goreSever", "1", CVAR_ARCHIVE);
 
+    CG_BB_Init();
     BG_FreeAll();
     bgUnitLoaded = BG_Unit();
     Gore_SetUnits(bgUnitLoaded);
@@ -206,6 +207,7 @@ void CG_BrutalGore_Init(void)
 void CG_BrutalGore_Clear(void)
 {
     BG_FreeAll();
+    CG_BB_Clear();
 }
 
 void CG_BrutalGore_Shutdown(void)
@@ -498,9 +500,23 @@ static qboolean BG_Pose(bgEnt_t *e)
 Drops of blood off a body: they fall, and mark what they land on
 =================
 */
+static qboolean cg_bloodFX_On(void)
+{
+    static cvar_t *fx;
+    if (!fx) {
+        fx = cgi.Cvar_Get("cg_bloodFX", "1", CVAR_ARCHIVE);
+    }
+    return fx->integer != 0;
+}
+
 static void BG_Drop(const vec3_t pos, const vec3_t vel)
 {
     bgDrop_t *d = &bgDrops[bgDropNext];
+
+    if (cg_bloodFX_On()) {
+        CG_BB_Drip(pos, vel, -1); // (cg_brutalblood.cpp: shaped stains, and runs on the walls)
+        return;
+    }
 
     bgDropNext = (bgDropNext + 1) % BG_MAX_DROPS;
     VectorCopy(pos, d->pos);
@@ -791,7 +807,19 @@ static void BG_Shot(int entityNum, const vec3_t point, const vec3_t dir, int dam
         }
     }
     BG_Round(damage, &energy, &rIn, &rOut);
-    BG_Spray(point, dir, damage);
+    if (cg_bloodFX_On()) {
+        CG_BB_Impact(point, dir, entityNum, damage);
+        // the neck, the head or a thigh: an artery, a spurt out of the exit
+        if (location == HITLOC_NECK || location == HITLOC_HEAD || location == HITLOC_R_LEG_UPPER
+            || location == HITLOC_L_LEG_UPPER) {
+            vec3_t d;
+            VectorNormalize2(dir, d);
+            d[2] += 0.2f;
+            CG_BB_Spurt(point, d, 190.0f + random() * 90.0f, 4 + rand() % 3, 0.3f);
+        }
+    } else {
+        BG_Spray(point, dir, damage);
+    }
     BG_ToModel(e->origin, e->axis, e->scale, point, p, qfalse);
     VectorNormalize2(dir, d);
     BG_ToModel(e->origin, e->axis, e->scale, d, d, qtrue);
@@ -1079,6 +1107,7 @@ void CG_BrutalGore_AddFrame(void)
     float   dt = cg.frametime * 0.001f;
     int     i, k;
 
+    CG_BB_Frame(); // the blood in the air, its stains and the runs down the walls
     if (!BG_On()) {
         return;
     }
