@@ -50,6 +50,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include <cmath>
 #include "g_hitreact.h"
+#include "g_debugfall.h"
 
 extern Vector PLAYER_BASE_MIN;
 extern Vector PLAYER_BASE_MAX;
@@ -7579,6 +7580,7 @@ void Actor::Think(void)
 
     // HitReact: stunned, down or getting up, he stays in pain (before the think state transitions)
     G_HitReact_Think(this);
+    G_DebugFall_Think(this);
 
     if (m_pTetherEnt) {
         m_vHome = m_pTetherEnt->origin;
