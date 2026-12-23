@@ -45,7 +45,8 @@ any later version.
 #define BG_MAX_WOUNDED      24              // cg_gore.cpp's MAX_BODIES: bodies and pieces
 #define BG_MAX_PIECES       8
 #define BG_PIECE_LIFE       30000
-#define BG_MAX_DROPS        64
+#define BG_MAX_DROPS        256
+#define BG_MAX_QUEUED       96              // bullet hits waiting for their frame (BG_ShotQueue)
 
 static cvar_t *cg_gore;             // 0: none of this
 static cvar_t *cg_goreUnit;         // a model unit in metres (OpenMoHAA's characters: about 0.02)
@@ -55,6 +56,7 @@ static cvar_t *cg_goreBloodRuns;
 static cvar_t *cg_goreSever;
 static cvar_t *cg_goreSpray;        // blood thrown off each bullet hit (0: none)
 static cvar_t *cg_gorePool;         // marks in the pool under a wounded corpse (0: none)
+static cvar_t *cg_goreShotsPerFrame; // wounds carved in one frame; the rest wait for the next
 
 static qhandle_t bgFleshShader, bgInsideShader, bgDropShader;
 static float     bgUnitLoaded;      // the unit the models were made in (a change starts afresh)
@@ -75,6 +77,7 @@ typedef struct {
     qboolean    dead;
     int         deadAt;             // cg.time he was first seen dead (0: alive)
     int         poolSteps, nextPool; // the pool under him: marks laid, when the next one grows it
+    qboolean    severed;            // what was shot through has fallen off (once, after he died)
     refEntity_t ref;                // as it was last drawn
     int         parent;
     vec3_t      origin, axis[3];
@@ -108,6 +111,15 @@ static bgPiece_t bgPieces[BG_MAX_PIECES];
 static int       bgPieceNext;
 static bgDrop_t  bgDrops[BG_MAX_DROPS];
 static int       bgDropNext;
+
+typedef struct {
+    int    entityNum, damage, location;
+    vec3_t point, dir;
+} bgQueued_t;
+
+static bgQueued_t bgQueue[BG_MAX_QUEUED];
+static int        bgQueueHead, bgQueueCount;
+static int        bgShotsFrame, bgShotsThisFrame;
 
 static const float bgWhite[3] = {255, 255, 255}, bgNone[3] = {0, 0, 0}, bgUp[3] = {0, 0, 1};
 
@@ -165,6 +177,7 @@ static void BG_FreeAll(void)
     memset(bgPieces, 0, sizeof(bgPieces));
     memset(bgDrops, 0, sizeof(bgDrops));
     bgPieceNext = bgDropNext = 0;
+    bgQueueHead = bgQueueCount = 0;
 }
 
 void CG_BrutalGore_Init(void)
@@ -175,6 +188,7 @@ void CG_BrutalGore_Init(void)
     cg_goreDebug     = cgi.Cvar_Get("cg_goreDebug", "0", 0);
     cg_goreSpray     = cgi.Cvar_Get("cg_goreSpray", "1", CVAR_ARCHIVE);
     cg_gorePool      = cgi.Cvar_Get("cg_gorePool", "7", CVAR_ARCHIVE);
+    cg_goreShotsPerFrame = cgi.Cvar_Get("cg_goreShotsPerFrame", "3", CVAR_ARCHIVE);
     cg_goreBloodRuns = cgi.Cvar_Get("cg_goreBloodRuns", "1", CVAR_ARCHIVE);
     cg_goreSever     = cgi.Cvar_Get("cg_goreSever", "1", CVAR_ARCHIVE);
 
@@ -827,6 +841,110 @@ static void BG_Shot(int entityNum, const vec3_t point, const vec3_t dir, int dam
     }
 }
 
+/*
+=================
+BG_QueueShot / BG_ShotQueue
+
+A shotgun's pellets, or a blast's, come at once, and each carves its wound into the voxels: at
+most cg_goreShotsPerFrame (3) of them a frame, the rest the next frames, so the frame they
+arrive in doesn't stall. A hit waits at most BG_MAX_QUEUED deep; past that the oldest is lost.
+=================
+*/
+static void BG_QueueShot(int entityNum, const vec3_t point, const vec3_t dir, int damage, int location)
+{
+    bgQueued_t *q;
+
+    if (bgShotsFrame != cg.time) {
+        bgShotsFrame     = cg.time;
+        bgShotsThisFrame = 0;
+    }
+    if (!bgQueueCount && bgShotsThisFrame < (cg_goreShotsPerFrame ? cg_goreShotsPerFrame->integer : 3)) {
+        bgShotsThisFrame++;
+        BG_Shot(entityNum, point, dir, damage, location);
+        return;
+    }
+    if (bgQueueCount == BG_MAX_QUEUED) {
+        bgQueueHead = (bgQueueHead + 1) % BG_MAX_QUEUED;
+        bgQueueCount--;
+    }
+    q            = &bgQueue[(bgQueueHead + bgQueueCount) % BG_MAX_QUEUED];
+    q->entityNum = entityNum;
+    q->damage    = damage;
+    q->location  = location;
+    VectorCopy(point, q->point);
+    VectorCopy(dir, q->dir);
+    bgQueueCount++;
+}
+
+static void BG_ShotQueue(void)
+{
+    int max = cg_goreShotsPerFrame ? cg_goreShotsPerFrame->integer : 3;
+
+    if (bgShotsFrame != cg.time) {
+        bgShotsFrame     = cg.time;
+        bgShotsThisFrame = 0;
+    }
+    while (bgQueueCount > 0 && bgShotsThisFrame < max) {
+        bgQueued_t q = bgQueue[bgQueueHead];
+        bgQueueHead  = (bgQueueHead + 1) % BG_MAX_QUEUED;
+        bgQueueCount--;
+        bgShotsThisFrame++;
+        BG_Shot(q.entityNum, q.point, q.dir, q.damage, q.location);
+    }
+}
+
+/*
+=================
+CG_BrutalGore_Explosion
+
+A blast (CG_MakeExplosionEffect) wounds the bodies near it: no bullet message comes for them,
+so a bazooka kill left no blood. Fragments from the centre into each one drawn lately within
+the radius, more and heavier the nearer he is. kind as CG_Ragdoll_ExplosionEffect's.
+=================
+*/
+void CG_BrutalGore_Explosion(const vec3_t origin, int kind)
+{
+    static const float radius[4] = {256.0f, 300.0f, 380.0f, 380.0f};
+    int                i, k;
+
+    if (!BG_On() || !cg.snap) {
+        return;
+    }
+    if (kind < 0 || kind > 3) {
+        kind = 0;
+    }
+    for (i = 0; i < BG_MAX_ENTS; i++) {
+        bgEnt_t *e = &bgEnts[i];
+        vec3_t   mid, target, dir, point;
+        float    dist, near;
+        int      n, damage;
+
+        if (!e->lastSeen || cg.time - e->lastSeen > 300 || e->entityNum == cg.snap->ps.clientNum) {
+            continue;
+        }
+        VectorCopy(e->origin, mid);
+        mid[2] += 40;
+        dist = Distance(mid, origin);
+        if (dist > radius[kind]) {
+            continue;
+        }
+        near   = 1.0f - dist / radius[kind];
+        n      = 2 + (int)(near * 6);
+        damage = 40 + (int)(near * 110);
+        for (k = 0; k < n; k++) {
+            target[0] = e->origin[0] + crandom() * 10;
+            target[1] = e->origin[1] + crandom() * 10;
+            target[2] = e->origin[2] + 8 + random() * 60;
+            VectorSubtract(target, origin, dir);
+            if (VectorNormalize(dir) < 1) {
+                VectorSet(dir, 0, 0, 1);
+            }
+            VectorMA(target, -4, dir, point); // (at him: the carve starts outside on its own, Gore_Shot)
+            BG_QueueShot(e->entityNum, point, dir, damage, -1);
+        }
+    }
+}
+
 void CG_BrutalGore_ParseHit(void)
 {
     vec3_t point, dir;
@@ -843,7 +961,7 @@ void CG_BrutalGore_ParseHit(void)
     damage    = cgi.MSG_ReadShort();
     cgi.MSG_ReadByte(); // means of death
 
-    BG_Shot(entityNum, point, dir, damage, location);
+    BG_QueueShot(entityNum, point, dir, damage, location);
 
     // Brutally MoHAA: the same bullet pushes the body, alive (HitReact stagger) or dead (ragdoll)
     CG_Ragdoll_BulletHit(entityNum, point, dir, damage);
@@ -906,14 +1024,17 @@ void CG_BrutalGore_Body(centity_t *cent, refEntity_t *model, int parent)
         VectorCopy(model->axis[k], e->axis[k]);
     }
 
-    // it just died: what was shot through falls off
-    if (dead && !e->dead && e->body && BG_Pose(e)) {
+    // it just died: what was shot through falls off (once; a blast's wounds can come a frame or
+    // two after he died, so for a moment after that too)
+    if (dead && e->body && !e->severed && (!e->dead || cg.time - e->deadAt < 1500) && BG_Pose(e)) {
         BG_Sever(e, NULL);
+        e->severed = qtrue;
     }
     if (dead && !e->dead) {
         e->deadAt    = cg.time ? cg.time : 1;
         e->poolSteps = 0;
         e->nextPool  = cg.time + 1000;
+        e->severed   = qfalse;
     } else if (!dead) {
         e->deadAt = 0;
     }
@@ -968,6 +1089,7 @@ void CG_BrutalGore_AddFrame(void)
         dt = 0;
     }
     Gore_NewFrame();
+    BG_ShotQueue();
     BG_Drops(dt);
 
     for (i = 0; i < BG_MAX_PIECES; i++) {

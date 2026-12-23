@@ -1036,6 +1036,7 @@ void CG_MakeExplosionEffect(const vec3_t vPos, int iType)
             kind = 1;
         }
         CG_Ragdoll_ExplosionEffect(vPos, kind);
+        CG_BrutalGore_Explosion(vPos, kind);
     }
 
     if ((CG_PointContents(vPos, 0)) & MASK_WATER) {
