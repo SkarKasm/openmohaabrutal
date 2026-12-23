@@ -49,6 +49,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "smokesprite.h"
 
 #include <cmath>
+#include "g_debugfall.h"
 
 extern Vector PLAYER_BASE_MIN;
 extern Vector PLAYER_BASE_MAX;
@@ -7564,6 +7565,8 @@ void Actor::Think(void)
     m_eNextAnimMode = -1;
     FixAIParameters();
     UpdateEnableEnemy();
+
+    G_DebugFall_Think(this);
 
     if (m_pTetherEnt) {
         m_vHome = m_pTetherEnt->origin;
