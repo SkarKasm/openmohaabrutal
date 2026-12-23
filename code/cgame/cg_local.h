@@ -888,6 +888,7 @@ extern "C" {
     void CG_BrutalGore_Clear(void);
     void CG_BrutalGore_Shutdown(void);
     void CG_BrutalGore_ParseHit(void);
+    void CG_BrutalGore_ParsePath(void);
     void CG_BrutalGore_Explosion(const vec3_t origin, int kind);
 
     //

@@ -81,6 +81,7 @@ typedef struct {
     int       bone, born;
     float     rate;
     qboolean  artery;               // the neck, the head, a thigh, or where the round came out
+    qboolean  dead;                 // made after he died: no heart to pump it, it only seeps
     bbWound_t pump;
 } bgWound_t;
 
@@ -102,6 +103,9 @@ typedef struct {
     qboolean    posed;              // pose worked out for ref
     int         numWounds, nextWound;
     int         nextLand;           // blood landing on him starts a run no more often than this
+    int         blastTime, blastKind; // the last blast that reached him, how far he was from it then
+    float       blastDist;
+    vec3_t      blastOrigin;
     bgWound_t   wounds[BG_MAX_WOUNDS];
     float       pose[BG_MAX_BONES * 12];
 } bgEnt_t;
@@ -131,9 +135,11 @@ static int       bgPieceNext;
 static bgDrop_t  bgDrops[BG_MAX_DROPS];
 static int       bgDropNext;
 
+
 typedef struct {
     int    entityNum, damage, location;
     vec3_t point, dir;
+    int    bone;                    // >= 0: point and dir kept on this bone (local), not the world
 } bgQueued_t;
 
 static bgQueued_t bgQueue[BG_MAX_QUEUED];
@@ -304,7 +310,7 @@ static void BG_Capsules(bgModel_t *m, const int *parents, const int *flags)
             m->head = i;
             m->neck = p;
         }
-        if (p < 0 || flags[i] || Q_stristr(name, "Finger") || Q_stristr(name, "Toe")) {
+        if (p < 0 || flags[i] || Q_stristr(name, "Finger") || Q_stristr(name, "Toe") || Q_stristr(name, "helper")) {
             continue;
         }
         m->capR[i] = BG_PartRadius(m->names[p]);
@@ -369,7 +375,9 @@ static int BG_LoadModel(bgModel_t *m, dtiki_t *tiki, qhandle_t hModel)
             if (b < 0 || b >= n || parents[b] >= 0) {
                 continue;
             }
-            p = BG_MapBone(tiki, skel, mesh, skel->pBones[i].parent);
+            // (a bone's parent is a channel, the skeletor's global number for a bone name: the
+            // TIKI's own number for it, as the skeletor's GetBoneParent has it)
+            p = skel->pBones[i].parent < 0 ? -1 : cgi.Gore_GetLocalChannel(tiki, skel->pBones[i].parent);
             if (p >= 0 && p < n && p != b) {
                 parents[b] = p;
             }
@@ -447,6 +455,11 @@ static int BG_LoadModel(bgModel_t *m, dtiki_t *tiki, qhandle_t hModel)
         free(bufs[i].wFirst);
         free(bufs[i].nrm);
         free(bufs[i].wts);
+    }
+    if (cg_goreDebug->integer > 1) {
+        for (i = 0; i < n; i++) {
+            cgi.Printf("brutal gore: bone %d %s parent %d capsule %.1f\n", i, m->names[i], m->parents[i], m->capR[i]);
+        }
     }
     if (cg_goreDebug->integer) {
         cgi.Printf(
@@ -767,15 +780,13 @@ A body near blood in the air: its bones as capsules (world space), so what flies
 on him.
 =================
 */
-static void BG_BodyCaps(bgEnt_t *e)
+static int BG_Caps(bgEnt_t *e, vec3_t a[24], vec3_t b[24], float r[24], int bone[24])
 {
-    vec3_t     a[24], b[24];
-    float      r[24];
     bgModel_t *m;
     int        i, n = 0;
 
     if (e->model < 0 || e->model >= BG_MAX_MODELS || !BG_Pose(e)) {
-        return;
+        return 0;
     }
     m = &bgModels[e->model];
     for (i = 0; i < m->numBones && i < e->numBones && n < 24; i++) {
@@ -785,7 +796,8 @@ static void BG_BodyCaps(bgEnt_t *e)
         }
         BG_ToWorld(e->origin, e->axis, e->scale, e->pose + p * 12 + 9, a[n], qfalse);
         BG_ToWorld(e->origin, e->axis, e->scale, e->pose + i * 12 + 9, b[n], qfalse);
-        r[n] = m->capR[i] * (e->scale > 0 ? e->scale / (e->tiki ? e->tiki->load_scale : 1.0f) : 1.0f);
+        r[n]    = m->capR[i] * (e->scale > 0 ? e->scale / (e->tiki ? e->tiki->load_scale : 1.0f) : 1.0f);
+        bone[n] = p;
         n++;
     }
     if (m->head >= 0 && m->neck >= 0 && m->head < e->numBones && m->neck < e->numBones && n < 24) {
@@ -796,10 +808,20 @@ static void BG_BodyCaps(bgEnt_t *e)
         if (VectorNormalize(up) > 0.01f) {
             VectorCopy(b[n], a[n]);
             VectorMA(a[n], 6.0f, up, b[n]);
-            r[n] = 4.8f;
+            r[n]    = 4.8f;
+            bone[n] = m->head;
             n++;
         }
     }
+    return n;
+}
+
+static void BG_BodyCaps(bgEnt_t *e)
+{
+    vec3_t a[24], b[24];
+    float  r[24];
+    int    bone[24], n = BG_Caps(e, a, b, r, bone);
+
     if (n) {
         CG_BB_Body(e->entityNum, n, a, b, r);
     }
@@ -835,6 +857,7 @@ static void BG_AddWound(bgEnt_t *e, const vec3_t restPoint, const vec3_t restHin
     w->born       = cg.time;
     w->rate       = rate;
     w->artery     = artery;
+    w->dead       = e->dead;
     w->pump.owner = e->entityNum;
 }
 
@@ -875,7 +898,7 @@ static void BG_Pump(bgEnt_t *e)
         if (VectorNormalize(down) < 0.1f) {
             PerpendicularVector(down, n);
         }
-        if (age < BG_PUMP_MS && pumps < BG_PUMPS_A_FRAME) {
+        if (age < BG_PUMP_MS && !w->dead && pumps < BG_PUMPS_A_FRAME) {
             pumps++;
             CG_BB_Wound(
                 &w->pump, wp, n, down, w->artery ? BB_ARTERY : BB_FLOW,
@@ -1031,20 +1054,32 @@ static void BG_Shot(int entityNum, const vec3_t point, const vec3_t dir, int dam
     int        mi;
 
     if (!BG_On() || !cg.snap || entityNum < 0 || entityNum >= MAX_GENTITIES || entityNum == cg.snap->ps.clientNum) {
+        if (cg_goreDebug->integer) {
+            cgi.Printf("brutal gore: shot at %d not taken (gore off or not single player)\n", entityNum);
+        }
         return;
     }
     e = BG_Ent(entityNum);
     if (!e || cg.time - e->lastSeen > 500) {
+        if (cg_goreDebug->integer) {
+            cgi.Printf("brutal gore: shot at %d: not drawn lately\n", entityNum);
+        }
         return; // not drawn lately: nothing to take the shot into
     }
     mi = BG_Model(e->tiki, e->ref.hModel, qtrue);
     if (mi < 0 || bgModels[mi].gore <= 0) {
+        if (cg_goreDebug->integer) {
+            cgi.Printf("brutal gore: shot at %d: no voxel body for %s\n", entityNum, e->tiki ? e->tiki->name : "?");
+        }
         return;
     }
     m           = &bgModels[mi];
     e->model    = mi;
     e->numBones = m->numBones;
     if (!BG_Pose(e)) {
+        if (cg_goreDebug->integer) {
+            cgi.Printf("brutal gore: shot at %d: no pose\n", entityNum);
+        }
         return;
     }
     if (!e->body) {
@@ -1136,9 +1171,7 @@ static void BG_Shot(int entityNum, const vec3_t point, const vec3_t dir, int dam
             BG_Drop(out, v);
         }
     }
-    if (e->dead) {
-        BG_Sever(e, dir); // what's shot clean off a dead body comes off
-    }
+    BG_Sever(e, dir); // alive or dead: what's shot clean off comes off
 }
 
 /*
@@ -1150,6 +1183,79 @@ most cg_goreShotsPerFrame (3) of them a frame, the rest the next frames, so the 
 arrive in doesn't stall. A hit waits at most BG_MAX_QUEUED deep; past that the oldest is lost.
 =================
 */
+/*
+A hit that waits a few frames (a shotgun's pellets) is kept on the bone nearest it, so it lands
+where it hit him however he has moved since: staggered, falling, flung as a ragdoll.
+*/
+static int BG_ToBone(int entityNum, const vec3_t point, const vec3_t dir, vec3_t local, vec3_t localDir)
+{
+    bgEnt_t   *e = BG_Ent(entityNum);
+    bgModel_t *m;
+    vec3_t     p, d, rel;
+    float      best = 1e9f;
+    int        i, k, bone = -1;
+
+    if (!e || cg.time - e->lastSeen > 500) {
+        return -1;
+    }
+    if ((e->model = BG_Model(e->tiki, e->ref.hModel, qtrue)) < 0 || bgModels[e->model].gore <= 0) {
+        return -1;
+    }
+    m           = &bgModels[e->model];
+    e->numBones = m->numBones;
+    if (!BG_Pose(e)) {
+        return -1;
+    }
+    BG_ToModel(e->origin, e->axis, e->scale, point, p, qfalse);
+    BG_ToModel(e->origin, e->axis, e->scale, dir, d, qtrue);
+    for (i = 0; i < e->numBones; i++) {
+        float dd;
+        if (m->capR[i] <= 0 && i != m->head) {
+            continue;
+        }
+        VectorSubtract(p, e->pose + i * 12 + 9, rel);
+        dd = DotProduct(rel, rel);
+        if (dd < best) {
+            best = dd;
+            bone = i;
+        }
+    }
+    if (bone < 0) {
+        return -1;
+    }
+    // into the bone's frame (its rotation's rows: p = m p' + t)
+    {
+        const float *b = e->pose + bone * 12;
+        VectorSubtract(p, b + 9, rel);
+        for (k = 0; k < 3; k++) {
+            local[k]    = b[0 * 3 + k] * rel[0] + b[1 * 3 + k] * rel[1] + b[2 * 3 + k] * rel[2];
+            localDir[k] = b[0 * 3 + k] * d[0] + b[1 * 3 + k] * d[1] + b[2 * 3 + k] * d[2];
+        }
+    }
+    return bone;
+}
+
+static qboolean BG_FromBone(int entityNum, int bone, const vec3_t local, const vec3_t localDir, vec3_t point, vec3_t dir)
+{
+    bgEnt_t     *e = BG_Ent(entityNum);
+    const float *b;
+    vec3_t       p, d;
+    int          k;
+
+    if (!e || cg.time - e->lastSeen > 500 || bone >= e->numBones || !BG_Pose(e)) {
+        return qfalse;
+    }
+    b = e->pose + bone * 12;
+    for (k = 0; k < 3; k++) {
+        p[k] = b[k * 3 + 0] * local[0] + b[k * 3 + 1] * local[1] + b[k * 3 + 2] * local[2] + b[9 + k];
+        d[k] = b[k * 3 + 0] * localDir[0] + b[k * 3 + 1] * localDir[1] + b[k * 3 + 2] * localDir[2];
+    }
+    BG_ToWorld(e->origin, e->axis, e->scale, p, point, qfalse);
+    BG_ToWorld(e->origin, e->axis, e->scale, d, dir, qtrue);
+    VectorNormalize(dir);
+    return qtrue;
+}
+
 static void BG_QueueShot(int entityNum, const vec3_t point, const vec3_t dir, int damage, int location)
 {
     bgQueued_t *q;
@@ -1171,8 +1277,11 @@ static void BG_QueueShot(int entityNum, const vec3_t point, const vec3_t dir, in
     q->entityNum = entityNum;
     q->damage    = damage;
     q->location  = location;
-    VectorCopy(point, q->point);
-    VectorCopy(dir, q->dir);
+    q->bone      = BG_ToBone(entityNum, point, dir, q->point, q->dir);
+    if (q->bone < 0) {
+        VectorCopy(point, q->point);
+        VectorCopy(dir, q->dir);
+    }
     bgQueueCount++;
 }
 
@@ -1189,7 +1298,15 @@ static void BG_ShotQueue(void)
         bgQueueHead  = (bgQueueHead + 1) % BG_MAX_QUEUED;
         bgQueueCount--;
         bgShotsThisFrame++;
-        BG_Shot(q.entityNum, q.point, q.dir, q.damage, q.location);
+        if (q.bone >= 0) {
+            vec3_t point, dir;
+            if (!BG_FromBone(q.entityNum, q.bone, q.point, q.dir, point, dir)) {
+                continue;
+            }
+            BG_Shot(q.entityNum, point, dir, q.damage, q.location);
+        } else {
+            BG_Shot(q.entityNum, q.point, q.dir, q.damage, q.location);
+        }
     }
 }
 
@@ -1202,10 +1319,111 @@ so a bazooka kill left no blood. Fragments from the centre into each one drawn l
 the radius, more and heavier the nearer he is. kind as CG_Ragdoll_ExplosionEffect's.
 =================
 */
+/*
+=================
+BG_Blasted / BG_Limbs
+
+Someone killed by a blast loses a limb or two (an arm or a leg, at the elbow or the knee, or
+higher up close to it), cut through the body itself, as Brutally RealRTCW VR's server picks
+them (g_vrextras.c G_VRX_Dismember) and its cgame cuts them (CG_VRGore_Limbs). Here the client
+tells by itself: he died within half a second of a blast that close.
+=================
+*/
+
+static const float bgBlastRadius[4] = {256.0f, 300.0f, 380.0f, 380.0f};
+
+static int BG_BoneIndex(const bgModel_t *m, const char *name)
+{
+    int i;
+
+    for (i = 0; i < m->numBones; i++) {
+        if (Q_stristr(m->names[i], name) && !Q_stristr(m->names[i], "tag")) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static void BG_Limbs(bgEnt_t *e, float dist, const vec3_t blast)
+{
+    static const struct {
+        const char *high[2], *low[2];
+        float       tHigh, tLow, radius;
+    } cuts[4] = {
+        {{"L UpperArm", "L Forearm"}, {"L Forearm", "L Hand"}, 0.25f, 0.35f, 3.2f},
+        {{"R UpperArm", "R Forearm"}, {"R Forearm", "R Hand"}, 0.25f, 0.35f, 3.2f},
+        {{"L Thigh", "L Calf"},       {"L Calf", "L Foot"},    0.2f,  0.3f,  4.6f},
+        {{"R Thigh", "R Calf"},       {"R Calf", "R Foot"},    0.2f,  0.3f,  4.6f},
+    };
+    bgModel_t *m;
+    vec3_t     d;
+    int        k, cut = 0, limbs = 0, high = 0;
+
+    if (!cg_goreSever->integer || e->model < 0 || e->model >= BG_MAX_MODELS) {
+        return;
+    }
+    m = &bgModels[e->model];
+    if (m->tiki != e->tiki || m->gore <= 0 || !BG_Pose(e)) {
+        return;
+    }
+    if (!e->body && !(e->body = Gore_NewBody(m->gore))) {
+        return;
+    }
+    // one limb, and a second half the time; high up when close to it
+    for (k = 0; k < 2; k++) {
+        int i = rand() % 4;
+        if (k == 0 || random() < 0.5f) {
+            limbs |= 1 << i;
+            if (dist < 90 || random() < 0.3f) {
+                high |= 1 << i;
+            }
+        }
+    }
+    for (k = 0; k < 4; k++) {
+        const char *const *pair;
+        int                a, b;
+        if (!(limbs & (1 << k))) {
+            continue;
+        }
+        pair = (high & (1 << k)) ? cuts[k].high : cuts[k].low;
+        a    = BG_BoneIndex(m, pair[0]);
+        b    = BG_BoneIndex(m, pair[1]);
+        if (a < 0 || b < 0) {
+            continue;
+        }
+        cut += Gore_Chop(e->body, a, b, (high & (1 << k)) ? cuts[k].tHigh : cuts[k].tLow, cuts[k].radius) > 0;
+    }
+    if (cg_goreDebug->integer) {
+        cgi.Printf("brutal gore: %d killed by a blast %.0f away: %d limbs off\n", e->entityNum, dist, cut);
+    }
+    if (cut) {
+        VectorSubtract(e->origin, blast, d);
+        d[2] += 20;
+        VectorNormalize(d);
+        BG_Sever(e, d);
+        e->severed = qtrue;
+    }
+}
+
+static void BG_Blasted(bgEnt_t *e)
+{
+    // (how far he was when it went off: the blast throws him before he's dead on our side)
+    if (!e->blastTime || cg.time - e->blastTime > 700 || cg.time < e->blastTime) {
+        return;
+    }
+    if (cg_goreDebug->integer) {
+        cgi.Printf("brutal gore: %d died %d ms after a blast %.0f away\n", e->entityNum, cg.time - e->blastTime, e->blastDist);
+    }
+    // (as RealRTCW's: close, or a heavy blast near enough)
+    if (e->blastDist < 100 || (e->blastKind >= 2 && e->blastDist < 0.4f * bgBlastRadius[e->blastKind])) {
+        BG_Limbs(e, e->blastDist, e->blastOrigin);
+    }
+}
+
 void CG_BrutalGore_Explosion(const vec3_t origin, int kind)
 {
-    static const float radius[4] = {256.0f, 300.0f, 380.0f, 380.0f};
-    int                i, k;
+    const float *radius = bgBlastRadius;
+    int          i, k;
 
     if (!BG_On() || !cg.snap) {
         return;
@@ -1213,6 +1431,7 @@ void CG_BrutalGore_Explosion(const vec3_t origin, int kind)
     if (kind < 0 || kind > 3) {
         kind = 0;
     }
+
     for (i = 0; i < BG_MAX_ENTS; i++) {
         bgEnt_t *e = &bgEnts[i];
         vec3_t   mid, target, dir, point;
@@ -1228,13 +1447,36 @@ void CG_BrutalGore_Explosion(const vec3_t origin, int kind)
         if (dist > radius[kind]) {
             continue;
         }
+        e->blastTime = cg.time ? cg.time : 1;
+        e->blastKind = kind;
+        e->blastDist = dist;
+        VectorCopy(origin, e->blastOrigin);
         near   = 1.0f - dist / radius[kind];
         n      = 2 + (int)(near * 6);
         damage = 40 + (int)(near * 110);
+        {
+            int mi = BG_Model(e->tiki, e->ref.hModel, qtrue);
+            if (mi >= 0 && bgModels[mi].gore > 0) {
+                e->model    = mi;
+                e->numBones = bgModels[mi].numBones;
+            }
+        }
         for (k = 0; k < n; k++) {
-            target[0] = e->origin[0] + crandom() * 10;
-            target[1] = e->origin[1] + crandom() * 10;
-            target[2] = e->origin[2] + 8 + random() * 60;
+            vec3_t ca[24], cb[24];
+            float  cr[24];
+            int    cbone[24], nc = BG_Caps(e, ca, cb, cr, cbone);
+            if (nc > 0) {
+                // a limb of his, as he stands or lies now
+                int   j = rand() % nc;
+                float t = random();
+                for (int q = 0; q < 3; q++) {
+                    target[q] = ca[j][q] + t * (cb[j][q] - ca[j][q]);
+                }
+            } else {
+                target[0] = e->origin[0] + crandom() * 10;
+                target[1] = e->origin[1] + crandom() * 10;
+                target[2] = e->origin[2] + 8 + random() * 60;
+            }
             VectorSubtract(target, origin, dir);
             if (VectorNormalize(dir) < 1) {
                 VectorSet(dir, 0, 0, 1);
@@ -1261,10 +1503,177 @@ void CG_BrutalGore_ParseHit(void)
     damage    = cgi.MSG_ReadShort();
     cgi.MSG_ReadByte(); // means of death
 
+    if (cg_goreDebug && cg_goreDebug->integer) {
+        cgi.Printf("brutal gore: hit message: %d, %d damage, location %d\n", entityNum, damage, location);
+    }
     BG_QueueShot(entityNum, point, dir, damage, location);
 
     // Brutally MoHAA: the same bullet pushes the body, alive (HitReact stagger) or dead (ragdoll)
     CG_Ragdoll_BulletHit(entityNum, point, dir, damage);
+}
+
+
+/*
+=================
+CG_BrutalGore_ParsePath
+
+CGM_BRUTAL_GORE_PATH (fgame weaputils.cpp BulletAttack): a bullet's whole path. The dead bodies
+we keep aren't solid on the server, so it can't say when one is hit: where the path passes
+through a corpse's limbs as the ragdoll has them now, it's shot there (the first two it meets),
+the way Brutally RealRTCW VR's bodies take shots dead or alive.
+=================
+*/
+static float BG_SegSeg(const vec3_t p0, const vec3_t p1, const vec3_t q0, const vec3_t q1, float *sOut)
+{
+    vec3_t d1, d2, r, cp, cq, e;
+    float  a, b, c, f, ee, den, s, t;
+
+    VectorSubtract(p1, p0, d1);
+    VectorSubtract(q1, q0, d2);
+    VectorSubtract(p0, q0, r);
+    a   = DotProduct(d1, d1);
+    ee  = DotProduct(d2, d2);
+    f   = DotProduct(d2, r);
+    c   = DotProduct(d1, r);
+    b   = DotProduct(d1, d2);
+    den = a * ee - b * b;
+    s   = den > 1e-6f ? (b * f - c * ee) / den : 0;
+    s   = s < 0 ? 0 : s > 1 ? 1 : s;
+    t   = ee > 1e-6f ? (b * s + f) / ee : 0;
+    if (t < 0) {
+        t = 0;
+        s = a > 1e-6f ? -c / a : 0;
+    } else if (t > 1) {
+        t = 1;
+        s = a > 1e-6f ? (b - c) / a : 0;
+    }
+    s = s < 0 ? 0 : s > 1 ? 1 : s;
+    VectorMA(p0, s, d1, cp);
+    VectorMA(q0, t, d2, cq);
+    VectorSubtract(cp, cq, e);
+    *sOut = s;
+    return DotProduct(e, e);
+}
+
+static void BG_Path(const vec3_t start, const vec3_t end, int damage);
+
+void CG_BrutalGore_ParsePath(void)
+{
+    vec3_t start, end;
+    int    damage;
+
+    start[0] = cgi.MSG_ReadFloat();
+    start[1] = cgi.MSG_ReadFloat();
+    start[2] = cgi.MSG_ReadFloat();
+    end[0]   = cgi.MSG_ReadFloat();
+    end[1]   = cgi.MSG_ReadFloat();
+    end[2]   = cgi.MSG_ReadFloat();
+    damage   = cgi.MSG_ReadShort();
+    BG_Path(start, end, damage);
+}
+
+static void BG_Path(const vec3_t start, const vec3_t end, int damage)
+{
+    vec3_t dir;
+    float  len;
+    int    i, j, hits = 0;
+    struct {
+        int    ent;
+        float  s;
+        vec3_t at;
+        int    location;
+    } found[8], tmp;
+
+    if (!BG_On() || !cg.snap) {
+        return;
+    }
+    if (cg_goreDebug->integer > 1) {
+        cgi.Printf("brutal gore: bullet path %.0f %.0f %.0f to %.0f %.0f %.0f\n", start[0], start[1], start[2], end[0], end[1], end[2]);
+    }
+    VectorSubtract(end, start, dir);
+    len = VectorNormalize(dir);
+    if (len < 1) {
+        return;
+    }
+    for (i = 0; i < BG_MAX_ENTS; i++) {
+        bgEnt_t   *e = &bgEnts[i];
+        vec3_t     a[24], b[24], mid, off;
+        float      r[24], best = 2, bestD2 = 0, bestR = 0;
+        int        bone[24], n, mi, bj = -1;
+        bgModel_t *m;
+
+        if (!e->lastSeen || !e->dead || cg.time - e->lastSeen > 300) {
+            continue;
+        }
+        if (cg_goreDebug->integer > 1) {
+            cgi.Printf("brutal gore: corpse %d at %.0f %.0f %.0f\n", e->entityNum, e->origin[0], e->origin[1], e->origin[2]);
+        }
+        // (far off the path: not worked out)
+        VectorSubtract(e->origin, start, off);
+        {
+            float t = DotProduct(off, dir);
+            // (the server's origin: where he died; his ragdoll can lie well away from it)
+            if (t < -320 || t > len + 320) {
+                continue;
+            }
+            VectorMA(start, t, dir, mid);
+            if (Distance(mid, e->origin) > 320) {
+                continue;
+            }
+        }
+        mi = BG_Model(e->tiki, e->ref.hModel, qtrue);
+        if (mi < 0 || bgModels[mi].gore <= 0) {
+            continue;
+        }
+        m           = &bgModels[mi];
+        e->model    = mi;
+        e->numBones = m->numBones;
+        n           = BG_Caps(e, a, b, r, bone);
+        for (j = 0; j < n; j++) {
+            float sp, d2 = BG_SegSeg(start, end, a[j], b[j], &sp);
+            if (d2 < r[j] * r[j] && sp < best) {
+                best   = sp;
+                bj     = j;
+                bestD2 = d2;
+                bestR  = r[j];
+            }
+        }
+        if (bj < 0) {
+            continue;
+        }
+        {
+            // where the path goes into that limb: back from its closest point by the rest of the radius
+            float back = sqrt(bestR * bestR - bestD2) + 2.0f, at = best * len - back;
+            int   k    = hits;
+            if (hits >= 8) {
+                continue;
+            }
+            hits++;
+            found[k].ent = e->entityNum;
+            found[k].s   = best;
+            VectorMA(start, at < 0 ? 0 : at, dir, found[k].at);
+            found[k].location = Q_stristr(m->names[bone[bj]], "Head") ? HITLOC_HEAD
+                              : Q_stristr(m->names[bone[bj]], "Neck") ? HITLOC_NECK
+                                                                     : -1;
+        }
+    }
+    // the nearest first: the first two it meets
+    for (i = 0; i < hits; i++) {
+        for (j = i + 1; j < hits; j++) {
+            if (found[j].s < found[i].s) {
+                tmp      = found[i];
+                found[i] = found[j];
+                found[j] = tmp;
+            }
+        }
+    }
+    for (i = 0; i < hits && i < 2; i++) {
+        if (cg_goreDebug->integer) {
+            cgi.Printf("brutal gore: bullet path through corpse %d\n", found[i].ent);
+        }
+        BG_QueueShot(found[i].ent, found[i].at, dir, damage, found[i].location);
+        CG_Ragdoll_BulletHit(found[i].ent, found[i].at, dir, damage);
+    }
 }
 
 /*
@@ -1324,6 +1733,15 @@ void CG_BrutalGore_Body(centity_t *cent, refEntity_t *model, int parent)
         VectorCopy(model->axis[k], e->axis[k]);
     }
 
+    // killed by a blast: a limb or two off
+    if (dead && !e->dead && cg_goreSever->integer) {
+        int mi = BG_Model(e->tiki, model->hModel, qtrue);
+        if (mi >= 0 && bgModels[mi].gore > 0) {
+            e->model    = mi;
+            e->numBones = bgModels[mi].numBones;
+            BG_Blasted(e);
+        }
+    }
     // it just died: what was shot through falls off (once; a blast's wounds can come a frame or
     // two after he died, so for a moment after that too)
     if (dead && e->body && !e->severed && (!e->dead || cg.time - e->deadAt < 1500) && BG_Pose(e)) {
@@ -1501,6 +1919,38 @@ void CG_BrutalGore_Test_f(void)
     trace_t tr;
     int     n = cgi.Argc() > 1 ? atoi(cgi.Argv(1)) : 1, i;
 
+    // "goretest corpse [n]": n rounds from the eye into the nearest dead body's middle, the way
+    // a bullet's path from the server is taken (BG_Path)
+    if (cgi.Argc() > 1 && !Q_stricmp(cgi.Argv(1), "corpse")) {
+        bgEnt_t *best = NULL;
+        vec3_t   a[24], b[24], mid, far;
+        float    r[24];
+        int      bone[24], k;
+        n = cgi.Argc() > 2 ? atoi(cgi.Argv(2)) : 1;
+        for (i = 0; i < BG_MAX_ENTS; i++) {
+            if (bgEnts[i].lastSeen && bgEnts[i].dead && cg.time - bgEnts[i].lastSeen < 300
+                && (!best || Distance(bgEnts[i].origin, cg.refdef.vieworg) < Distance(best->origin, cg.refdef.vieworg))) {
+                best = &bgEnts[i];
+            }
+        }
+        if (!best || (best->model = BG_Model(best->tiki, best->ref.hModel, qtrue)) < 0
+            || !(k = BG_Caps(best, a, b, r, bone))) {
+            cgi.Printf("goretest: no dead body in sight\n");
+            return;
+        }
+        best->numBones = bgModels[best->model].numBones;
+        for (i = 0; i < (n < 1 ? 1 : n); i++) {
+            static int next;
+            int        j = (next++ * 5) % k;
+            VectorAdd(a[j], b[j], mid);
+            VectorScale(mid, 0.5f, mid);
+            VectorSubtract(mid, cg.refdef.vieworg, dir);
+            VectorNormalize(dir);
+            VectorMA(mid, 200, dir, far);
+            BG_Path(cg.refdef.vieworg, far, 100);
+        }
+        return;
+    }
     if (n < 1) {
         n = 1;
     }

@@ -745,6 +745,10 @@ movement on the server game.
     // where it hit and the way it was going (3 floats each), the hit location + 1 (byte), the
     // damage (short), the means of death (byte)
 #define CGM_BRUTAL_GORE_HIT 60
+    // and each bullet's whole path (start, end: 3 floats each; damage: short), for the dead bodies
+    // the client keeps: corpses take no hits on the server (they're not solid), so the client
+    // finds where the path passes through its ragdolls itself
+#define CGM_BRUTAL_GORE_PATH 61
 
     enum cg_message_ver_15_e {
         CGM_NONE,
