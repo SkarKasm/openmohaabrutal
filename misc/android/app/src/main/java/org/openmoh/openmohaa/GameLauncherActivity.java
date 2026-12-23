@@ -39,6 +39,16 @@ public class GameLauncherActivity extends Activity {
         return false;
     }
 
+    /** True when dir holds a "sound" folder (any case), where the music and ambience live outside the pk3s. */
+    private boolean hasSoundDir(String dir) {
+        File[] files = new File(dataDir(), dir).listFiles();
+        if (files == null) return false;
+        for (File f : files) {
+            if (f.isDirectory() && f.getName().equalsIgnoreCase("sound")) return true;
+        }
+        return false;
+    }
+
     /**
      * Copies the files the APK carries for the game's main folder (assets/main:
      * the VR settings in autoexec.cfg and the gore's pk3) into place, once for
@@ -100,7 +110,9 @@ public class GameLauncherActivity extends Activity {
             Button b = new Button(this);
             // Spearhead and Breakthrough also read Allied Assault's main folder
             boolean ok = haveMain && hasPk3(DIRS[i]);
-            b.setText(ok ? NAMES[i] : NAMES[i] + " (no files in " + DIRS[i] + ")");
+            String label = ok ? NAMES[i] : NAMES[i] + " (no files in " + DIRS[i] + ")";
+            if (ok && !hasSoundDir(DIRS[0])) label += " (no main/sound folder: no music or ambience)";
+            b.setText(label);
             b.setTextSize(24);
             b.setEnabled(ok);
             b.setOnClickListener(v -> start(game));
@@ -112,7 +124,7 @@ public class GameLauncherActivity extends Activity {
 
         TextView help = new TextView(this);
         help.setText("Game files go in " + dataDir().getAbsolutePath()
-            + ": main, mainta and maintt with their .pk3 files, as in the PC install.");
+            + ": main, mainta and maintt with their .pk3 files and their sound folders, as in the PC install.");
         help.setTextColor(Color.rgb(170, 165, 150));
         help.setTextSize(16);
         help.setGravity(Gravity.CENTER);
