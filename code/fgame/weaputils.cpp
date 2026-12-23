@@ -2528,6 +2528,20 @@ float BulletAttack(
 
         VectorCopy(vTmpEnd, vEndArray[i]);
 
+        // Brutal gore: the bullet's path, for the corpses the client keeps (cg_brutalgore.cpp)
+        if (g_gametype->integer == GT_SINGLE_PLAYER) {
+            gi.SetBroadcastVisible(start, vTmpEnd);
+            gi.MSG_StartCGM(CGM_BRUTAL_GORE_PATH);
+            gi.MSG_WriteFloat(start[0]);
+            gi.MSG_WriteFloat(start[1]);
+            gi.MSG_WriteFloat(start[2]);
+            gi.MSG_WriteFloat(vTmpEnd[0]);
+            gi.MSG_WriteFloat(vTmpEnd[1]);
+            gi.MSG_WriteFloat(vTmpEnd[2]);
+            gi.MSG_WriteShort((int)(damage < 0 ? 0 : (damage > 32767 ? 32767 : damage)));
+            gi.MSG_EndCGM();
+        }
+
         if (iTracerFrequency && piTracerCount) {
             (*piTracerCount)++;
 

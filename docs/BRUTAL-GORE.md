@@ -10,7 +10,13 @@ Ported from Brutally RealRTCW VR. Flatscreen, single player.
   put on the body however he moves afterwards.
 - Each wound starts blood runs that walk down his skin the way gravity pulls, and drip off
   where they end up hanging. Drops leave marks where they land. Exit wounds spray drops.
-- Once he is dead, parts shot clean off come off and fall, bounce and lie where they land.
+- Parts shot clean off come off, alive or dead, and fall, bounce and lie where they land.
+- Someone killed by a blast (a grenade, a bazooka) close to it loses an arm or a leg, or two,
+  cut through the body itself as Brutally RealRTCW VR does.
+- Corpses take shots: the server sends each bullet's path (`CGM_BRUTAL_GORE_PATH`) and the
+  client finds where it passes through a ragdoll's limbs.
+- Fresh wounds pump with the heartbeat for five seconds (the neck, head, thighs and exit wounds
+  jet), then seep; wounds made after death only seep.
 
 ## Credits and permissions
 
@@ -63,10 +69,8 @@ on every vertex.
 ## Not ported yet
 
 - Wall runs and pools of blood (Brutally RealRTCW VR's `cg_vrblood.c`): drops only leave marks.
-- Blood decals soaking round the holes on the skin (`R_VRX_Decals`), knife cuts, explosions
-  taking limbs off, a living soldier losing a limb.
+- Blood decals soaking round the holes on the skin (`R_VRX_Decals`), knife cuts.
 - Multiplayer: the hit message is only sent in single player (stock clients don't know it).
-- Corpses go non-solid in MoHAA, so they take no more shots; the ragdoll work changes that.
 
 ## Not checked
 

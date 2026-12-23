@@ -1708,6 +1708,9 @@ void CG_ParseCGMessage_ver_15()
         case CGM_BRUTAL_GORE_HIT:
             CG_BrutalGore_ParseHit();
             break;
+        case CGM_BRUTAL_GORE_PATH:
+            CG_BrutalGore_ParsePath();
+            break;
         default:
             cgi.Error(ERR_DROP, "CG_ParseCGMessage: Unknown CGM message type");
             break;
@@ -2056,6 +2059,9 @@ void CG_ParseCGMessage_ver_6()
             break;
         case CGM_BRUTAL_GORE_HIT:
             CG_BrutalGore_ParseHit();
+            break;
+        case CGM_BRUTAL_GORE_PATH:
+            CG_BrutalGore_ParsePath();
             break;
         default:
             cgi.Error(ERR_DROP, "CG_ParseCGMessage: Unknown CGM message type");
