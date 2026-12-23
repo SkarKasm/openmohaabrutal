@@ -1521,8 +1521,14 @@ void CG_ModelAnim(centity_t *cent, qboolean bDoShaderTime)
             AngleVectors(s1->angles, model.axis[0], model.axis[1], model.axis[2]);
         }
 
+        // Brutal gore: a wounded body is drawn with its holes, flesh and blood
+        CG_BrutalGore_Body(cent, &model, s1->parent);
+
         // add to refresh list
         cgi.R_AddRefEntityToScene(&model, s1->parent);
+        model.goreDraw  = NULL;
+        model.goreMode  = 0;
+        model.goreBones = NULL;
     }
 
     CG_UpdateEntityEmitters(s1->number, &model, cent);

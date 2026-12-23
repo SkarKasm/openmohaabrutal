@@ -1024,6 +1024,20 @@ void CG_MakeExplosionEffect(const vec3_t vPos, int iType)
     vEnd[2] = vPos[2] - 64.0;
     fRadius = 64.0;
 
+    // Brutally MoHAA: the blast throws the ragdolls and the living bodies near it
+    {
+        int kind = 0;
+        if (cg_protocol >= protocol_e::PROTOCOL_MOHTA_MIN) {
+            kind = iType == CGM_EXPLOSION_EFFECT_2   ? 1
+                 : iType == CGM_EXPLOSION_EFFECT_3 ? 2
+                 : iType == CGM_EXPLOSION_EFFECT_4 ? 3
+                                                    : 0;
+        } else if (iType == CGM6_EXPLOSION_EFFECT_2) {
+            kind = 1;
+        }
+        CG_Ragdoll_ExplosionEffect(vPos, kind);
+    }
+
     if ((CG_PointContents(vPos, 0)) & MASK_WATER) {
         iBaseEffect = SFX_EXP_GREN_PUDDLE;
         sfxManager.MakeEffect_Normal(iBaseEffect, vPos, Vector(0, 0, 1));
@@ -1690,6 +1704,9 @@ void CG_ParseCGMessage_ver_15()
                 }
             }
             break;
+        case CGM_BRUTAL_GORE_HIT:
+            CG_BrutalGore_ParseHit();
+            break;
         default:
             cgi.Error(ERR_DROP, "CG_ParseCGMessage: Unknown CGM message type");
             break;
@@ -2035,6 +2052,9 @@ void CG_ParseCGMessage_ver_6()
 
                 current_entity_number = iOldEnt;
             }
+            break;
+        case CGM_BRUTAL_GORE_HIT:
+            CG_BrutalGore_ParseHit();
             break;
         default:
             cgi.Error(ERR_DROP, "CG_ParseCGMessage: Unknown CGM message type");

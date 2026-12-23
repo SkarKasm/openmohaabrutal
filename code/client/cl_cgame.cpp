@@ -600,6 +600,54 @@ void CL_ClearSavedCgameState() {
 	}
 }
 
+
+/*
+====================
+CL_Gore_GetPose
+
+Brutal gore (cgame cg_brutalgore.cpp): the bones of a model as it is posed now, the same
+pose the renderer will draw it in (tr_model.cpp R_AddSkelSurfaces), in gore's layout.
+====================
+*/
+int CL_RefTIKI_GetLocalChannel(dtiki_t *tiki, int channel); // cl_main.cpp
+
+static int CL_Gore_GetPose(refEntity_t *model, float *bones, int maxBones)
+{
+    dtiki_t         *tiki = model->tiki;
+    skelAnimFrame_t *frame;
+    void            *skel;
+    int              n, i, r, c;
+
+    if (!tiki) {
+        tiki = re.R_Model_GetHandle(model->hModel);
+    }
+    if (!tiki) {
+        return 0;
+    }
+    n = tiki->m_boneList.NumChannels();
+    if (n <= 0 || n > maxBones) {
+        return 0;
+    }
+    skel = TIKI_GetSkeletor(tiki, model->entityNumber);
+    if (!skel) {
+        return 0;
+    }
+    TIKI_SetPoseInternal(skel, model->frameInfo, model->bone_tag, model->bone_quat, model->actionWeight);
+    frame = (skelAnimFrame_t *)Hunk_AllocateTempMemory(sizeof(skelAnimFrame_t) + n * sizeof(SkelMat4));
+    TIKI_GetFrameInternal(tiki, model->entityNumber, frame);
+    for (i = 0; i < n; i++) {
+        float *b = bones + i * 12;
+        for (r = 0; r < 3; r++) {
+            for (c = 0; c < 3; c++) {
+                b[r * 3 + c] = frame->bones[i][c][r];
+            }
+            b[9 + r] = frame->bones[i][3][r];
+        }
+    }
+    Hunk_FreeTempMemory(frame);
+    return n;
+}
+
 /*
 ====================
 CL_InitCGameDLL
@@ -834,6 +882,10 @@ void CL_InitCGameDLL( clientGameImport_t *cgi, clientGameExport_t **cge ) {
 	cgi->HudDrawElements			= cls.HudDrawElements;
 	cgi->anim						= &cls.anim;
 	cgi->stopWatch					= &cls.stopwatch;
+
+	cgi->Gore_GetSkel				= TIKI_GetSkel;
+	cgi->Gore_GetLocalChannel		= CL_RefTIKI_GetLocalChannel;
+	cgi->Gore_GetPose				= CL_Gore_GetPose;
 	// FIXME
 	//cgi->pUnknownVar				= NULL;
 

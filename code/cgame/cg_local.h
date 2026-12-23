@@ -883,6 +883,16 @@ extern "C" {
     void CG_DumpEmitter_f(void);
 
     //
+    // cg_brutalgore.cpp (voxel gore and blood runs)
+    void CG_BrutalGore_Init(void);
+    void CG_BrutalGore_Clear(void);
+    void CG_BrutalGore_Shutdown(void);
+    void CG_BrutalGore_ParseHit(void);
+    void CG_BrutalGore_Body(centity_t *cent, refEntity_t *model, int parent);
+    void CG_BrutalGore_AddFrame(void);
+    void CG_BrutalGore_Test_f(void);
+
+    //
     // cg_beam.cpp
     void RemoveBeamList(int owner);
     void CG_MultiBeam(centity_t *cent);

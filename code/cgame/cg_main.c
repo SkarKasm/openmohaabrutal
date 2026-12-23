@@ -662,6 +662,8 @@ void CG_GameStateReceived(void)
     CG_InitMarks();
     CG_HitReact_Clear();
 
+    CG_BrutalGore_Init();
+
     CG_RegisterSounds();
 
     CG_PrepRefresh();
@@ -693,6 +695,8 @@ void CG_ServerRestarted(void)
     // get rid of left over decals from the last game
     CG_InitMarks();
     CG_HitReact_Clear();
+    // and wounds
+    CG_BrutalGore_Clear();
     // clear all the swipes
     CG_ClearSwipes();
     // Reset tempmodels
@@ -785,6 +789,7 @@ void CG_Shutdown(void)
     // Brutally MoHAA: the ragdolls and their physics
     CG_Ragdoll_Shutdown();
 
+    CG_BrutalGore_Shutdown();
     L_ShutdownEvents();
     // Shutdown radar
     cgi.CL_InitRadar(NULL, NULL, -1);

@@ -451,6 +451,15 @@ functions exported to the main executable
             dtiki_t *tiki, int entNum, float scale, int maxBones, int *parents, char *names, int nameLen, float *bones
         );
         void (*TIKI_SetRagdollPose)(dtiki_t *tiki, int entNum, float scale, const float *bones, int numBones);
+        //
+        // Brutal gore (cg_brutalgore.cpp): the skeletons of a TIKI's meshes, and a model's
+        // bones as it is posed now (gore's layout: 12 floats a bone, a 3x3 matrix by rows, then
+        // the translation; the TIKI's own bone numbers, before its scale). How many bones, 0
+        // if it has more than maxBones or none.
+        //
+        struct skelHeaderGame_s *(*Gore_GetSkel)(int meshHandle);
+        int (*Gore_GetLocalChannel)(dtiki_t *tiki, int channel);
+        int (*Gore_GetPose)(refEntity_t *model, float *bones, int maxBones);
 
     } clientGameImport_t;
 

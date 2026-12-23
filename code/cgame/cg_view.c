@@ -995,6 +995,7 @@ void CG_DrawActiveFrame(int serverTime, int frameTime, stereoFrame_t stereoView,
     if (!cg.hyperspace) {
         CG_Physics_Frame(); // Brutally MoHAA: the ragdolls' physics, before the bodies are added
         CG_AddPacketEntities(); // after calcViewValues, so predicted player state is correct
+        CG_BrutalGore_AddFrame();
         CG_AddMarks();
     }
 

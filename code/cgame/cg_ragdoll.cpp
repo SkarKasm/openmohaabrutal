@@ -1159,6 +1159,44 @@ void CG_Ragdoll_Explosion(const vec3_t origin, float radius, float strength)
     }
 }
 
+/*
+=================
+CG_Ragdoll_BulletHit
+
+Brutally MoHAA: the server's bullet-hit message (CGM_BRUTAL_GORE_HIT, cg_brutalgore.cpp) feeds
+the bodies too. The round's push by its damage: a pistol's 30 or so about 195 in/s, a rifle's 100
+300 in/s, kept under the 400 in/s that moves a settled corpse (only blasts do that).
+=================
+*/
+void CG_Ragdoll_BulletHit(int entityNum, const vec3_t point, const vec3_t dir, int damage)
+{
+    float in = 150.0f + (damage > 0 ? damage : 30) * 1.5f;
+
+    if (in > 360.0f) {
+        in = 360.0f;
+    }
+    CG_Ragdoll_Hit(entityNum, point, dir, RD_In(in));
+}
+
+/*
+=================
+CG_Ragdoll_ExplosionEffect
+
+Brutally MoHAA: an explosion the server tells us of (CG_MakeExplosionEffect) throws the bodies
+near it. kind 0 grenade, 1 bazooka/panzerschreck, 2 heavy shell, 3 tank shell.
+=================
+*/
+void CG_Ragdoll_ExplosionEffect(const vec3_t origin, int kind)
+{
+    static const float radius[4] = {280.0f, 330.0f, 420.0f, 420.0f}; // game units
+    static const float speed[4]  = {520.0f, 620.0f, 760.0f, 760.0f}; // inches/s at the centre
+
+    if (kind < 0 || kind > 3) {
+        kind = 0;
+    }
+    CG_Ragdoll_Explosion(origin, radius[kind], RD_In(speed[kind]));
+}
+
 void CG_Ragdoll_SetKiller(int entityNum, const vec3_t killerOrigin)
 {
     if (entityNum < 0 || entityNum >= MAX_GENTITIES) {
