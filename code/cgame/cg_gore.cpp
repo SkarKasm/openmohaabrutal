@@ -1625,6 +1625,29 @@ int Gore_LoadMesh( const goreSurface_t *surfaces, int numSurfaces, const float *
 			m->vb.addBoneRod( ToV3( m->rest[p].t ) * METRES, ToV3( m->rest[i].t ) * METRES, r * INCH, (uint8_t)p );
 		}
 	}
+	// the skull: a MoHAA head is part of the body. The skeleton's skull and jaw fitted to the
+	// head's shape (as Brutally RealRTCW VR's head models get them), or without the skeleton a
+	// shell of bone from just under the scalp to 2.5 cm in (the brains stay inside)
+	{
+		int head = BoneByName( names, numBones, "Bip01 Head" );
+		if ( head >= 0 && head < 256 ) {
+			std::vector<V3> hp;
+			for ( size_t v = 0; v < body.pos.size(); v++ ) {
+				if ( body.bone[v] == head ) {
+					hp.push_back( body.pos[v] );
+				}
+			}
+			int skull = ( !skelPieces.empty() && hp.size() >= 20 ) ? SkelHead( m->vb, hp, 0.006f ) : 0;
+			if ( skull < 200 ) {
+				for ( size_t i = 0; i < m->vb.state.size(); i++ ) {
+					float d = m->vb.depth[i] * m->vb.cell;
+					if ( m->vb.boneOf[i] == head && m->vb.state[i] == gore::SOLID && d >= 0.006f && d <= 0.025f ) {
+						m->vb.state[i] = gore::BONE;
+					}
+				}
+			}
+		}
+	}
 	MarkIslands( *m );
 	models[slot] = std::move( m );
 	return slot;

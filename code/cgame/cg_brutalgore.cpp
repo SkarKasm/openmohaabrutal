@@ -62,6 +62,7 @@ static cvar_t *cg_goreSever;
 static cvar_t *cg_goreSpray;        // blood thrown off each bullet hit (0: none)
 static cvar_t *cg_gorePool;         // marks in the pool under a wounded corpse (0: none)
 static cvar_t *cg_goreShotsPerFrame; // wounds carved in one frame; the rest wait for the next
+static cvar_t *cg_goreSkeleton;     // the gore skeleton's bones inside the bodies (0: rods)
 
 static qhandle_t bgFleshShader, bgInsideShader, bgDropShader;
 static float     bgUnitLoaded;      // the unit the models were made in (a change starts afresh)
@@ -214,6 +215,7 @@ void CG_BrutalGore_Init(void)
     cg_goreSpray     = cgi.Cvar_Get("cg_goreSpray", "1", CVAR_ARCHIVE);
     cg_gorePool      = cgi.Cvar_Get("cg_gorePool", "7", CVAR_ARCHIVE);
     cg_goreShotsPerFrame = cgi.Cvar_Get("cg_goreShotsPerFrame", "3", CVAR_ARCHIVE);
+    cg_goreSkeleton      = cgi.Cvar_Get("cg_goreSkeleton", "1", CVAR_ARCHIVE | CVAR_LATCH);
     cg_goreBloodRuns = cgi.Cvar_Get("cg_goreBloodRuns", "1", CVAR_ARCHIVE);
     cg_goreSever     = cgi.Cvar_Get("cg_goreSever", "1", CVAR_ARCHIVE);
 
@@ -221,7 +223,22 @@ void CG_BrutalGore_Init(void)
     BG_FreeAll();
     bgUnitLoaded = BG_Unit();
     Gore_SetUnits(bgUnitLoaded);
-    Gore_SetSkeleton(NULL, 0); // bone rods and a skull shell (a gore skeleton mesh could go here)
+    // the bones inside: the gore skeleton (models/vr_gore/skeleton.obj, a whole skeleton bone by
+    // bone, skull and jaw included), or without it bone rods and a skull shell
+    Gore_SetSkeleton(NULL, 0);
+    if (cg_goreSkeleton->integer) {
+        void *buf = NULL;
+        long  len = cgi.FS_ReadFile("models/vr_gore/skeleton.obj", &buf, qtrue);
+        if (len > 0 && buf) {
+            int n = Gore_SetSkeleton((const char *)buf, (int)len);
+            if (cg_goreDebug->integer) {
+                cgi.Printf("brutal gore: skeleton: %d bones\n", n);
+            }
+        }
+        if (buf) {
+            cgi.FS_FreeFile(buf);
+        }
+    }
 
     // misc/brutalgore (zz_brutalgore.pk3)
     bgFleshShader  = cgi.R_RegisterShader("brutalgore/flesh");

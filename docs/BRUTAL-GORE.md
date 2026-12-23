@@ -27,10 +27,12 @@ Ported from Brutally RealRTCW VR. Flatscreen, single player.
 - No game art is shipped. `misc/brutalgore/make_brutalgore_pk3.py` builds `zz_brutalgore.pk3`
   (three shaders and one blood drop texture it draws itself). Put it in the game's `main`
   folder.
-- The low-poly gore skeleton mesh used by Brutally RealRTCW VR is **not** used here (its licence
-  may not cover a second game). Bones are rods along the skeleton, as before the mesh existed.
-  The hook is still there: `Gore_SetSkeleton(text, size)` in `cg_brutalgore.cpp`
-  `CG_BrutalGore_Init` takes a skeleton OBJ's text, fitted between the Biped joints by name.
+- The gore skeleton (Brutally RealRTCW VR's `models/vr_gore/skeleton.obj`, from "Lowpoly
+  Skeleton" by 606tom, Extended Use License) is used when a pk3 holds it: every bone fitted
+  between the Biped joints by name, the skull and jaw fitted into the head. Its file isn't in
+  this repository; check its licence covers this game before a release. Without it the bones
+  are rods along the skeleton and the skull a shell under the scalp. `cg_goreSkeleton 0` turns
+  it off (latched).
 
 ## How it fits together
 
