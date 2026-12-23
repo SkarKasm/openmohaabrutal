@@ -1078,20 +1078,36 @@ static void R_Gore_Room(const vrGoreDraw_t *gd, int goreSurf, int goreMode, int 
     }
 }
 
+// a batch full: what's in it is drawn, and the rest goes on in a fresh one (as an overflow
+// check does it). room: the vertexes and indexes about to be written.
+static void R_Gore_Batch(int verts, int indexes)
+{
+    if (tess.numVertexes + verts > SHADER_MAX_VERTEXES - 1 || tess.numIndexes + indexes > SHADER_MAX_INDEXES - 1) {
+        qboolean colours = tess.vertexColorValid;
+        RB_EndSurface();
+        RB_BeginSurface(tess.shader);
+        tess.vertexColorValid = colours;
+    }
+}
+
 static void R_Gore_Skin(
     const vrGoreDraw_t *gd, int goreSurf, const skelSurfaceGame_t *sf, int firstVert, int firstIndex, int numVerts
 )
 {
+    // the surface's own vertexes, kept: a big wound's pieces can take more than one batch,
+    // and a new batch starts empty
+    static vec4_t       xyz[TIKI_MAX_VERTEXES], nrm[TIKI_MAX_VERTEXES];
+    static float        st[TIKI_MAX_VERTEXES][2];
     const vrGoreSurf_t *gs;
     const skelIndex_t  *triangles = sf->pTriangles;
-    int                 i, k, j, numSub;
+    int                 i, k, j;
 
     if (goreSurf < 0 || goreSurf >= gd->numSurfaces) {
         return;
     }
     gs = &gd->surf[goreSurf];
     if (gs->numKeep < 0 || gs->numVerts != sf->numVerts || gs->numTriangles != sf->numTriangles
-        || numVerts != sf->numVerts) {
+        || numVerts != sf->numVerts || numVerts > TIKI_MAX_VERTEXES) {
         return; // untouched, or not the model it was worked out for: drawn whole
     }
     tess.numIndexes = firstIndex;
@@ -1104,34 +1120,40 @@ static void R_Gore_Skin(
             tess.indexes[tess.numIndexes++] = triangles[t * 3 + k] + firstVert;
         }
     }
-    numSub = gs->numSub;
-    // (never into the last slot: RB_EndSurface takes a write there for an overflow)
-    if (tess.numVertexes + numSub * 3 > SHADER_MAX_VERTEXES - 1) {
-        numSub = (SHADER_MAX_VERTEXES - 1 - tess.numVertexes) / 3;
+    if (gs->numSub <= 0) {
+        return;
     }
-    if (tess.numIndexes + numSub * 3 > SHADER_MAX_INDEXES - 1) {
-        numSub = (SHADER_MAX_INDEXES - 1 - tess.numIndexes) / 3;
+    for (i = 0; i < numVerts; i++) {
+        VectorCopy(tess.xyz[firstVert + i], xyz[i]);
+        VectorCopy(tess.normal[firstVert + i], nrm[i]);
+        st[i][0] = tess.texCoords[firstVert + i][0][0];
+        st[i][1] = tess.texCoords[firstVert + i][0][1];
     }
-    for (i = 0; i < numSub; i++) {
+    for (i = 0; i < gs->numSub; i++) {
         const float *sb = gs->sub + i * VRG_SUB_FLOATS;
         int          t  = (int)sb[0], c[3];
         if (t < 0 || t >= sf->numTriangles) {
             continue;
         }
         for (k = 0; k < 3; k++) {
-            c[k] = triangles[t * 3 + k] + firstVert;
+            c[k] = triangles[t * 3 + k];
+            if (c[k] < 0 || c[k] >= numVerts) {
+                break;
+            }
         }
+        if (k < 3) {
+            continue;
+        }
+        R_Gore_Batch(3, 3);
         for (k = 0; k < 3; k++) {
             const float *w = sb + 1 + k * 3;
             int          v = tess.numVertexes++;
             for (j = 0; j < 3; j++) {
-                tess.xyz[v][j] = w[0] * tess.xyz[c[0]][j] + w[1] * tess.xyz[c[1]][j] + w[2] * tess.xyz[c[2]][j];
-                tess.normal[v][j] =
-                    w[0] * tess.normal[c[0]][j] + w[1] * tess.normal[c[1]][j] + w[2] * tess.normal[c[2]][j];
+                tess.xyz[v][j]    = w[0] * xyz[c[0]][j] + w[1] * xyz[c[1]][j] + w[2] * xyz[c[2]][j];
+                tess.normal[v][j] = w[0] * nrm[c[0]][j] + w[1] * nrm[c[1]][j] + w[2] * nrm[c[2]][j];
             }
             for (j = 0; j < 2; j++) {
-                tess.texCoords[v][0][j] = w[0] * tess.texCoords[c[0]][0][j] + w[1] * tess.texCoords[c[1]][0][j]
-                                        + w[2] * tess.texCoords[c[2]][0][j];
+                tess.texCoords[v][0][j] = w[0] * st[c[0]][j] + w[1] * st[c[1]][j] + w[2] * st[c[2]][j];
                 tess.texCoords[v][1][j] = 0;
             }
             tess.indexes[tess.numIndexes++] = v;
@@ -1139,39 +1161,102 @@ static void R_Gore_Skin(
     }
 }
 
+static void R_Gore_FleshVert(const vrGoreDraw_t *gd, int i, int v, float scale)
+{
+    int k;
+
+    for (k = 0; k < 3; k++) {
+        tess.xyz[v][k]    = gd->fleshXyz[i * 3 + k] * scale;
+        tess.normal[v][k] = gd->fleshNormal ? gd->fleshNormal[i * 3 + k] : 0;
+    }
+    for (k = 0; k < 4; k++) {
+        tess.vertexColors[v][k] = gd->fleshRGBA ? gd->fleshRGBA[i * 4 + k] : 255;
+    }
+    tess.texCoords[v][0][0] = tess.texCoords[v][0][1] = 0;
+    tess.texCoords[v][1][0] = tess.texCoords[v][1][1] = 0;
+}
+
 static void R_Gore_Flesh(const vrGoreDraw_t *gd, int goreSurf, float scale)
 {
-    int i, k, n, first;
+    // where each of the walls' vertexes is in this batch (stamp: which batch that was)
+    static int *slot, *stamp, cap, batch;
+    int         i, k, n, tris;
 
     if (goreSurf != 0) {
         return; // all of it, once: with the first surface
     }
     n = gd->numFleshVerts;
-    if (n <= 0 || !gd->fleshXyz || !gd->fleshIndexes || tess.numVertexes + n > SHADER_MAX_VERTEXES - 1
-        || tess.numIndexes + gd->numFleshIndexes > SHADER_MAX_INDEXES - 1) {
+    if (n <= 0 || !gd->fleshXyz || !gd->fleshIndexes || gd->numFleshIndexes < 3) {
         return;
     }
-    first = tess.numVertexes;
-    for (i = 0; i < n; i++) {
-        int v = first + i;
-        for (k = 0; k < 3; k++) {
-            tess.xyz[v][k]    = gd->fleshXyz[i * 3 + k] * scale;
-            tess.normal[v][k] = gd->fleshNormal ? gd->fleshNormal[i * 3 + k] : 0;
-        }
-        for (k = 0; k < 4; k++) {
-            tess.vertexColors[v][k] = gd->fleshRGBA ? gd->fleshRGBA[i * 4 + k] : 255;
-        }
-        tess.texCoords[v][0][0] = tess.texCoords[v][0][1] = 0;
-        tess.texCoords[v][1][0] = tess.texCoords[v][1][1] = 0;
-    }
-    for (i = 0; i < gd->numFleshIndexes; i++) {
-        int idx                         = gd->fleshIndexes[i];
-        tess.indexes[tess.numIndexes++] = first + (idx >= 0 && idx < n ? idx : 0);
-    }
-    tess.numVertexes += n;
     // (the flesh shader's second stage is rgbGen vertex: without this the renderer took the
     // colours for invalid and left the lighting stage's grey)
     tess.vertexColorValid = qtrue;
+
+    // all in one batch, as it was, when it fits
+    if (tess.numVertexes + n <= SHADER_MAX_VERTEXES - 1 && tess.numIndexes + gd->numFleshIndexes <= SHADER_MAX_INDEXES - 1) {
+        int first = tess.numVertexes;
+        for (i = 0; i < n; i++) {
+            R_Gore_FleshVert(gd, i, first + i, scale);
+        }
+        for (i = 0; i < gd->numFleshIndexes; i++) {
+            int idx                         = gd->fleshIndexes[i];
+            tess.indexes[tess.numIndexes++] = first + (idx >= 0 && idx < n ? idx : 0);
+        }
+        tess.numVertexes += n;
+        return;
+    }
+
+    // a big wound: as many batches as it takes, each triangle with its corners
+    if (n > cap) {
+        if (slot) {
+            ri.Free(slot);
+            ri.Free(stamp);
+        }
+        cap   = n + 1024;
+        slot  = (int *)ri.Malloc(sizeof(int) * cap);
+        stamp = (int *)ri.Malloc(sizeof(int) * cap);
+        if (!slot || !stamp) {
+            cap = 0;
+            return;
+        }
+        memset(stamp, 0, sizeof(int) * cap);
+        batch = 0;
+    }
+    if (++batch <= 0) {
+        memset(stamp, 0, sizeof(int) * cap);
+        batch = 1;
+    }
+    tris = gd->numFleshIndexes / 3;
+    for (i = 0; i < tris; i++) {
+        const int *t = gd->fleshIndexes + i * 3;
+        int        need = 0;
+        for (k = 0; k < 3; k++) {
+            if (t[k] < 0 || t[k] >= n) {
+                break;
+            }
+            need += stamp[t[k]] != batch;
+        }
+        if (k < 3) {
+            continue;
+        }
+        if (tess.numVertexes + need > SHADER_MAX_VERTEXES - 1 || tess.numIndexes + 3 > SHADER_MAX_INDEXES - 1) {
+            R_Gore_Batch(SHADER_MAX_VERTEXES, 3);
+            if (++batch <= 0) {
+                memset(stamp, 0, sizeof(int) * cap);
+                batch = 1;
+            }
+        }
+        for (k = 0; k < 3; k++) {
+            int v = t[k];
+            if (stamp[v] != batch) {
+                stamp[v] = batch;
+                slot[v]  = tess.numVertexes++;
+                R_Gore_FleshVert(gd, v, slot[v], scale);
+            }
+            tess.indexes[tess.numIndexes++] = slot[v];
+        }
+    }
 }
 
 /*

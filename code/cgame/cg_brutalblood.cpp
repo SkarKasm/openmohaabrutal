@@ -196,9 +196,10 @@ a rifle's).
 */
 void CG_BB_Impact(const vec3_t point, const vec3_t dir, int entityNum, int damage)
 {
-    vec3_t d, back, v;
-    float  scale = damage > 0 ? 0.6f + damage / 160.0f : 1.0f;
-    int    i, n;
+    static int burstEnt = -1, burstTime, burst;
+    vec3_t     d, back, v;
+    float      scale = damage > 0 ? 0.6f + damage / 160.0f : 1.0f, mist = 1.0f;
+    int        i, n;
 
     if (!BB_On()) {
         return;
@@ -206,9 +207,31 @@ void CG_BB_Impact(const vec3_t point, const vec3_t dir, int entityNum, int damag
     if (scale > 1.4f) {
         scale = 1.4f;
     }
+    // a shotgun's pellets (or a blast's fragments) into one body together: past the third, less
+    // fine mist each (it's the frame's cost and it hardly shows), but more heavy drops that fall
+    // round him and mark the ground
+    if (entityNum == burstEnt && cg.time - burstTime < 250) {
+        burst++;
+    } else {
+        burst = 0;
+    }
+    burstEnt  = entityNum;
+    burstTime = cg.time;
+    if (burst >= 3) {
+        mist = 0.3f;
+    }
     VectorNormalize2(dir, d);
     VectorNegate(d, back);
-    n = (int)((34 + rand() % 14) * scale);
+    if (burst >= 1) {
+        n = 2 + rand() % 3;
+        for (i = 0; i < n; i++) {
+            BB_Spread(d, 0.9f, v);
+            v[2] = 0.1f + 0.3f * random();
+            VectorScale(v, (60 + random() * 120) * BB_U, v);
+            BB_New(BB_GLOB, point, v, 0.6f + random() * 0.6f, 2000, entityNum);
+        }
+    }
+    n = (int)((34 + rand() % 14) * scale * mist);
     for (i = 0; i < n; i++) {
         // most out of the far side, some back out of the hole
         qboolean out = i < n * 0.65f;
