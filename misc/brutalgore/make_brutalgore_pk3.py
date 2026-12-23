@@ -48,6 +48,26 @@ def blood_drop(size=64, seed=7):
     return tga(size, size, px)
 
 
+def blood_pool(size=64, seed=11):
+    # a soft white pool with an uneven edge, solid in the middle (a run's ribbon takes its middle
+    # across the width; a pool mark all of it)
+    rnd = random.Random(seed)
+    lobes = [(rnd.uniform(0, 2 * math.pi), rnd.uniform(0.03, 0.08), rnd.randint(2, 6)) for _ in range(5)]
+    px = []
+    for y in range(size):
+        for x in range(size):
+            u = (x + 0.5) / size * 2 - 1
+            v = (y + 0.5) / size * 2 - 1
+            r = math.hypot(u, v)
+            ang = math.atan2(v, u)
+            edge = 0.78 + sum(a * math.sin(n * ang + p) for p, a, n in lobes)
+            a = max(0.0, min(1.0, (edge - r) / 0.18))
+            if r > 0.99:
+                a = 0.0
+            px.append((255, 255, 255, int(a * 255)))
+    return tga(size, size, px)
+
+
 def main():
     out = sys.argv[1] if len(sys.argv) > 1 else '.'
     os.makedirs(out, exist_ok=True)
@@ -56,6 +76,7 @@ def main():
         with open(os.path.join(HERE, 'brutalgore.shader'), 'rb') as f:
             z.writestr('scripts/brutalgore.shader', f.read())
         z.writestr('textures/brutalgore/blooddrop.tga', blood_drop())
+        z.writestr('textures/brutalgore/bloodpool.tga', blood_pool())
     print(path)
 
 

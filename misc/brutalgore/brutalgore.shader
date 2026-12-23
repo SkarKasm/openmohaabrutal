@@ -43,3 +43,30 @@ brutalgore/blooddrop
 		alphaGen vertex
 	}
 }
+
+// blood in the air (cg_brutalblood.cpp): its own colours, a dark red with a glint, per vertex
+brutalgore/bloodrope
+{
+	nopicmip
+	cull none
+	{
+		map $whiteimage
+		blendFunc blend
+		rgbGen vertex
+		alphaGen vertex
+	}
+}
+
+// blood running down a wall, and the pool where it reaches the floor (cg_brutalblood.cpp)
+brutalgore/bloodpool
+{
+	nopicmip
+	polygonOffset
+	cull none
+	{
+		clampmap textures/brutalgore/bloodpool.tga
+		blendFunc blend
+		rgbGen vertex
+		alphaGen vertex
+	}
+}
