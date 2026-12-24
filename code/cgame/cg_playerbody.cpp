@@ -33,7 +33,12 @@ static int      pbJoint[4];             // the bone each of those folds into
 
 void CG_PlayerBody_Init(void)
 {
+#ifdef __ANDROID__
+    // Quest: off by default; the flatscreen body's arms follow its animations, not the controllers
+    cg_playerBody     = cgi.Cvar_Get("cg_playerBody", "0", CVAR_ARCHIVE);
+#else
     cg_playerBody     = cgi.Cvar_Get("cg_playerBody", "1", CVAR_ARCHIVE);
+#endif
     cg_playerBodyBack = cgi.Cvar_Get("cg_playerBodyBack", "10", CVAR_ARCHIVE);
     pbTiki            = NULL;
 }
