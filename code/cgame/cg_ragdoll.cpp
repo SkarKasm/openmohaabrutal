@@ -152,6 +152,15 @@ typedef struct {
 static ragdoll_t   rdPool[RD_MAX_RAGDOLLS];
 static rdPending_t rdPending[RD_PENDING];
 static int         rdNextPending;
+
+// the last blast that hurt each one
+typedef struct {
+    int    time;
+    vec3_t origin;
+    float  radius, speed;
+} rdBlast_t;
+static rdBlast_t   rdBlasts[MAX_GENTITIES];
+#define RD_BLAST_MS 1000
 static rdTrack_t   rdTrack[MAX_GENTITIES];
 static float       rdBones[RD_MAX_BONES * 12]; // scratch: the engine's bones, and ours for it
 
@@ -553,6 +562,12 @@ static bool RD_Build(ragdoll_t *rd, centity_t *cent, refEntity_t *model, bool fr
     memcpy(rd->boneAxis, rd->bone0Axis, sizeof(rd->boneAxis));
     memcpy(rd->bonePos, rd->bone0Pos, sizeof(rd->bonePos));
 
+    rdBlast_t *blast = NULL;
+    if (num >= 0 && num < MAX_GENTITIES && rdBlasts[num].time && cg.time >= rdBlasts[num].time
+        && cg.time - rdBlasts[num].time < RD_BLAST_MS) {
+        blast = &rdBlasts[num];
+    }
+
     if (living) {
         // alive: the shot that stunned him (kept a moment, it came just before the server's
         // word), braced against; knocked down, or stunned on his feet
@@ -585,6 +600,10 @@ static bool RD_Build(ragdoll_t *rd, centity_t *cent, refEntity_t *model, bool fr
         }
         if (living == CG_HR_DOWNED) {
             HR_KnockDown(&rd->hb);
+            if (blast) { // off his feet, and away from it
+                HR_BodyBlast(&rd->hb, blast->origin, blast->radius, RD_In(blast->speed) * 0.6f);
+                blast->time = 0;
+            }
         } else {
             HR_Stun(&rd->hb);
         }
@@ -592,6 +611,12 @@ static bool RD_Build(ragdoll_t *rd, centity_t *cent, refEntity_t *model, bool fr
         // dead a while (back in view, or after a load): he just lies there
         rd->hb.blasted = 1;
         HR_Die(&rd->hb, -1, NULL);
+    } else if (blast) {
+        // killed by it: limp, and thrown
+        rd->hb.blasted = 1;
+        HR_Die(&rd->hb, -1, NULL);
+        HR_BodyBlast(&rd->hb, blast->origin, blast->radius, RD_In(blast->speed));
+        blast->time = 0;
     } else {
         rdPending_t *shot = NULL;
         for (i = 0; i < RD_PENDING; i++) {
@@ -736,6 +761,7 @@ void CG_Ragdoll_Init(void)
     // pose his body was made in, standing, as he was hit)
     HR_SetHost(&host);
     RD_Options();
+    memset(rdBlasts, 0, sizeof(rdBlasts));
     rdNumNotHuman = 0;
 }
 
@@ -747,6 +773,7 @@ void CG_Ragdoll_FreeAll(void)
     for (int i = 0; i < RD_PENDING; i++) {
         rdPending[i].entityNum = -1;
     }
+    memset(rdBlasts, 0, sizeof(rdBlasts));
     rdNumNotHuman = 0;
 }
 
@@ -813,6 +840,26 @@ void CG_Ragdoll_Think(void)
             } else if (HR_Living(&rd->hb, st == CG_HR_STUNNED, st == CG_HR_DOWNED)) {
                 RD_Free(rd); // himself again: back to his animation
                 continue;
+            }
+        }
+        if (rd->living && rd->hb.downed && !rd->hb.getUpStart) {
+            // alive but off his feet: his game body goes with him, all the way (left where he was
+            // hit, it stood there in the way, and he was dragged back to it)
+            centity_t *cent = &cg_entities[rd->entityNum];
+            vec3_t     hips, d;
+            HR_PointToHost(rd->hb.p[HR_P_PELVIS], hips);
+            VectorSubtract(hips, cent->lerpOrigin, d);
+            if (d[0] * d[0] + d[1] * d[1] > Square(RD_In(5.0f)) || d[2] < -RD_In(8.0f) || d[2] > RD_In(40.0f)) {
+                CG_HitReact_HostEvent(rd->entityNum, HR_EV_POSITION, hips);
+            }
+        }
+        if (!rd->living || (rd->hb.downed && !rd->hb.getUpStart)) {
+            // the dead aren't tethered: he lies where he was thrown (the tether, there for the living,
+            // dragged him back along the floor towards where he died)
+            vec3_t from;
+            HR_PointToLib(rd->deathOrigin, from);
+            for (int k = 0; k < 3; k++) {
+                rd->hb.anchorOffset[k] = rd->hb.p[HR_P_PELVIS][k] - from[k];
             }
         }
         HR_Settle(&rd->hb, 0, rd->deathOrigin);
@@ -973,7 +1020,8 @@ qboolean CG_Ragdoll_Apply(centity_t *cent, refEntity_t *model)
         int        st  = CG_HitReact_State(cent);
 
         if (old && old->living && old->tiki == model->tiki
-            && Distance(old->deathOrigin, cent->lerpOrigin) <= RD_In(RD_REUSE_DIST)) {
+            && ((cg.time >= old->lastSeen && cg.time - old->lastSeen < 500) // (his game body can jump after him)
+                || Distance(old->deathOrigin, cent->lerpOrigin) <= RD_In(RD_REUSE_DIST))) {
             // alive in the physics: stunned, down or getting up (CG_Ragdoll_Think's HR_Living)
             RD_TrackStill(t, cent, model);
             return RD_DrawLiving(old, cent, model);
@@ -1027,6 +1075,11 @@ qboolean CG_Ragdoll_Apply(centity_t *cent, refEntity_t *model)
         // killed while in the physics, before CG_Ragdoll_Think saw it: the same body, now dying
         rd->living = false;
         HR_Killed(&rd->hb);
+    }
+    if (rd && rd->tiki == model->tiki && cg.time >= rd->lastSeen && cg.time - rd->lastSeen < 500) {
+        // the same man, seen a moment ago: however far a blast has thrown his body on the server (made
+        // again there, he jumped to it)
+        VectorCopy(cent->lerpOrigin, rd->deathOrigin);
     }
     if (rd && (rd->tiki != model->tiki || Distance(rd->deathOrigin, cent->lerpOrigin) > RD_In(RD_REUSE_DIST))) {
         RD_Free(rd); // someone else under his number
@@ -1205,6 +1258,17 @@ void CG_Ragdoll_ExplosionEffect(const vec3_t origin, int kind)
         kind = 0;
     }
     CG_Ragdoll_Explosion(origin, radius[kind], RD_In(speed[kind]));
+}
+
+void CG_Ragdoll_Blasted(int entityNum, const vec3_t origin, float radius, float speed)
+{
+    if (entityNum < 0 || entityNum >= MAX_GENTITIES) {
+        return;
+    }
+    rdBlasts[entityNum].time = cg.time ? cg.time : 1;
+    VectorCopy(origin, rdBlasts[entityNum].origin);
+    rdBlasts[entityNum].radius = radius;
+    rdBlasts[entityNum].speed  = speed;
 }
 
 void CG_Ragdoll_SetKiller(int entityNum, const vec3_t killerOrigin)

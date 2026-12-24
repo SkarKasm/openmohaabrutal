@@ -45,6 +45,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 // flat (cheaper), cg_bloodDebug 1 counts the drops once a second.
 
 #include "cg_local.h"
+#include "cg_gore.h"
 
 #include <math.h>
 #include <string.h>
@@ -101,7 +102,7 @@ static int       bbOnWorld, bbDebugSecond, bbPolys;
 static float     bbPixel;
 
 // blood's own colour on the white stains and ribbons (the marks light it as the wall is lit)
-static const float bbRed[3] = {0.42f, 0.015f, 0.015f};
+static const float bbRed[3] = {GORE_BLOOD_R * 1.2f, GORE_BLOOD_G * 1.2f, GORE_BLOOD_B * 1.2f}; // (the one blood: cg_gore.h)
 
 static qboolean BB_On(void)
 {
@@ -694,9 +695,9 @@ static void BB_DrawRuns(void)
                 VectorMA(c, s * hw, side, verts[k].xyz);
                 verts[k].st[0]       = 0.5f + 0.42f * s;
                 verts[k].st[1]       = 0.5f + 0.04f * sin(j * 1.7f + i);
-                verts[k].modulate[0] = 92;
-                verts[k].modulate[1] = 3;
-                verts[k].modulate[2] = 3;
+                verts[k].modulate[0] = (byte)(GORE_BLOOD_R * 230);
+                verts[k].modulate[1] = (byte)(GORE_BLOOD_G * 230);
+                verts[k].modulate[2] = (byte)(GORE_BLOOD_B * 230);
                 verts[k].modulate[3] = 235;
             }
             cgi.R_AddPolyToScene(bbPoolShader, 4, verts, 0);
@@ -1206,7 +1207,7 @@ void CG_BB_Frame(void)
 
     if (sec > 0) {
         vec3_t   newMins, newMaxs;
-        int      newLive = 0, k;
+        int      newLive = 0, k, traces = 0;
         qboolean bbAnyBodies = qfalse;
 
         ClearBounds(newMins, newMaxs);
@@ -1241,7 +1242,8 @@ void CG_BB_Frame(void)
             }
             newLive++;
             // (with the runs on, the mist lands too: a cone of fine streaks on the wall behind)
-            if ((d->kind != BB_MIST || BB_RunsOn()) && cg.time - d->lastTrace >= BB_TRACE_MS) {
+            if ((d->kind != BB_MIST || BB_RunsOn()) && cg.time - d->lastTrace >= BB_TRACE_MS
+                && traces++ < 256) { // (more of them than that: the rest the next frame)
                 trace_t tr;
                 CG_Trace(&tr, d->traced, vec3_origin, vec3_origin, d->pos, ENTITYNUM_NONE, MASK_SOLID, qfalse, qfalse, "BrutalBlood drop");
                 d->lastTrace = cg.time;

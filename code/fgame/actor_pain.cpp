@@ -44,6 +44,11 @@ void Actor::Think_Pain(void)
     ForwardLook();
     UpdateEyeOrigin();
 
+    if (m_PainState != ACTOR_STATE_PAIN_HITREACT && G_HitReact_Owns(this)) {
+        // (the ragdoll does it all: not the stock stagger, kneel and fall underneath it)
+        m_PainState = ACTOR_STATE_PAIN_HITREACT;
+    }
+
     if (m_PainState == ACTOR_STATE_PAIN_INITIAL) {
         m_pszDebugState = "initial";
         Anim_StartPain();

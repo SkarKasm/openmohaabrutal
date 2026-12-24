@@ -18,6 +18,19 @@ brutalgore/flesh
 	}
 }
 
+// blood soaked into the cloth round a wound: the cloth as it is, darkened and reddened (the
+// colours are what to multiply it by, white where the blood hasn't got to)
+brutalgore/soak
+{
+	nopicmip
+	polygonOffset
+	{
+		map $whiteimage
+		blendFunc GL_DST_COLOR GL_ZERO
+		rgbGen exactVertex
+	}
+}
+
 // the inside of a wounded body's skin (the body drawn again with its holes cut): only the faces
 // turned away from the eye, so through a hole the inside of the body shows dark meat, never
 // the world behind it, wherever the wound walls don't cover it
@@ -27,7 +40,7 @@ brutalgore/inside
 	cull back
 	{
 		map $whiteimage
-		rgbGen const 0.22 0.03 0.03
+		rgbGen const ( 0.20 0.012 0.009 )
 	}
 }
 

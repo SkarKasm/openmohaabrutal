@@ -77,6 +77,9 @@ def main():
             z.writestr('scripts/brutalgore.shader', f.read())
         z.writestr('textures/brutalgore/blooddrop.tga', blood_drop())
         z.writestr('textures/brutalgore/bloodpool.tga', blood_pool())
+        for name in ('organs.obj', 'SOURCES.txt'):      # what is inside the bodies (organs/make_organs.py)
+            with open(os.path.join(HERE, 'organs', name), 'rb') as f:
+                z.writestr('models/brutalgore/' + name, f.read())
     print(path)
 
 
