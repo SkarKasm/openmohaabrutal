@@ -58,6 +58,7 @@ any later version.
 #define BG_PUMPS_A_FRAME    6               // wounds pumping at once (the rest seep: a shotgun's eight)
 
 static cvar_t *cg_gore;             // 0: none of this
+static cvar_t *cg_goreBlastLimbs; // a blast close enough also takes limbs off, beside the wounds it tears
 static cvar_t *cg_goreUnit;         // a model unit in metres (MoHAA's characters are made in centimetres)
 static cvar_t *cg_goreCell;         // voxel size, inches
 static cvar_t *cg_goreDebug;
@@ -240,6 +241,7 @@ void CG_BrutalGore_Init(void)
     cg_goreSkeleton      = cgi.Cvar_Get("cg_goreSkeleton", "1", CVAR_ARCHIVE | CVAR_LATCH);
     cg_goreBloodRuns = cgi.Cvar_Get("cg_goreBloodRuns", "1", CVAR_ARCHIVE);
     cg_goreSever     = cgi.Cvar_Get("cg_goreSever", "1", CVAR_ARCHIVE);
+    cg_goreBlastLimbs = cgi.Cvar_Get("cg_goreBlastLimbs", "1", CVAR_ARCHIVE);
 
     CG_BB_Init();
     BG_FreeAll();
@@ -1745,7 +1747,7 @@ static void BG_BlastDue(void)
             continue; // (the limbs, once he's seen to be dead)
         }
         e->blastDue = 0;
-        if (cg_goreSever->integer) {
+        if (cg_goreSever->integer && cg_goreBlastLimbs->integer) {
             BG_Limbs(e);
         }
         return;
