@@ -25,6 +25,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "tr_local.h"
 #include "../corepp/tiki.h"
 #include "../corepp/vector.h"
+#include "../qcommon/gore_draw.h"
 
 #define LL(x) x = LittleLong(x)
 
@@ -826,6 +827,23 @@ void R_AddSkelSurfaces(trRefEntity_t *ent)
         //
         // copy bones position and axis
         //
+        if (ent->e.goreBones) {
+            // Brutal gore: a pose of the cgame's (a piece shot off, frozen as it was), gore's
+            // layout: a 3x3 matrix by rows (p = m p' + t), then the translation
+            const float *gb = ent->e.goreBones;
+            for (i = 0; i < num_tags; i++, gb += 12) {
+                int r, c;
+                for (r = 0; r < 3; r++) {
+                    for (c = 0; c < 3; c++) {
+                        outbones->matrix[r][c] = gb[c * 3 + r];
+                    }
+                    outbones->matrix[r][3] = 0;
+                    outbones->offset[r]    = gb[9 + r];
+                }
+                outbones->offset[3] = 0;
+                outbones++;
+            }
+        } else
         for (i = 0; i < num_tags; i++) {
             VectorCopy(newFrame->bones[i][3], outbones->offset);
             outbones->matrix[0][0] = newFrame->bones[i][0][0];
@@ -901,6 +919,12 @@ void R_AddSkelSurfaces(trRefEntity_t *ent)
         surface = skelmodel->pSurfaces;
         for (i = 0; i < skelmodel->numSurfaces; i++, dsurf++, bsurf++, surface = surface->pNext) {
             if (*bsurf & 4) {
+                continue;
+            }
+
+            if (ent->e.goreDraw && ent->e.goreMode == GORE_DRAW_FLESH && (mesh || i)) {
+                // Brutal gore: the wound walls are drawn once, with the first surface
+                surface->ident = SF_TIKI_SKEL;
                 continue;
             }
 
@@ -1016,6 +1040,227 @@ inline static void SkelWeightMorphGetXyz(skelWeight_t *weight, skelBoneCache_t *
 
 /*
 =============
+R_Gore_Skin / R_Gore_Flesh / R_Gore_Room
+
+Brutal gore (qcommon/gore_draw.h, cgame cg_brutalgore.cpp), after Brutally RealRTCW VR's
+tr_animation.c R_VRG_*. The skin keeps only the triangles the cgame left whole, plus the
+pieces of the others round the holes (each corner weighted from its triangle's three, so
+they bend with the body as it does). A second copy of the body (goreMode GORE_DRAW_FLESH,
+drawn with the flesh shader) is the wound walls instead, which the cgame posed itself in
+the model's space, before the TIKI's scale.
+=============
+*/
+static void R_Gore_Room(const vrGoreDraw_t *gd, int goreSurf, int goreMode, int baseVerts, int baseIndexes, int *verts, int *indexes)
+{
+    *verts = *indexes = 0;
+    if (!gd || goreSurf < 0 || goreSurf >= gd->numSurfaces) {
+        return;
+    }
+    if (goreMode == GORE_DRAW_FLESH) {
+        *verts   = gd->numFleshVerts;
+        *indexes = gd->numFleshIndexes;
+    } else {
+        *verts = *indexes = gd->surf[goreSurf].numSub > 0 ? gd->surf[goreSurf].numSub * 3 : 0;
+    }
+    // all of it, with the surface's own (an overflow check starts a fresh batch for it), but
+    // never so much that the reservation itself is an error: only then is the gore cut short
+    if (*verts > SHADER_MAX_VERTEXES - 2 - baseVerts) {
+        *verts = SHADER_MAX_VERTEXES - 2 - baseVerts;
+    }
+    if (*indexes > SHADER_MAX_INDEXES - 2 - baseIndexes) {
+        *indexes = SHADER_MAX_INDEXES - 2 - baseIndexes;
+    }
+    if (*verts < 0) {
+        *verts = 0;
+    }
+    if (*indexes < 0) {
+        *indexes = 0;
+    }
+}
+
+// a batch full: what's in it is drawn, and the rest goes on in a fresh one (as an overflow
+// check does it). room: the vertexes and indexes about to be written.
+static void R_Gore_Batch(int verts, int indexes)
+{
+    if (tess.numVertexes + verts > SHADER_MAX_VERTEXES - 1 || tess.numIndexes + indexes > SHADER_MAX_INDEXES - 1) {
+        qboolean colours = tess.vertexColorValid;
+        RB_EndSurface();
+        RB_BeginSurface(tess.shader);
+        tess.vertexColorValid = colours;
+    }
+}
+
+static void R_Gore_Skin(
+    const vrGoreDraw_t *gd, int goreSurf, const skelSurfaceGame_t *sf, int firstVert, int firstIndex, int numVerts
+)
+{
+    // the surface's own vertexes, kept: a big wound's pieces can take more than one batch,
+    // and a new batch starts empty
+    static vec4_t       xyz[TIKI_MAX_VERTEXES], nrm[TIKI_MAX_VERTEXES];
+    static float        st[TIKI_MAX_VERTEXES][2];
+    const vrGoreSurf_t *gs;
+    const skelIndex_t  *triangles = sf->pTriangles;
+    int                 i, k, j;
+
+    if (goreSurf < 0 || goreSurf >= gd->numSurfaces) {
+        return;
+    }
+    gs = &gd->surf[goreSurf];
+    if (gs->numKeep < 0 || gs->numVerts != sf->numVerts || gs->numTriangles != sf->numTriangles
+        || numVerts != sf->numVerts || numVerts > TIKI_MAX_VERTEXES) {
+        return; // untouched, or not the model it was worked out for: drawn whole
+    }
+    tess.numIndexes = firstIndex;
+    for (i = 0; i < gs->numKeep; i++) {
+        int t = gs->keep[i];
+        if (t < 0 || t >= sf->numTriangles) {
+            continue;
+        }
+        for (k = 0; k < 3; k++) {
+            tess.indexes[tess.numIndexes++] = triangles[t * 3 + k] + firstVert;
+        }
+    }
+    if (gs->numSub <= 0) {
+        return;
+    }
+    for (i = 0; i < numVerts; i++) {
+        VectorCopy(tess.xyz[firstVert + i], xyz[i]);
+        VectorCopy(tess.normal[firstVert + i], nrm[i]);
+        st[i][0] = tess.texCoords[firstVert + i][0][0];
+        st[i][1] = tess.texCoords[firstVert + i][0][1];
+    }
+    for (i = 0; i < gs->numSub; i++) {
+        const float *sb = gs->sub + i * VRG_SUB_FLOATS;
+        int          t  = (int)sb[0], c[3];
+        if (t < 0 || t >= sf->numTriangles) {
+            continue;
+        }
+        for (k = 0; k < 3; k++) {
+            c[k] = triangles[t * 3 + k];
+            if (c[k] < 0 || c[k] >= numVerts) {
+                break;
+            }
+        }
+        if (k < 3) {
+            continue;
+        }
+        R_Gore_Batch(3, 3);
+        for (k = 0; k < 3; k++) {
+            const float *w = sb + 1 + k * 3;
+            int          v = tess.numVertexes++;
+            for (j = 0; j < 3; j++) {
+                tess.xyz[v][j]    = w[0] * xyz[c[0]][j] + w[1] * xyz[c[1]][j] + w[2] * xyz[c[2]][j];
+                tess.normal[v][j] = w[0] * nrm[c[0]][j] + w[1] * nrm[c[1]][j] + w[2] * nrm[c[2]][j];
+            }
+            for (j = 0; j < 2; j++) {
+                tess.texCoords[v][0][j] = w[0] * st[c[0]][j] + w[1] * st[c[1]][j] + w[2] * st[c[2]][j];
+                tess.texCoords[v][1][j] = 0;
+            }
+            tess.indexes[tess.numIndexes++] = v;
+        }
+    }
+}
+
+static void R_Gore_FleshVert(const vrGoreDraw_t *gd, int i, int v, float scale)
+{
+    int k;
+
+    for (k = 0; k < 3; k++) {
+        tess.xyz[v][k]    = gd->fleshXyz[i * 3 + k] * scale;
+        tess.normal[v][k] = gd->fleshNormal ? gd->fleshNormal[i * 3 + k] : 0;
+    }
+    for (k = 0; k < 4; k++) {
+        tess.vertexColors[v][k] = gd->fleshRGBA ? gd->fleshRGBA[i * 4 + k] : 255;
+    }
+    tess.texCoords[v][0][0] = tess.texCoords[v][0][1] = 0;
+    tess.texCoords[v][1][0] = tess.texCoords[v][1][1] = 0;
+}
+
+static void R_Gore_Flesh(const vrGoreDraw_t *gd, int goreSurf, float scale)
+{
+    // where each of the walls' vertexes is in this batch (stamp: which batch that was)
+    static int *slot, *stamp, cap, batch;
+    int         i, k, n, tris;
+
+    if (goreSurf != 0) {
+        return; // all of it, once: with the first surface
+    }
+    n = gd->numFleshVerts;
+    if (n <= 0 || !gd->fleshXyz || !gd->fleshIndexes || gd->numFleshIndexes < 3) {
+        return;
+    }
+    // (the flesh shader's second stage is rgbGen vertex: without this the renderer took the
+    // colours for invalid and left the lighting stage's grey)
+    tess.vertexColorValid = qtrue;
+
+    // all in one batch, as it was, when it fits
+    if (tess.numVertexes + n <= SHADER_MAX_VERTEXES - 1 && tess.numIndexes + gd->numFleshIndexes <= SHADER_MAX_INDEXES - 1) {
+        int first = tess.numVertexes;
+        for (i = 0; i < n; i++) {
+            R_Gore_FleshVert(gd, i, first + i, scale);
+        }
+        for (i = 0; i < gd->numFleshIndexes; i++) {
+            int idx                         = gd->fleshIndexes[i];
+            tess.indexes[tess.numIndexes++] = first + (idx >= 0 && idx < n ? idx : 0);
+        }
+        tess.numVertexes += n;
+        return;
+    }
+
+    // a big wound: as many batches as it takes, each triangle with its corners
+    if (n > cap) {
+        if (slot) {
+            ri.Free(slot);
+            ri.Free(stamp);
+        }
+        cap   = n + 1024;
+        slot  = (int *)ri.Malloc(sizeof(int) * cap);
+        stamp = (int *)ri.Malloc(sizeof(int) * cap);
+        if (!slot || !stamp) {
+            cap = 0;
+            return;
+        }
+        memset(stamp, 0, sizeof(int) * cap);
+        batch = 0;
+    }
+    if (++batch <= 0) {
+        memset(stamp, 0, sizeof(int) * cap);
+        batch = 1;
+    }
+    tris = gd->numFleshIndexes / 3;
+    for (i = 0; i < tris; i++) {
+        const int *t = gd->fleshIndexes + i * 3;
+        int        need = 0;
+        for (k = 0; k < 3; k++) {
+            if (t[k] < 0 || t[k] >= n) {
+                break;
+            }
+            need += stamp[t[k]] != batch;
+        }
+        if (k < 3) {
+            continue;
+        }
+        if (tess.numVertexes + need > SHADER_MAX_VERTEXES - 1 || tess.numIndexes + 3 > SHADER_MAX_INDEXES - 1) {
+            R_Gore_Batch(SHADER_MAX_VERTEXES, 3);
+            if (++batch <= 0) {
+                memset(stamp, 0, sizeof(int) * cap);
+                batch = 1;
+            }
+        }
+        for (k = 0; k < 3; k++) {
+            int v = t[k];
+            if (stamp[v] != batch) {
+                stamp[v] = batch;
+                slot[v]  = tess.numVertexes++;
+                R_Gore_FleshVert(gd, v, slot[v], scale);
+            }
+            tess.indexes[tess.numIndexes++] = slot[v];
+        }
+    }
+}
+
+/*
+=============
 RB_SkelMesh
 =============
 */
@@ -1047,6 +1292,8 @@ void RB_SkelMesh(skelSurfaceGame_t *sf)
     skelSurfaceGame_t *psurface;
     qboolean           bFound;
     short              collapse[TIKI_MAX_VERTEXES];
+    const vrGoreDraw_t *gd;
+    int                 goreMode, goreSurf;
 
     if (!r_drawentitypoly->integer) {
         return;
@@ -1081,9 +1328,32 @@ void RB_SkelMesh(skelSurfaceGame_t *sf)
     assert(bFound);
 
     //
+    // Brutal gore: which of the model's surfaces this is (all its meshes', in order)
+    //
+    gd       = backEnd.currentEntity->e.goreDraw;
+    goreMode = gd ? backEnd.currentEntity->e.goreMode : GORE_DRAW_NONE;
+    goreSurf = -1;
+    if (gd) {
+        int m;
+        goreSurf = surf;
+        for (m = 0; m < mesh; m++) {
+            goreSurf += ri.TIKI_GetSkel(tiki->mesh[m])->numSurfaces;
+        }
+        if (goreMode == GORE_DRAW_FLESH) {
+            int goreVerts, goreIndexes;
+            R_Gore_Room(gd, goreSurf, goreMode, 0, 0, &goreVerts, &goreIndexes);
+            if (goreVerts > 0) {
+                RB_CHECKOVERFLOW(goreVerts, goreIndexes);
+                R_Gore_Flesh(gd, goreSurf, scale);
+            }
+            return;
+        }
+    }
+
+    //
     // Process LOD
     //
-    if (skelmodel->pLOD) {
+    if (skelmodel->pLOD && !gd) { // (a gored body in full detail: its holes were worked out on every vertex)
         float lod_val;
         int   renderfx;
 
@@ -1138,7 +1408,11 @@ void RB_SkelMesh(skelSurfaceGame_t *sf)
     }
 
     indexes = sf->numTriangles * 3;
-    RB_CHECKOVERFLOW(render_count, indexes);
+    {
+        int goreVerts, goreIndexes;
+        R_Gore_Room(gd, goreSurf, goreMode, render_count, indexes, &goreVerts, &goreIndexes);
+        RB_CHECKOVERFLOW(render_count + goreVerts, indexes + goreIndexes);
+    }
 
     collapse_map = sf->pCollapse;
     triangles    = sf->pTriangles;
@@ -1396,6 +1670,10 @@ void RB_SkelMesh(skelSurfaceGame_t *sf)
                 outNormal++;
             }
         }
+    }
+
+    if (gd && goreMode == GORE_DRAW_SKIN) {
+        R_Gore_Skin(gd, goreSurf, sf, baseVertex, baseIndex, render_count);
     }
 
 #if 0

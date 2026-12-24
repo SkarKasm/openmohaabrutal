@@ -2363,6 +2363,24 @@ float BulletAttack(
                         // Get the new value of the victims health or water
 
                         damage_total += original_value - ent->health;
+
+                        // Brutal gore: the client carves the wound into the body (cg_brutalgore.cpp)
+                        if (g_gametype->integer == GT_SINGLE_PLAYER && ent->IsSubclassOfSentient()
+                            && !(trace.contents & CONTENTS_CLAYPIDGEON)) {
+                            gi.SetBroadcastVisible(trace.endpos, NULL);
+                            gi.MSG_StartCGM(CGM_BRUTAL_GORE_HIT);
+                            gi.MSG_WriteShort(ent->entnum);
+                            gi.MSG_WriteFloat(trace.endpos[0]);
+                            gi.MSG_WriteFloat(trace.endpos[1]);
+                            gi.MSG_WriteFloat(trace.endpos[2]);
+                            gi.MSG_WriteFloat(vDir[0]);
+                            gi.MSG_WriteFloat(vDir[1]);
+                            gi.MSG_WriteFloat(vDir[2]);
+                            gi.MSG_WriteByte(trace.location + 1 < 0 ? 0 : (trace.location + 1) & 255);
+                            gi.MSG_WriteShort((int)(newdamage < 0 ? 0 : (newdamage > 32767 ? 32767 : newdamage)));
+                            gi.MSG_WriteByte(meansofdeath & 255);
+                            gi.MSG_EndCGM();
+                        }
                     }
 
                     if (ent->edict->solid == SOLID_BBOX && !(trace.contents & CONTENTS_CLAYPIDGEON)) {
@@ -2509,6 +2527,20 @@ float BulletAttack(
         }
 
         VectorCopy(vTmpEnd, vEndArray[i]);
+
+        // Brutal gore: the bullet's path, for the corpses the client keeps (cg_brutalgore.cpp)
+        if (g_gametype->integer == GT_SINGLE_PLAYER) {
+            gi.SetBroadcastVisible(start, vTmpEnd);
+            gi.MSG_StartCGM(CGM_BRUTAL_GORE_PATH);
+            gi.MSG_WriteFloat(start[0]);
+            gi.MSG_WriteFloat(start[1]);
+            gi.MSG_WriteFloat(start[2]);
+            gi.MSG_WriteFloat(vTmpEnd[0]);
+            gi.MSG_WriteFloat(vTmpEnd[1]);
+            gi.MSG_WriteFloat(vTmpEnd[2]);
+            gi.MSG_WriteShort((int)(damage < 0 ? 0 : (damage > 32767 ? 32767 : damage)));
+            gi.MSG_EndCGM();
+        }
 
         if (iTracerFrequency && piTracerCount) {
             (*piTracerCount)++;

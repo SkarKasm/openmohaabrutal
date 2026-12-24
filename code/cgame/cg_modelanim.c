@@ -1665,6 +1665,9 @@ void CG_ModelAnim(centity_t *cent, qboolean bDoShaderTime)
 
     CG_InterpolateAnimParms(s1, sNext, &model);
 
+    // Brutally MoHAA: the dead are ragdolls (their bones are the physics', not the animation's)
+    CG_Ragdoll_Apply(cent, &model);
+
     if (cent->currentState.parent != ENTITYNUM_NONE) {
         int          iTagNum;
         refEntity_t *parent;
@@ -2081,8 +2084,14 @@ void CG_ModelAnim(centity_t *cent, qboolean bDoShaderTime)
             AngleVectors(s1->angles, model.axis[0], model.axis[1], model.axis[2]);
         }
 
+        // Brutal gore: a wounded body is drawn with its holes, flesh and blood
+        CG_BrutalGore_Body(cent, &model, s1->parent);
+
         // add to refresh list
         cgi.R_AddRefEntityToScene(&model, s1->parent);
+        model.goreDraw  = NULL;
+        model.goreMode  = 0;
+        model.goreBones = NULL;
 
         //
         // Added in OPM

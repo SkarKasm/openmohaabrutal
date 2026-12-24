@@ -26,7 +26,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
  * 
  */
 
-#include "g_local.h"
+#include "navigation_bsp_env.h"
 #include "navigation_bsp.h"
 
 static const unsigned int MAX_TERRAIN_LOD = 6;

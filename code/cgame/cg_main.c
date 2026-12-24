@@ -24,6 +24,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 // Init functions for the cgame
 
 #include "cg_local.h"
+#include "cg_hitreact.h"
 #include "cg_parsemsg.h"
 #include "cg_archive.h"
 #include "cg_radar.h"
@@ -704,6 +705,9 @@ void CG_GameStateReceived(void)
     }
 
     CG_InitMarks();
+    CG_HitReact_Clear();
+
+    CG_BrutalGore_Init();
 
     CG_RegisterSounds();
 
@@ -736,6 +740,9 @@ void CG_ServerRestarted(void)
     CG_RestartCommandManager();
     // get rid of left over decals from the last game
     CG_InitMarks();
+    CG_HitReact_Clear();
+    // and wounds
+    CG_BrutalGore_Clear();
     // clear all the swipes
     CG_ClearSwipes();
     // Reset tempmodels
@@ -826,6 +833,10 @@ Called before every level change or subsystem restart
 */
 void CG_Shutdown(void)
 {
+    // Brutally MoHAA: the ragdolls and their physics
+    CG_Ragdoll_Shutdown();
+
+    CG_BrutalGore_Shutdown();
     L_ShutdownEvents();
     // Shutdown radar
     cgi.CL_InitRadar(NULL, NULL, -1);
