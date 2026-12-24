@@ -96,6 +96,8 @@ typedef struct {
     int         deadAt;             // cg.time he was first seen dead (0: alive)
     int         poolSteps, nextPool; // the pool under him: marks laid, when the next one grows it
     qboolean    severed;            // what was shot through has fallen off (once, after he died)
+    qboolean    severDue;           // shot this frame: look once for what fell off (BG_SeverDue)
+    vec3_t      severDir;
     refEntity_t ref;                // as it was last drawn
     int         parent;
     vec3_t      origin, axis[3];
@@ -1188,7 +1190,24 @@ static void BG_Shot(int entityNum, const vec3_t point, const vec3_t dir, int dam
             BG_Drop(out, v);
         }
     }
-    BG_Sever(e, dir); // alive or dead: what's shot clean off comes off
+    // alive or dead: what's shot clean off comes off. Looked for once a frame however many
+    // pellets went in (each look goes over the whole body), BG_SeverDue
+    e->severDue = qtrue;
+    VectorCopy(dir, e->severDir);
+}
+
+static void BG_SeverDue(void)
+{
+    int i, done = 0;
+
+    for (i = 0; i < BG_MAX_ENTS && done < 2; i++) {
+        bgEnt_t *e = &bgEnts[i];
+        if (e->severDue) {
+            e->severDue = qfalse;
+            BG_Sever(e, e->severDir);
+            done++;
+        }
+    }
 }
 
 /*
@@ -1836,6 +1855,7 @@ void CG_BrutalGore_AddFrame(void)
     }
     Gore_NewFrame();
     BG_ShotQueue();
+    BG_SeverDue();
     BG_Drops(dt);
 
     for (i = 0; i < BG_MAX_PIECES; i++) {

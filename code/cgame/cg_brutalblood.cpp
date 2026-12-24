@@ -207,9 +207,9 @@ void CG_BB_Impact(const vec3_t point, const vec3_t dir, int entityNum, int damag
     if (scale > 1.4f) {
         scale = 1.4f;
     }
-    // a shotgun's pellets (or a blast's fragments) into one body together: past the third, less
-    // fine mist each (it's the frame's cost and it hardly shows), but more heavy drops that fall
-    // round him and mark the ground
+    // a shotgun's pellets (or a blast's fragments) into one body together: more heavy drops
+    // that fall round him and mark the ground, each with its full mist (cutting the mist past
+    // the third pellet saved no frame time on the PC and left fewer splashes)
     if (entityNum == burstEnt && cg.time - burstTime < 250) {
         burst++;
     } else {
@@ -217,9 +217,6 @@ void CG_BB_Impact(const vec3_t point, const vec3_t dir, int entityNum, int damag
     }
     burstEnt  = entityNum;
     burstTime = cg.time;
-    if (burst >= 3) {
-        mist = 0.3f;
-    }
     VectorNormalize2(dir, d);
     VectorNegate(d, back);
     if (burst >= 1) {

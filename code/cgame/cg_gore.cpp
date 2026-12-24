@@ -169,6 +169,7 @@ struct Model {
 	int numBones = 0;
 	std::vector<Xf> rest, restInv;
 	std::vector<int> parents, flags;
+	std::vector<int8_t> side;       // -1 left, 1 right, 0 the middle (by the Biped name)
 	std::vector<Surf> surfs;
 	gore::VoxelBody vb;
 	std::vector<uint8_t> island;    // filled voxels not joined to the body from the start (a flap, a pouch)
@@ -870,6 +871,11 @@ static int BoneDist( const Model &m, int a, int b ) {
 	if ( pa == b || pb == a ) {
 		return 1;
 	}
+	// (the two thighs, or the two collarbones, hang from the same bone but sit on either side
+	// of the body: a wound wall joining them stretched into a sheet across his legs)
+	if ( (int)m.side.size() > std::max( a, b ) && m.side[a] && m.side[b] && m.side[a] != m.side[b] ) {
+		return 3;
+	}
 	if ( ( pa >= 0 && pa == pb ) || ( pa >= 0 && pa < m.numBones && m.parents[pa] == b ) ||
 		 ( pb >= 0 && pb < m.numBones && m.parents[pb] == a ) ) {
 		return 2;
@@ -1560,6 +1566,12 @@ int Gore_LoadMesh( const goreSurface_t *surfaces, int numSurfaces, const float *
 		m->restInv.push_back( Inverse( m->rest.back() ) );
 		m->parents.push_back( parents[i] );
 		m->flags.push_back( flags[i] );
+		char nm[33] = "";
+		if ( names ) {
+			memcpy( nm, names + i * 32, 32 );
+			nm[32] = 0;
+		}
+		m->side.push_back( strstr( nm, " L " ) ? -1 : strstr( nm, " R " ) ? 1 : 0 );
 	}
 
 	gore::Body body;
@@ -2658,7 +2670,9 @@ const vrGoreDraw_t *Gore_Draw( int body, const float *pose, const float ambient[
 	if ( !m || !pose ) {
 		return nullptr;
 	}
-	if ( b->dirty && ( rebuildsLeft > 0 || b->keep.empty() ) ) {
+	// (a body seen for the first time is worked out at once, or it isn't drawn; a piece shot
+	// off waits its turn with the rest, or a blast's limbs all came the same frame)
+	if ( b->dirty && ( rebuildsLeft > 0 || ( b->keep.empty() && !b->piece ) ) ) {
 		Rebuild( *b );
 		rebuildsLeft--;
 		b->drawValid = false;
