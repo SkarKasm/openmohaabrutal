@@ -2585,6 +2585,13 @@ int HR_Living( hrBody_t *rd, int hit, int downed ) {
 		rd->lastPosSent = hrTime;
 		HR_EventPos( rd );
 	}
+	if ( downed && rd->living && ( rd->eu == HR_EU_FALL || rd->eu == HR_EU_LYING ) && hrTime - rd->lastPosSent > 200 ) {
+		// going over and lying there, alive: the game's body (what's in the way, where he'll get
+		// up) goes with the ragdoll as it falls, slides or is shot along the floor, not left
+		// standing where he was hit
+		rd->lastPosSent = hrTime;
+		HR_EventPos( rd );
+	}
 	if ( rd->stun && !hit && !downed && !rd->recoverStart && !RD_Steady( rd ) ) {
 		// the game's done with the stun, but he's still reeling: he staggers on until he's
 		// steady on his feet (or goes down), the game's body held meanwhile

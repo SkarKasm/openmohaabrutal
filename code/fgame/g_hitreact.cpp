@@ -47,6 +47,7 @@ typedef struct {
     int   upAt;         // got up then (the get-up runs HR_GETUP_MS from here)
     int   getUpHold;    // held facing getUpYaw until then (the client's get-up turned him)
     float getUpYaw;
+    int   passable;     // down: the player walks through his game body (his ragdoll is on the floor)
     int   spawnId;      // which actor this slot is for (an entity number is reused)
 } hrState_t;
 
@@ -252,6 +253,9 @@ void G_HitReact_Think(Actor *self)
     }
     if (!HR_CanReact(self)) {
         // off, or an actor we leave alone (pain off, scripted, animal...): never held
+        if (s->passable && self->getContents() == CONTENTS_WEAPONCLIP) {
+            self->setContentsSolid();
+        }
         memset(s, 0, sizeof(*s));
         s->spawnId = HR_SpawnId(self);
         self->edict->s.eFlags &= ~(EF_HR_STUNNED | EF_HR_DOWNED);
@@ -277,6 +281,25 @@ void G_HitReact_Think(Actor *self)
         flags |= EF_HR_DOWNED;
     }
     self->edict->s.eFlags = flags;
+
+    // knocked down and lying there, alive: his game body follows the ragdoll on the floor
+    // (hrdownpos), and doesn't stand in the player's way as an invisible man; bullets still
+    // find him (MASK_SHOT has CONTENTS_WEAPONCLIP, the player's MASK_PLAYERSOLID doesn't).
+    // Solid again once he's up and nobody stands inside him.
+    if (s->downedAt && !s->upAt) {
+        if (!s->passable && self->getContents() == CONTENTS_NOBOTCLIP) {
+            self->setContents(CONTENTS_WEAPONCLIP);
+            s->passable = 1;
+        }
+    } else if (s->passable) {
+        trace_t tr = G_Trace(self->origin, self->mins, self->maxs, self->origin, self, CONTENTS_BODY, qfalse, "HR passable");
+        if (!tr.startsolid && !tr.allsolid) {
+            if (self->getContents() == CONTENTS_WEAPONCLIP) {
+                self->setContentsSolid();
+            }
+            s->passable = 0;
+        }
+    }
 
     if (G_HitReact_Holding(self)) {
         // held where he is, facing the way he was (or the way the get-up turned him)
@@ -389,7 +412,12 @@ qboolean G_HitReact_ClientCommand(gentity_t *ent, const char *cmd)
         if ((a = HR_CommandTarget(ent, 4, &s)) != NULL
             && ((s->downedAt && !s->upAt) || (s->stunUntil && now < s->stunUntil + 1500)
                 || (s->staggerUntil && now < s->staggerUntil + 1500))) {
+            Vector before = a->origin;
             HR_MoveTo(a, atof(gi.Argv(2)), atof(gi.Argv(3)), 128);
+            if (g_hitreact_debug && g_hitreact_debug->integer) {
+                HR_Debug(a, va("game body to the ragdoll: %.0f %.0f -> %.0f %.0f (asked %s %s)%s", before[0], before[1],
+                    a->origin[0], a->origin[1], gi.Argv(2), gi.Argv(3), a->getContents() == CONTENTS_WEAPONCLIP ? ", walk-through" : ""));
+            }
         }
         return qtrue;
     }
