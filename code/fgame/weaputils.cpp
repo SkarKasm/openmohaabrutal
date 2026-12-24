@@ -2134,6 +2134,52 @@ void BulletAttack_Stat(Entity *owner, Entity *target, trace_t *trace, Weapon *we
     }
 }
 
+// Brutal gore: what kind of round it is, for the hole it makes
+static int BrutalGore_Calibre(const Weapon *weap, int meansofdeath, float damage)
+{
+    int weapclass = weap ? weap->GetWeaponClass() : 0;
+
+    if (meansofdeath == MOD_SHOTGUN) {
+        return BG_CALIBRE_PELLET;
+    }
+    if (weapclass & (WEAPON_CLASS_PISTOL | WEAPON_CLASS_SMG)) {
+        return BG_CALIBRE_PISTOL;
+    }
+    if (weapclass & (WEAPON_CLASS_RIFLE | WEAPON_CLASS_MG)) {
+        return BG_CALIBRE_RIFLE;
+    }
+    return damage >= 150 ? BG_CALIBRE_HEAVY : BG_CALIBRE_RIFLE;
+}
+
+// Brutal gore: one of ours, and alive. Scripts keep many of them going whatever hits them (made to
+// heal, or never to die), so what hits them is only cut into them once they are dead
+static bool BrutalGore_Spared(Entity *ent)
+{
+    return ent->IsSubclassOfActor() && ent->health > 0 && ((Sentient *)ent)->m_Team == TEAM_AMERICAN;
+}
+
+// Brutal gore: a blast, or someone it hurt (cg_brutalgore.cpp CG_BrutalGore_ParseBlast)
+static void BrutalGore_Blast(int entnum, const Vector& origin, float radius, float damage, int killed)
+{
+    gi.SetBroadcastAll();
+    gi.MSG_StartCGM(CGM_BRUTAL_GORE_BLAST);
+    gi.MSG_WriteShort(entnum);
+    gi.MSG_WriteFloat(origin[0]);
+    gi.MSG_WriteFloat(origin[1]);
+    gi.MSG_WriteFloat(origin[2]);
+    gi.MSG_WriteFloat(radius);
+    gi.MSG_WriteShort((int)(damage < 0 ? 0 : (damage > 32767 ? 32767 : damage)));
+    gi.MSG_WriteByte(killed);
+    gi.MSG_EndCGM();
+}
+
+static bool BrutalGore_IsBlast(int mod)
+{
+    return g_gametype->integer == GT_SINGLE_PLAYER
+        && (mod == MOD_EXPLOSION || mod == MOD_EXPLODEWALL || mod == MOD_GRENADE || mod == MOD_ROCKET || mod == MOD_LANDMINE
+            || mod == MOD_AAGUN);
+}
+
 float BulletAttack(
     Vector  start,
     Vector  vBarrel,
@@ -2378,7 +2424,9 @@ float BulletAttack(
                             gi.MSG_WriteFloat(vDir[2]);
                             gi.MSG_WriteByte(trace.location + 1 < 0 ? 0 : (trace.location + 1) & 255);
                             gi.MSG_WriteShort((int)(newdamage < 0 ? 0 : (newdamage > 32767 ? 32767 : newdamage)));
-                            gi.MSG_WriteByte(meansofdeath & 255);
+                            gi.MSG_WriteByte(
+                                BrutalGore_Calibre(weap, meansofdeath, damage) | (BrutalGore_Spared(ent) ? BG_CALIBRE_SPARED : 0)
+                            );
                             gi.MSG_EndCGM();
                         }
                     }
@@ -2539,6 +2587,7 @@ float BulletAttack(
             gi.MSG_WriteFloat(vTmpEnd[1]);
             gi.MSG_WriteFloat(vTmpEnd[2]);
             gi.MSG_WriteShort((int)(damage < 0 ? 0 : (damage > 32767 ? 32767 : damage)));
+            gi.MSG_WriteByte(BrutalGore_Calibre(weap, meansofdeath, damage));
             gi.MSG_EndCGM();
         }
 
@@ -3092,6 +3141,12 @@ void RadiusDamage(
         Com_Printf("}\n");
     }
 
+    // Brutal gore: before the damage, so the client knows of the blast when it sees who died of it
+    const bool goreBlast = BrutalGore_IsBlast(mod) && !hurtOwnerOnly;
+    if (goreBlast) {
+        BrutalGore_Blast(ENTITYNUM_NONE, origin, radius, damage, 0);
+    }
+
     ent = findradius(NULL, origin, radius);
 
     while (ent) {
@@ -3164,7 +3219,13 @@ void RadiusDamage(
             }
 
             if (points > 0) {
+                const float goreHealth = ent->health;
+
                 ent->Damage(inflictor, attacker, points, org, dir, vec_zero, knockback, DAMAGE_RADIUS, mod);
+
+                if (goreBlast && ent->IsSubclassOfSentient() && goreHealth > 0 && ent->health < goreHealth) {
+                    BrutalGore_Blast(ent->entnum, origin, radius, points, ent->health <= 0 ? 1 : BrutalGore_Spared(ent) ? 2 : 0);
+                }
 
                 if (g_gametype->integer == GT_SINGLE_PLAYER && weap) {
                     if (ent->IsSubclassOfPlayer() || ent->IsSubclassOfVehicle() || ent->IsSubclassOfVehicleTank()

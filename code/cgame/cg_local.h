@@ -889,7 +889,11 @@ extern "C" {
     void CG_BrutalGore_Shutdown(void);
     void CG_BrutalGore_ParseHit(void);
     void CG_BrutalGore_ParsePath(void);
-    void CG_BrutalGore_Explosion(const vec3_t origin, int kind);
+    void CG_BrutalGore_ParseBlast(void);
+
+    // cg_playerbody.cpp: the player's own body, seen when he looks down
+    void CG_PlayerBody_Init(void);
+    void CG_PlayerBody_Add(centity_t *cent, const refEntity_t *worldModel, qboolean armsShown);
 
     //
     // cg_brutalblood.cpp
@@ -918,6 +922,8 @@ extern "C" {
     void     CG_BrutalGore_DropLanded(int entityNum, const vec3_t point, const vec3_t normal, float amount);
     void CG_BrutalGore_Body(centity_t *cent, refEntity_t *model, int parent);
     void CG_BrutalGore_AddFrame(void);
+    void CG_BrutalGore_PhysicsTime(double ms); // (cg_goreSlowLog)
+    void CG_BrutalGore_FrameTime(int done);
     void CG_BrutalGore_Test_f(void);
 
     //

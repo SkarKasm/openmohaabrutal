@@ -663,6 +663,7 @@ void CG_GameStateReceived(void)
     CG_HitReact_Clear();
 
     CG_BrutalGore_Init();
+    CG_PlayerBody_Init();
 
     CG_RegisterSounds();
 

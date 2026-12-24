@@ -48,5 +48,6 @@ void     G_HitReact_Pain(Actor *self, Event *ev); // EV_Pain on an actor, before
 void     G_HitReact_Killed(Actor *self);          // killed: whatever he was doing is over
 void     G_HitReact_Think(Actor *self);           // every AI frame of a living actor
 bool     G_HitReact_Holding(Actor *self);         // stunned, staggering, down or getting up: keep him in pain
+bool     G_HitReact_Owns(Actor *self);            // ...and the client's ragdoll acts it out: no stock pain animation
 bool     G_HitReact_Downed(Actor *self);          // on the floor (or getting up)
 qboolean G_HitReact_ClientCommand(gentity_t *ent, const char *cmd); // hrfell, hrdownpos, hrstagger, hrgetupyaw

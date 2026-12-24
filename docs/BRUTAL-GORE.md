@@ -60,8 +60,8 @@ on every vertex.
 | Cvar | Default | |
 |------|---------|--|
 | `cg_gore` | 1 | 0 turns it all off |
-| `cg_goreUnit` | 0.02 | a model unit in metres (MoHAA's characters: roughly 0.75 to 0.8 of an inch); changing it makes the bodies again |
-| `cg_goreCell` | 0.6 | voxel size in inches (0.3 to 2) |
+| `cg_goreMetres` | 0.01 | a model unit in metres (MoHAA's characters are modelled in centimetres); changing it makes the bodies again |
+| `cg_goreVoxel` | 0.4 | voxel size in inches (0.3 to 2) |
 | `cg_goreBloodRuns` | 1 | blood running down bodies |
 | `cg_goreSever` | 1 | parts shot off dead bodies fall off |
 | `cg_goreDebug` | 0 | prints what each shot did |
@@ -80,3 +80,18 @@ Built and the gore test passes on Linux. It has not been run in the game: the SK
 the pose read, the renderer hooks and the unit factor are untested against real MoHAA models.
 Soldiers with surfaces hidden per entity (alternative gear) have those surfaces in their
 voxel body too.
+
+## Round two (gear, calibres, blasts, limbs, the player's body)
+
+- **Gear is not flesh.** Meshes under `models/gear`, `equipment`, `items` or `weapons` (helmets, packs, pouches) get no voxels and no holes, and go with the bone they hang on.
+- **Skeleton size.** The proportion check compared inches with centimetres and left most limbs out; it now compares metres, and limb bones are drawn a little over life size.
+- **Calibres.** The byte after a hit's damage, and after a path's, is `BG_CALIBRE_*`. Pistol and SMG rounds and shot stop at the first bone and stay in, except through a hand or a head with no helmet.
+- **Limbs.** Arms, legs and the neck are cut into slices; hits add up per slice (`Gore_WeakLimbs`), and the limb comes off once he is dead.
+- **Blasts.** The server sends `CGM_BRUTAL_GORE_BLAST` (62) from `RadiusDamage` in single player: the blast, then each one it hurt. `Gore_Blast` tears the side facing it, worst on the nearest limb, never bone, and adds splinter wounds; the nearest limb comes off a man it killed; his ragdoll is thrown.
+- **Threads.** Voxel bodies and wounds are worked out on worker threads (`cg_goreThread 0`: in the frame).
+- **The player's body.** `cg_playerbody.cpp`: `cg_playerBody 0` turns it off, `cg_playerBodyBack` is how far behind the eyes it stands.
+
+The server and client messages changed: both sides must be this version.
+- **The skeleton is drawn as the model it is.** The voxels only say what stops a round. `skeleton.obj` is fitted to each man, bent along his own bones, whole inside him; a limb that comes off takes its bones with it. The skull keeps its proportions and is turned the way he faces.
+- **Organs** (`cg_goreOrgans`, needs the skeleton): lungs, heart, liver, stomach, spleen, kidneys, both intestines and the brain, from `models/brutalgore/organs.obj` in `zz_brutalgore.pk3` (made by `misc/brutalgore/organs/make_organs.py`; credits in its `SOURCES.txt`). They go in as the skeleton does. A blast lays them bare; a round leaves a hole in them.
+- `cg_goreSkullOpens` (1): a round that goes through a skull leaves a hole in it, with the brain behind. 0: the skull is always whole.

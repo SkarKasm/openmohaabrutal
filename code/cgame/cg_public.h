@@ -460,6 +460,7 @@ functions exported to the main executable
         struct skelHeaderGame_s *(*Gore_GetSkel)(int meshHandle);
         int (*Gore_GetLocalChannel)(dtiki_t *tiki, int channel);
         int (*Gore_GetPose)(refEntity_t *model, float *bones, int maxBones);
+        const char *(*Gore_GetSkelPath)(int meshHandle); // the file a mesh was loaded from
 
     } clientGameImport_t;
 

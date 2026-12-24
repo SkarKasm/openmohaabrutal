@@ -77,6 +77,10 @@ extern "C" {
     // Brutally MoHAA: a server explosion effect (kind 0 grenade, 1 rocket, 2 heavy shell, 3 tank)
     void CG_Ragdoll_ExplosionEffect(const vec3_t origin, int kind);
 
+    // Brutally MoHAA: a blast the server says hurt or killed him: kept until his body is a ragdoll's
+    // (he is hurt first and falls after), then he is thrown by it. radius in game units, speed in inches/s.
+    void CG_Ragdoll_Blasted(int entityNum, const vec3_t origin, float radius, float speed);
+
     // where the killer was, for the fall away from him (otherwise away from the local player)
     void CG_Ragdoll_SetKiller(int entityNum, const vec3_t killerOrigin);
 

@@ -54,6 +54,9 @@ public:
     static int             GetNumBoneRefs(boneType_t boneType);
     skelBone_Base         *Parent() const;
     bool                   OnGround(const skelAnimStoreFrameList_c *frames, float threshold);
+    // works itself out from other bones alone (the helpers that bend the cloth at a joint)
+    virtual bool           IsFollower() const { return false; }
+    void                   SetTransform(const SkelMat4& m) { m_cachedValue = m; m_isDirty = false; }
 };
 
 class skelBone_World : public skelBone_Base
@@ -173,6 +176,7 @@ public:
 class skelBone_AvRot : public skelBone_Base
 {
 public:
+    bool IsFollower() const override { return true; }
     SkelVec3       m_basePos;
     SkelQuat       m_cachedQuat;
     skelBone_Base *m_reference1;
@@ -200,6 +204,7 @@ public:
     float          m_spinRatio;
 
 public:
+    bool           IsFollower() const override { return true; }
     SkelMat4&      GetDirtyTransform(const skelAnimStoreFrameList_c *frames) override;
     SkelMat4&      GetDirtyTransform(SkelMat4& myParentTM, SkelMat4& targetTM);
     void           SetBoneRefs(skelBone_Base *ref);

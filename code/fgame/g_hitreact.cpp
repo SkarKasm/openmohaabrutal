@@ -47,12 +47,14 @@ typedef struct {
     int   upAt;         // got up then (the get-up runs HR_GETUP_MS from here)
     int   getUpHold;    // held facing getUpYaw until then (the client's get-up turned him)
     float getUpYaw;
+    int   nextSay;      // cries out again no sooner than this
     int   spawnId;      // which actor this slot is for (an entity number is reused)
 } hrState_t;
 
 static hrState_t hrState[MAX_GENTITIES];
 static cvar_t   *g_hitreact;
 static cvar_t   *g_hitreact_debug;
+static cvar_t   *hr_ragdolls, *hr_living, *hr_active; // the cgame's: does it draw the living as ragdolls
 
 #define HR_STEP       18   // a step's height, for moving his body as a man walks
 
@@ -95,6 +97,9 @@ void G_HitReact_Init(void)
 {
     g_hitreact       = gi.Cvar_Get("g_hitreact", "2", CVAR_ARCHIVE);
     g_hitreact_debug = gi.Cvar_Get("g_hitreact_debug", "0", 0);
+    hr_ragdolls      = gi.Cvar_Get("cg_ragdolls", "1", CVAR_ARCHIVE);
+    hr_living        = gi.Cvar_Get("cg_ragdollLiving", "1", CVAR_ARCHIVE);
+    hr_active        = gi.Cvar_Get("cg_ragdollActive", "1", CVAR_ARCHIVE);
     memset(hrState, 0, sizeof(hrState));
 }
 
@@ -178,6 +183,43 @@ static void HR_Stun(Actor *self, hrState_t *s)
     HR_Debug(self, "stunned");
 }
 
+// the client's ragdoll is acting this out (single player: its cvars are ours to read)
+static bool HR_ClientActs(void)
+{
+    return g_gametype->integer == GT_SINGLE_PLAYER && hr_ragdolls && hr_ragdolls->integer && hr_living->integer
+        && hr_active->integer;
+}
+
+/*
+===============
+G_HitReact_Owns
+
+He's stunned, down or getting up as a ragdoll: the stock pain script must not play as well. It
+had him sink to his knees, fall back and lie there on its own clock (moving his game body with
+its animations) under a ragdoll doing something else, and he snapped into it when that was over.
+===============
+*/
+bool G_HitReact_Owns(Actor *self)
+{
+    return HR_ClientActs() && G_HitReact_Holding(self);
+}
+
+// what the stock pain script does besides the animation (anim/pain.scr painglobals)
+static void HR_PainGlobals(Actor *self, hrState_t *s, int location)
+{
+    int now = HR_Now();
+
+    if (location == HITLOC_HEAD || location == HITLOC_HELMET) {
+        self->ProcessEvent(Event("pophelmet"));
+    }
+    if (now >= s->nextSay) {
+        Event say("setsay");
+        s->nextSay = now + 1000 + (int)(G_Random() * 750);
+        say.AddString("pain_generic");
+        self->ProcessEvent(say);
+    }
+}
+
 void G_HitReact_Pain(Actor *self, Event *ev)
 {
     hrState_t *s;
@@ -202,9 +244,30 @@ void G_HitReact_Pain(Actor *self, Event *ev)
     if (self->IsTeamMate(static_cast<Sentient *>(attacker))) {
         return;
     }
+    if (HR_ClientActs()) {
+        HR_PainGlobals(self, s, ev->NumArgs() >= 10 ? ev->GetInteger(10) : HITLOC_GENERAL);
+    }
     if (HR_Blast(mod)) {
         HR_KnockDown(self, s);
         return;
+    }
+    if (HR_ClientActs() && ev->NumArgs() >= 10 && damage * 2 > G_Random() * 100) {
+        // shot in the leg: he goes down, as often as the stock script brought him to his knees
+        switch (ev->GetInteger(10)) {
+        case HITLOC_R_LEG_UPPER:
+        case HITLOC_L_LEG_UPPER:
+        case HITLOC_R_LEG_LOWER:
+        case HITLOC_L_LEG_LOWER:
+        case HITLOC_R_FOOT:
+        case HITLOC_L_FOOT:
+            HR_KnockDown(self, s);
+            if (s->downedAt) {
+                return;
+            }
+            break;
+        default:
+            break;
+        }
     }
     HR_Stun(self, s);
 }
@@ -302,7 +365,8 @@ void G_HitReact_Think(Actor *self)
 Client commands from the cgame's HitReact (cg_hitreact.cpp)
 
 "hrfell <entity>"              stunned and shoved over: knock him down
-"hrdownpos <entity> <x> <y>"   his body staggered or fell to there: move his game body
+"hrdownpos <entity> <x> <y> <z>"  his body staggered, fell or was thrown to there: his game body
+                               goes with it
 "hrstagger <entity>"           the stun is over but he's still reeling: hold him a moment
 "hrgetupyaw <entity> <yaw>"    getting up he faces this way
 
@@ -371,6 +435,57 @@ static void HR_MoveTo(Actor *a, float x, float y, float maxDist)
     a->setOrigin(Vector(tr.endpos));
 }
 
+/*
+===============
+HR_PlaceBody
+
+Off his feet, his game body is wherever the ragdoll's hips are (at), standing on the floor under
+them: over a ledge, down stairs, across the yard from a blast. Not walked there: what is between
+is no matter, the ragdoll went that way. If there's no room for him just there (against a wall),
+the nearest place there is; none, or only on top of the player: he's asked again in a moment.
+===============
+*/
+static void HR_PlaceBody(Actor *a, const Vector& at)
+{
+    static const float round[17][2] = {
+        {0,   0  },
+        {10,  0  }, {-10, 0  }, {0,   10 }, {0,   -10},
+        {10,  10 }, {-10, 10 }, {10,  -10}, {-10, -10},
+        {24,  0  }, {-24, 0  }, {0,   24 }, {0,   -24},
+        {20,  20 }, {-20, 20 }, {20,  -20}, {-20, -20}
+    };
+    // (not other people, alive or dead: he may lie across them)
+    const int mask   = CONTENTS_SOLID | CONTENTS_FENCE | CONTENTS_PLAYERCLIP | CONTENTS_MONSTERCLIP;
+    Entity   *player = G_GetEntity(0);
+
+    for (int i = 0; i < 17; i++) {
+        Vector  from(at[0] + round[i][0], at[1] + round[i][1], at[2] + HR_STEP), to = from;
+        Vector  old = a->origin;
+        trace_t tr;
+
+        to[2] -= 512;
+        tr = G_Trace(from, a->mins, a->maxs, to, a, mask, qfalse, "HR_PlaceBody");
+        if (tr.startsolid || tr.allsolid || tr.fraction >= 1.0f) {
+            continue;
+        }
+        if ((Vector(tr.endpos) - old).length() < 2) {
+            return; // (there already)
+        }
+        if (player && !a->m_bNoPlayerCollision && tr.endpos[0] + a->maxs[0] >= player->absmin[0]
+            && tr.endpos[0] + a->mins[0] <= player->absmax[0] && tr.endpos[1] + a->maxs[1] >= player->absmin[1]
+            && tr.endpos[1] + a->mins[1] <= player->absmax[1] && tr.endpos[2] + a->maxs[2] >= player->absmin[2]
+            && tr.endpos[2] <= player->absmax[2]) {
+            continue; // (the player would be stuck in him)
+        }
+        a->SafeSetOrigin(tr.endpos);
+        if (g_hitreact_debug && g_hitreact_debug->integer) {
+            gi.Printf("hitreact: %d carried %.0f units to %.0f %.0f %.0f\n", a->entnum, (a->origin - old).length(),
+                      a->origin[0], a->origin[1], a->origin[2]);
+        }
+        return;
+    }
+}
+
 qboolean G_HitReact_ClientCommand(gentity_t *ent, const char *cmd)
 {
     hrState_t *s = NULL;
@@ -386,7 +501,10 @@ qboolean G_HitReact_ClientCommand(gentity_t *ent, const char *cmd)
         return qtrue;
     }
     if (!Q_stricmp(cmd, "hrdownpos")) {
-        if ((a = HR_CommandTarget(ent, 4, &s)) != NULL
+        if ((a = HR_CommandTarget(ent, 5, &s)) != NULL && s->downedAt) {
+            // (down, or told to get up but still rolling)
+            HR_PlaceBody(a, Vector(atof(gi.Argv(2)), atof(gi.Argv(3)), atof(gi.Argv(4))));
+        } else if ((a = HR_CommandTarget(ent, 4, &s)) != NULL
             && ((s->downedAt && !s->upAt) || (s->stunUntil && now < s->stunUntil + 1500)
                 || (s->staggerUntil && now < s->staggerUntil + 1500))) {
             HR_MoveTo(a, atof(gi.Argv(2)), atof(gi.Argv(3)), 128);

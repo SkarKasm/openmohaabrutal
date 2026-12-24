@@ -1396,6 +1396,8 @@ void CG_ModelAnim(centity_t *cent, qboolean bDoShaderTime)
         }
 
         if (!bThirdPerson) {
+            // Brutally MoHAA: his own body, as the others see him (drawn below)
+            refEntity_t worldModel = model;
             // first person view
 
             if (!(cg.predicted_player_state.pm_flags & PMF_CAMERA_VIEW)
@@ -1510,6 +1512,13 @@ void CG_ModelAnim(centity_t *cent, qboolean bDoShaderTime)
             model.renderfx &= ~(RF_FIRST_PERSON | RF_THIRD_PERSON);
             // set the first person render flag
             model.renderfx |= RF_FIRST_PERSON;
+
+            if (!(s1->renderfx & RF_DONTDRAW)) {
+                CG_PlayerBody_Add(
+                    cent, &worldModel,
+                    (cent->currentState.eFlags & EF_UNARMED) || cg_drawviewmodel->integer <= 1 ? qtrue : qfalse
+                );
+            }
         }
     }
 

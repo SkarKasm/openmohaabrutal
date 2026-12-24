@@ -826,6 +826,10 @@ Generates and draws a game scene and status information at the given time.
 */
 void CG_DrawActiveFrame(int serverTime, int frameTime, stereoFrame_t stereoView, qboolean demoPlayback)
 {
+    if (stereoView != STEREO_RIGHT) {
+        CG_BrutalGore_FrameTime(0); // (cg_goreSlowLog)
+    }
+
     cg.time         = serverTime;
     cg.frametime    = frameTime;
     cg.demoPlayback = demoPlayback;
@@ -839,6 +843,9 @@ void CG_DrawActiveFrame(int serverTime, int frameTime, stereoFrame_t stereoView,
 
     // set up cg.snap and possibly cg.nextSnap
     CG_ProcessSnapshots();
+    if (stereoView != STEREO_RIGHT) {
+        CG_BrutalGore_FrameTime(2);
+    }
 
     // if we haven't received any snapshots yet, all
     // we can draw is the information screen
@@ -990,6 +997,9 @@ void CG_DrawActiveFrame(int serverTime, int frameTime, stereoFrame_t stereoView,
 
     // Added in OPM
     CG_ProcessPlayerModel();
+    if (stereoView != STEREO_RIGHT) {
+        CG_BrutalGore_FrameTime(3);
+    }
 
     // build the render lists
     if (!cg.hyperspace) {
@@ -997,6 +1007,10 @@ void CG_DrawActiveFrame(int serverTime, int frameTime, stereoFrame_t stereoView,
         CG_AddPacketEntities(); // after calcViewValues, so predicted player state is correct
         CG_BrutalGore_AddFrame();
         CG_AddMarks();
+    }
+
+    if (stereoView != STEREO_RIGHT) {
+        CG_BrutalGore_FrameTime(4);
     }
 
     // finish up the rest of the refdef
@@ -1033,10 +1047,18 @@ void CG_DrawActiveFrame(int serverTime, int frameTime, stereoFrame_t stereoView,
         CG_AddLightShow();
     }
 
+    if (stereoView != STEREO_RIGHT) {
+        CG_BrutalGore_FrameTime(5);
+    }
+
     // actually issue the rendering calls
     CG_DrawActive(stereoView);
 
     if (cg_stats->integer) {
         cgi.Printf("cg.clientFrame:%i\n", cg.clientFrame);
+    }
+
+    if (stereoView != STEREO_RIGHT) {
+        CG_BrutalGore_FrameTime(1);
     }
 }

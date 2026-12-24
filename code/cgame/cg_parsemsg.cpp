@@ -1024,8 +1024,9 @@ void CG_MakeExplosionEffect(const vec3_t vPos, int iType)
     vEnd[2] = vPos[2] - 64.0;
     fRadius = 64.0;
 
-    // Brutally MoHAA: the blast throws the ragdolls and the living bodies near it
-    {
+    // Brutally MoHAA: the blast throws the ragdolls and the living bodies near it (in single player
+    // the server tells of every blast that does damage itself, CGM_BRUTAL_GORE_BLAST)
+    if (cgs.gametype != GT_SINGLE_PLAYER) {
         int kind = 0;
         if (cg_protocol >= protocol_e::PROTOCOL_MOHTA_MIN) {
             kind = iType == CGM_EXPLOSION_EFFECT_2   ? 1
@@ -1036,7 +1037,6 @@ void CG_MakeExplosionEffect(const vec3_t vPos, int iType)
             kind = 1;
         }
         CG_Ragdoll_ExplosionEffect(vPos, kind);
-        CG_BrutalGore_Explosion(vPos, kind);
     }
 
     if ((CG_PointContents(vPos, 0)) & MASK_WATER) {
@@ -1711,6 +1711,9 @@ void CG_ParseCGMessage_ver_15()
         case CGM_BRUTAL_GORE_PATH:
             CG_BrutalGore_ParsePath();
             break;
+        case CGM_BRUTAL_GORE_BLAST:
+            CG_BrutalGore_ParseBlast();
+            break;
         default:
             cgi.Error(ERR_DROP, "CG_ParseCGMessage: Unknown CGM message type");
             break;
@@ -2062,6 +2065,9 @@ void CG_ParseCGMessage_ver_6()
             break;
         case CGM_BRUTAL_GORE_PATH:
             CG_BrutalGore_ParsePath();
+            break;
+        case CGM_BRUTAL_GORE_BLAST:
+            CG_BrutalGore_ParseBlast();
             break;
         default:
             cgi.Error(ERR_DROP, "CG_ParseCGMessage: Unknown CGM message type");

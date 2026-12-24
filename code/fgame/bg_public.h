@@ -749,6 +749,17 @@ movement on the server game.
     // the client keeps: corpses take no hits on the server (they're not solid), so the client
     // finds where the path passes through its ragdolls itself
 #define CGM_BRUTAL_GORE_PATH 61
+    // (the byte after a hit's damage, and after a path's, is the round: BG_CALIBRE_*)
+#define BG_CALIBRE_PISTOL 1 // pistols and submachine guns
+#define BG_CALIBRE_RIFLE  2 // rifles and machine guns
+#define BG_CALIBRE_PELLET 3 // a shotgun's
+#define BG_CALIBRE_HEAVY  4 // a mounted gun's
+    // (added to it in a hit: one of ours who is still alive. He isn't cut open unless he dies)
+#define BG_CALIBRE_SPARED 128
+    // and a blast that does damage (the game's own explosions send the client no effect to know
+    // them by): whom it hurt (short, ENTITYNUM_NONE: the blast itself), where it went off (3 floats),
+    // its radius (float), the damage (short), whether that killed him (byte; 2: one of ours, alive)
+#define CGM_BRUTAL_GORE_BLAST 62
 
     enum cg_message_ver_15_e {
         CGM_NONE,
