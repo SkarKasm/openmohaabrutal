@@ -64,6 +64,7 @@ on every vertex.
 | `cg_goreCell` | 0.6 | voxel size in inches (0.3 to 2) |
 | `cg_goreBloodRuns` | 1 | blood running down bodies |
 | `cg_goreSever` | 1 | parts shot off dead bodies fall off |
+| `cg_goreBlastLimbs` | 0 | 1: a close blast also takes limbs off, beside the shrapnel holes |
 | `cg_goreDebug` | 0 | prints what each shot did |
 
 `goretest [n]` shoots n rifle rounds from your eye into the character you're looking at.

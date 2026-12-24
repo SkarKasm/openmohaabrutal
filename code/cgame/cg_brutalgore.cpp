@@ -54,6 +54,7 @@ any later version.
 #define BG_PUMPS_A_FRAME    6               // wounds pumping at once (the rest seep: a shotgun's eight)
 
 static cvar_t *cg_gore;             // 0: none of this
+static cvar_t *cg_goreBlastLimbs;   // a close blast also takes limbs off (off: shrapnel holes only)
 static cvar_t *cg_goreUnit;         // a model unit in metres (OpenMoHAA's characters: about 0.02)
 static cvar_t *cg_goreCell;         // voxel size, inches
 static cvar_t *cg_goreDebug;
@@ -220,6 +221,7 @@ void CG_BrutalGore_Init(void)
     cg_goreSkeleton      = cgi.Cvar_Get("cg_goreSkeleton", "1", CVAR_ARCHIVE | CVAR_LATCH);
     cg_goreBloodRuns = cgi.Cvar_Get("cg_goreBloodRuns", "1", CVAR_ARCHIVE);
     cg_goreSever     = cgi.Cvar_Get("cg_goreSever", "1", CVAR_ARCHIVE);
+    cg_goreBlastLimbs = cgi.Cvar_Get("cg_goreBlastLimbs", "0", CVAR_ARCHIVE);
 
     CG_BB_Init();
     BG_FreeAll();
@@ -1451,6 +1453,10 @@ static void BG_Blasted(bgEnt_t *e)
         cgi.Printf("brutal gore: %d died %d ms after a blast %.0f away\n", e->entityNum, cg.time - e->blastTime, e->blastDist);
     }
     // (as RealRTCW's: close, or a heavy blast near enough)
+    // (off by default: a limb blown clean off read as less than the shrapnel holes it replaced)
+    if (!cg_goreBlastLimbs->integer) {
+        return;
+    }
     if (e->blastDist < 100 || (e->blastKind >= 2 && e->blastDist < 0.4f * bgBlastRadius[e->blastKind])) {
         BG_Limbs(e, e->blastDist, e->blastOrigin);
     }
@@ -1502,11 +1508,21 @@ void CG_BrutalGore_Explosion(const vec3_t origin, int kind)
             float  cr[24];
             int    cbone[24], nc = BG_Caps(e, ca, cb, cr, cbone);
             if (nc > 0) {
-                // a limb of his, as he stands or lies now
-                int   j = rand() % nc;
-                float t = random();
-                for (int q = 0; q < 3; q++) {
-                    target[q] = ca[j][q] + t * (cb[j][q] - ca[j][q]);
+                // shrapnel: a spray of holes on the side of him that faced the blast. Of a few
+                // points on his limbs as he stands or lies now, the one nearest the blast
+                float best = 1e9f;
+                for (int tries = 0; tries < 4; tries++) {
+                    int    j = rand() % nc;
+                    float  t = random();
+                    vec3_t c;
+                    for (int q = 0; q < 3; q++) {
+                        c[q] = ca[j][q] + t * (cb[j][q] - ca[j][q]) + crandom() * cr[j] * 0.6f;
+                    }
+                    float dd = Distance(c, origin);
+                    if (dd < best) {
+                        best = dd;
+                        VectorCopy(c, target);
+                    }
                 }
             } else {
                 target[0] = e->origin[0] + crandom() * 10;
