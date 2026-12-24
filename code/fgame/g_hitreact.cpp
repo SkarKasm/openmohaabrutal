@@ -48,6 +48,7 @@ typedef struct {
     int   getUpHold;    // held facing getUpYaw until then (the client's get-up turned him)
     float getUpYaw;
     int   nextSay;      // cries out again no sooner than this
+    int   passable;     // down: the player walks through his game body (his ragdoll is on the floor)
     int   spawnId;      // which actor this slot is for (an entity number is reused)
 } hrState_t;
 
@@ -315,6 +316,9 @@ void G_HitReact_Think(Actor *self)
     }
     if (!HR_CanReact(self)) {
         // off, or an actor we leave alone (pain off, scripted, animal...): never held
+        if (s->passable && self->getContents() == CONTENTS_WEAPONCLIP) {
+            self->setContentsSolid();
+        }
         memset(s, 0, sizeof(*s));
         s->spawnId = HR_SpawnId(self);
         self->edict->s.eFlags &= ~(EF_HR_STUNNED | EF_HR_DOWNED);
@@ -340,6 +344,27 @@ void G_HitReact_Think(Actor *self)
         flags |= EF_HR_DOWNED;
     }
     self->edict->s.eFlags = flags;
+
+    // knocked down and lying there, alive: his game body (which follows the ragdoll,
+    // HR_PlaceBody) doesn't stand in the player's way as an invisible man; bullets still find
+    // him (MASK_SHOT has CONTENTS_WEAPONCLIP, the player's MASK_PLAYERSOLID doesn't). Solid
+    // again once he's up and nobody stands inside him.
+    if (s->downedAt && !s->upAt) {
+        if (!s->passable && self->getContents() == CONTENTS_NOBOTCLIP) {
+            self->setContents(CONTENTS_WEAPONCLIP);
+            s->passable = 1;
+            HR_Debug(self, "walk-through while down");
+        }
+    } else if (s->passable) {
+        trace_t tr = G_Trace(self->origin, self->mins, self->maxs, self->origin, self, CONTENTS_BODY, qfalse, "HR passable");
+        if (!tr.startsolid && !tr.allsolid) {
+            if (self->getContents() == CONTENTS_WEAPONCLIP) {
+                self->setContentsSolid();
+            }
+            s->passable = 0;
+            HR_Debug(self, "solid again");
+        }
+    }
 
     if (G_HitReact_Holding(self)) {
         // held where he is, facing the way he was (or the way the get-up turned him)
