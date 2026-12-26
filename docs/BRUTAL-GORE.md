@@ -92,9 +92,11 @@ voxel body too.
 - **Limbs.** Arms, legs and the neck are cut into slices; hits add up per slice (`Gore_WeakLimbs`), and the limb comes off once he is dead.
 - **Blasts.** The server sends `CGM_BRUTAL_GORE_BLAST` (62) from `RadiusDamage` in single player: the blast, then each one it hurt. `Gore_Blast` tears the side facing it, worst on the nearest limb, never bone, and adds splinter wounds; the nearest limb comes off a man it killed; his ragdoll is thrown.
 - **Threads.** Voxel bodies and wounds are worked out on worker threads (`cg_goreThread 0`: in the frame).
-- **The player's body.** `cg_playerbody.cpp`: `cg_playerBody 0` turns it off, `cg_playerBodyBack` is how far behind the eyes it stands.
+- **The player's body.** `cg_playerbody.cpp`: `cg_playerBody 0` turns it off, `cg_playerBodyBehind` (15) is how far behind the eyes its neck is kept.
 
 The server and client messages changed: both sides must be this version.
 - **The skeleton is drawn as the model it is.** The voxels only say what stops a round. `skeleton.obj` is fitted to each man, bent along his own bones, whole inside him; a limb that comes off takes its bones with it. The skull keeps its proportions and is turned the way he faces.
 - **Organs** (`cg_goreOrgans`, needs the skeleton): lungs, heart, liver, stomach, spleen, kidneys, both intestines and the brain, from `models/brutalgore/organs.obj` in `zz_brutalgore.pk3` (made by `misc/brutalgore/organs/make_organs.py`; credits in its `SOURCES.txt`). They go in as the skeleton does. A blast lays them bare; a round leaves a hole in them.
 - `cg_goreSkullOpens` (1): a round that goes through a skull leaves a hole in it, with the brain behind. 0: the skull is always whole.
+- **Movers.** Lifts, doors and the collision models trucks drive about with are in the ragdolls' physics (`cg_physworld.cpp`, `PW_Movers`): bodies lie on them and go with them. A truck that is only a model, with no brush model to collide with, still has nothing to lie on.
+- **In nobody's way.** A dying man's game body stops being solid as he dies, not when the stock death animation ends, and the client no longer takes a box only bullets hit (a soldier lying down) for one that stops the player.

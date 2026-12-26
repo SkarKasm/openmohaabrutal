@@ -71,6 +71,7 @@ struct navSurface_t {
     Container<navIndice_t>  indices;
     Container<navVertice_t> vertices;
     Vector                  bounds[2];
+    int                     brush = -1; // the brush it's a side of (Brutally MoHAA: the cgame makes hulls of them)
 
 public:
     void AddVertice(const navVertice_t& vert);

@@ -1421,7 +1421,9 @@ void CG_Ragdoll_Think(void)
             vec3_t     hips, d;
             HR_PointToHost(rd->hb.p[HR_P_PELVIS], hips);
             VectorSubtract(hips, cent->lerpOrigin, d);
-            if (d[0] * d[0] + d[1] * d[1] > Square(RD_In(5.0f)) || d[2] < -RD_In(8.0f) || d[2] > RD_In(40.0f)) {
+            // (on a truck or a lift he's carried already: told a moment late where he was, he'd slide back)
+            float slack = CG_Physics_OnMover(hips) ? 24.0f : 5.0f;
+            if (d[0] * d[0] + d[1] * d[1] > Square(RD_In(slack)) || d[2] < -RD_In(8.0f) || d[2] > RD_In(40.0f)) {
                 CG_HitReact_HostEvent(rd->entityNum, HR_EV_POSITION, hips);
             }
         }
@@ -1835,6 +1837,46 @@ void CG_Ragdoll_Explosion(const vec3_t origin, float radius, float strength)
             HRP_RagdollWake(rd->hb.phys);
         }
     }
+}
+
+/*
+=================
+CG_Ragdoll_MoverNear
+
+Is a body within this far of a brush model (cg_physworld.cpp)? With wake, any that had come to
+rest there are woken: a lift going up under a corpse takes it along. Without, only bodies in sight
+count.
+=================
+*/
+qboolean CG_Ragdoll_MoverNear(const vec3_t origin, float radius, qboolean wake)
+{
+    qboolean found = qfalse;
+
+    for (int i = 0; i < RD_MAX_RAGDOLLS; i++) {
+        ragdoll_t *rd = &rdPool[i];
+        vec3_t     pelvis;
+
+        if (!rd->inUse || (!wake && cg.time - rd->lastSeen > 100)) {
+            continue;
+        }
+        HR_GetPoint(&rd->hb, HR_P_PELVIS, pelvis);
+        if (Distance(pelvis, origin) > radius + RD_In(40.0f)) {
+            continue;
+        }
+        found = qtrue;
+        if (wake) {
+            rd->hb.settled    = 0;
+            rd->hb.asleep     = 0;
+            rd->hb.stillSteps = 0;
+            if (rd->hb.settleBy < cg.time + 1000) {
+                rd->hb.settleBy = cg.time + 1000;
+            }
+            if (rd->hb.phys) {
+                HRP_RagdollWake(rd->hb.phys);
+            }
+        }
+    }
+    return found;
 }
 
 /*

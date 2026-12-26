@@ -187,7 +187,7 @@ static void HR_Stun(Actor *self, hrState_t *s)
 }
 
 // the client's ragdoll is acting this out (single player: its cvars are ours to read)
-static bool HR_ClientActs(void)
+bool G_HitReact_ClientActs(void)
 {
     return g_gametype->integer == GT_SINGLE_PLAYER && hr_ragdolls && hr_ragdolls->integer && hr_living->integer
         && hr_active->integer;
@@ -204,7 +204,7 @@ its animations) under a ragdoll doing something else, and he snapped into it whe
 */
 bool G_HitReact_Owns(Actor *self)
 {
-    return HR_ClientActs() && G_HitReact_Holding(self);
+    return G_HitReact_ClientActs() && G_HitReact_Holding(self);
 }
 
 // what the stock pain script does besides the animation (anim/pain.scr painglobals)
@@ -247,14 +247,14 @@ void G_HitReact_Pain(Actor *self, Event *ev)
     if (self->IsTeamMate(static_cast<Sentient *>(attacker))) {
         return;
     }
-    if (HR_ClientActs()) {
+    if (G_HitReact_ClientActs()) {
         HR_PainGlobals(self, s, ev->NumArgs() >= 10 ? ev->GetInteger(10) : HITLOC_GENERAL);
     }
     if (HR_Blast(mod)) {
         HR_KnockDown(self, s);
         return;
     }
-    if (HR_ClientActs() && ev->NumArgs() >= 10 && damage * 2 > G_Random() * 100) {
+    if (G_HitReact_ClientActs() && ev->NumArgs() >= 10 && damage * 2 > G_Random() * 100) {
         // shot in the leg: he goes down, as often as the stock script brought him to his knees
         switch (ev->GetInteger(10)) {
         case HITLOC_R_LEG_UPPER:
@@ -272,7 +272,7 @@ void G_HitReact_Pain(Actor *self, Event *ev)
             break;
         }
     }
-    if (HR_ClientActs() && hr_flinch && hr_flinch->integer) {
+    if (G_HitReact_ClientActs() && hr_flinch && hr_flinch->integer) {
         // the client flinches him and eases him back into this: his own pain, not held
         return;
     }

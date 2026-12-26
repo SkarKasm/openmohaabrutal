@@ -69,14 +69,14 @@ def blood_pool(size=64, seed=11):
 
 
 def blood_mist(size=128, seed=23):
-    # a white burst of spray: torn in the middle (noise eats holes in it), thrown out in tapering
-    # streaks with a drop at the end of each, and drops all round it
+    # a white wisp of fine spray: soft all round, uneven, no edge and nothing drawn in it, as
+    # several small ones over each other make the puff (cg_brutalblood.cpp BB_Spray)
     rnd = random.Random(seed)
-    grids = [(n, [[rnd.random() for _ in range(n + 1)] for _ in range(n + 1)]) for n in (5, 11, 23)]
+    grids = [(n, [[rnd.random() for _ in range(n + 1)] for _ in range(n + 1)]) for n in (4, 8, 16)]
 
     def noise(x, y):
         total = 0.0
-        for (n, g), w in zip(grids, (0.5, 0.3, 0.2)):
+        for (n, g), w in zip(grids, (0.5, 0.32, 0.18)):
             fx, fy = x * n, y * n
             i, j = min(int(fx), n - 1), min(int(fy), n - 1)
             fx, fy = fx - i, fy - j
@@ -84,34 +84,14 @@ def blood_mist(size=128, seed=23):
             total += w * ((g[j][i] * (1 - fx) + g[j][i + 1] * fx) * (1 - fy) + (g[j + 1][i] * (1 - fx) + g[j + 1][i + 1] * fx) * fy)
         return total
 
-    streaks, drops = [], []
-    for _ in range(34):
-        a, reach, wide = rnd.uniform(0, 2 * math.pi), rnd.uniform(0.5, 0.93), rnd.uniform(0.022, 0.055)
-        streaks.append((math.cos(a), math.sin(a), reach, wide))
-        drops.append((math.cos(a) * reach, math.sin(a) * reach, wide * rnd.uniform(0.4, 1.0)))
-    for _ in range(70):
-        a, d = rnd.uniform(0, 2 * math.pi), rnd.uniform(0.3, 0.93)
-        drops.append((math.cos(a) * d, math.sin(a) * d, rnd.uniform(0.014, 0.04)))
     px = []
     for y in range(size):
         for x in range(size):
             u = (x + 0.5) / size * 2 - 1
             v = (y + 0.5) / size * 2 - 1
-            r = math.hypot(u, v)
-            body = max(0.0, min(1.0, (noise(u * 0.5 + 0.5, v * 0.5 + 0.5) - 0.18 - 0.55 * r) * 4.5))
-            clear = 1.0 - 0.9 * body
-            for sx, sy, reach, wide in streaks:
-                t = u * sx + v * sy
-                if 0 < t < reach:
-                    off = abs(u * sy - v * sx) / (wide * (1.0 - 0.65 * t / reach))
-                    if off < 1:
-                        clear *= 1.0 - 0.8 * (1.0 - off * off) * (1.0 - 0.95 * t / reach)
-            for sx, sy, sr in drops:
-                d = math.hypot(u - sx, v - sy)
-                if d < sr:
-                    clear *= 1.0 - min(1.0, 1.6 * (1.0 - d / sr))
-            a = (1.0 - clear) * max(0.0, min(1.0, (0.99 - r) / 0.05))
-            px.append((255, 255, 255, int(a * 255)))
+            r = math.hypot(u, v) + 0.9 * (noise(u * 0.5 + 0.5, v * 0.5 + 0.5) - 0.5)
+            t = max(0.0, min(1.0, 1.0 - r / 0.85)) * max(0.0, min(1.0, (0.98 - math.hypot(u, v)) / 0.25))
+            px.append((255, 255, 255, int(t * t * (3 - 2 * t) * 255)))
     return tga(size, size, px)
 
 

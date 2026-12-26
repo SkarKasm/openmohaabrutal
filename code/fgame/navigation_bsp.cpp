@@ -476,10 +476,17 @@ void NavigationBSP::GenerateBrushTriangles(navModel_t& model, const Container<cp
 
     CreateBrushWindings(planes, brush);
 
+    const int first    = model.surfaces.NumObjects() + 1;
+    const int brushNum = first > 1 ? model.surfaces.ObjectAt(first - 1).brush + 1 : 0;
+
     for (i = 0; i < brush.numsides; i++) {
         cbrushside_t& side = brush.sides[i];
 
         GenerateSideTriangles(model, brush, side);
+    }
+
+    for (int k = first; k <= model.surfaces.NumObjects(); k++) {
+        model.surfaces.ObjectAt(k).brush = brushNum;
     }
 }
 

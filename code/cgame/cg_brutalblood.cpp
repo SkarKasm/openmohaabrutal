@@ -65,7 +65,7 @@ enum {
     BB_GLOB,
     BB_STREAM,
     BB_DRIP,
-    BB_PUFF                         // the cloud: a picture of torn mist, swelling and thinning
+    BB_PUFF                         // a wisp of the puff, swelling and thinning
 };
 
 typedef struct {
@@ -163,7 +163,7 @@ static bbDrop_t *BB_New(int kind, const vec3_t pos, const vec3_t vel, float size
         break;
     case BB_PUFF:
         d->drag  = 5.0f;
-        d->alpha = 0.95f;
+        d->alpha = 0.6f; // (several over each other: the puff is thick in the middle)
         break;
     case BB_GLOB:
         d->stretch = 0.025f;
@@ -199,8 +199,8 @@ static void BB_Spread(const vec3_t dir, float spread, vec3_t out)
 =================
 BB_Spray
 
-What is seen of a hit: a burst of blood out of the hole back at whoever fired (the side of him he
-sees), and a bigger one out behind him, with drops thrown through both. In place of the grey dust
+What is seen of a hit: a small red puff out of the hole back at whoever fired (the side of him he
+sees), another out behind him, and a few drops thrown through both. In place of the grey dust
 the game had there (cg_parsemsg.cpp CG_FleshImpact).
 =================
 */
@@ -218,34 +218,34 @@ static void BB_Spray(const vec3_t point, const vec3_t dir, const vec3_t back, in
         return; // (himself: it would only be a red screen)
     }
     // (a shotgun's pellets, a blast's fragments: a cloud each would be a wall of it)
-    n = nth ? 1 : (int)(3 * much + 0.5f);
+    n = nth ? 2 : (int)(6 * much + 0.5f);
     for (i = 0; i < n; i++) {
         bbDrop_t *d;
         BB_Spread(back, 0.45f, v);
-        VectorScale(v, (30 + random() * 90) * scale * BB_U, v);
-        v[2] += 40 * BB_U;
+        VectorScale(v, (12 + random() * 35) * scale * BB_U, v);
+        v[2] += 15 * BB_U;
         VectorMA(point, 1.5f * BB_U, back, at);
-        d = BB_New(BB_PUFF, at, v, (10.0f + random() * 6.0f) * scale, 380 + rand() % 250, entityNum);
+        d = BB_New(BB_PUFF, at, v, (3.0f + random() * 3.0f) * scale, 300 + rand() % 200, entityNum);
         d->stretch = random() * 360;
     }
-    n = nth ? 1 : (int)(4 * much + 0.5f);
+    n = nth ? 2 : (int)(6 * much + 0.5f);
     for (i = 0; i < n; i++) {
         bbDrop_t *d;
         BB_Spread(dir, 0.35f, v);
-        VectorScale(v, (50 + random() * 170) * scale * BB_U, v);
-        v[2] += 40 * BB_U;
+        VectorScale(v, (20 + random() * 60) * scale * BB_U, v);
+        v[2] += 15 * BB_U;
         VectorMA(point, (4 + random() * 8) * BB_U, dir, at);
-        d = BB_New(BB_PUFF, at, v, (13.0f + random() * 9.0f) * scale, 480 + rand() % 350, entityNum);
+        d = BB_New(BB_PUFF, at, v, (4.0f + random() * 3.5f) * scale, 350 + rand() % 250, entityNum);
         d->stretch = random() * 360;
     }
-    // the drops in it, big enough to be seen across a field
-    n = (int)((nth ? 3 : 14) * scale * much);
+    // a few drops in it
+    n = (int)((nth ? 2 : 6) * scale * much);
     for (i = 0; i < n; i++) {
         qboolean front = i % 2 == 0;
         BB_Spread(front ? back : dir, front ? 0.55f : 0.4f, v);
         v[2] += 0.3f;
         VectorScale(v, (90 + random() * 200) * BB_U, v);
-        BB_New(BB_GLOB, point, v, 0.7f + random() * 0.8f, 1300, entityNum);
+        BB_New(BB_GLOB, point, v, 0.4f + random() * 0.5f, 1300, entityNum);
     }
 }
 

@@ -24,13 +24,17 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 //
 // The level is the map's own geometry: brushes, curved patches and LOD terrain, turned into
 // triangles by the same loader the server's navigation mesh is made with (fgame/navigation_bsp*,
-// built into cgame too). Brush models (doors, lifts) aren't in it yet.
+// built into cgame too). Brush models (lifts, doors, the
+// collision models trucks and tanks drive about with) are movers in it, a convex hull a brush,
+// carried along by their entities (PW_Movers).
 
 #include "cg_local.h"
 #include "cg_ragdoll.h"
 #include "../fgame/navigation_bsp.h"
 #include "../script/scriptexception.h"
 #include "../hitreact/hitreact.h"
+
+#include <vector>
 
 /*
 ==============================================================================
@@ -167,6 +171,27 @@ static int   pwSimTime; // physics time simulated up to
 static float pwUnits;   // HR_SetHostSpace's units per inch, as the world was built
 static char  pwMap[MAX_QPATH];
 
+// the map's brush models: each brush's corners, in the model's own space
+typedef std::vector<float>    pwHull_t;
+static std::vector<std::vector<pwHull_t>> pwModels; // *1 is [0]
+
+typedef struct {
+    int    handle; // HRP_CreateMover's
+    int    model;  // the brush model it was made from
+    int    entityNum; // whose it is (-1: spare, for the next one with that model)
+    bool   placed;
+    int    lastSeen;
+    vec3_t origin, angles;     // where the physics has it
+    vec3_t toOrigin, toAngles; // and where it's going this frame
+    bool   moving;
+    int    lastMoved;
+    float  radius;
+} pwMover_t;
+static std::vector<pwMover_t> pwMovers;
+
+#define PW_MOVER_GONE_MS  500    // not in the snapshots this long, with a body in sight beside it: it's gone
+#define PW_MOVER_TELEPORT 160.0f // further than this in one frame: put there, not swept there
+
 static void PW_Print(const char *msg)
 {
     cgi.Printf("%s", msg);
@@ -239,6 +264,191 @@ static int PW_AddModel(const navModel_t& model)
 
 /*
 =================
+PW_KeepModels
+
+The brush models' brushes, for the movers
+=================
+*/
+static void PW_KeepModels(const navMap_t& map)
+{
+    pwModels.clear();
+    pwModels.resize(map.GetNumSubmodels());
+    for (int m = 0; m < map.GetNumSubmodels(); m++) {
+        const navModel_t& model = map.GetSubmodel(m);
+        int               last  = -1;
+
+        for (int s = 1; s <= model.surfaces.NumObjects(); s++) {
+            const navSurface_t& surf = model.surfaces.ObjectAt(s);
+
+            if (surf.brush < 0) {
+                continue;
+            }
+            if (surf.brush != last) {
+                pwModels[m].push_back(pwHull_t());
+                last = surf.brush;
+            }
+            for (int v = 1; v <= surf.vertices.NumObjects(); v++) {
+                const Vector& xyz = surf.vertices.ObjectAt(v).xyz;
+                for (int k = 0; k < 3; k++) {
+                    pwModels[m].back().push_back(xyz[k]);
+                }
+            }
+        }
+    }
+}
+
+// the mover for this entity, made (or a spare of its model taken) the first time
+static pwMover_t *PW_MoverFor(int entityNum, int model)
+{
+    pwMover_t *spare = NULL;
+
+    for (pwMover_t& m : pwMovers) {
+        if (m.entityNum == entityNum) {
+            if (m.model == model) {
+                return &m;
+            }
+            HRP_MoverHide(m.handle);
+            m.entityNum = -1;
+            m.placed    = false;
+        }
+        if (m.entityNum < 0 && m.model == model) {
+            spare = &m;
+        }
+    }
+    if (!spare) {
+        pwMover_t m;
+
+        memset(&m, 0, sizeof(m));
+        m.model  = model;
+        m.handle = HRP_CreateMover();
+        if (m.handle) {
+            for (const pwHull_t& hull : pwModels[model - 1]) {
+                HRP_MoverAddHull(m.handle, hull.data(), (int)hull.size() / 3);
+                for (size_t v = 0; v + 2 < hull.size(); v += 3) {
+                    float len = VectorLength(&hull[v]);
+                    m.radius  = len > m.radius ? len : m.radius;
+                }
+            }
+            if (!HRP_MoverFinish(m.handle)) {
+                m.handle = 0; // (nothing solid in it: remembered, not tried again)
+            }
+        }
+        pwMovers.push_back(m);
+        spare = &pwMovers.back();
+    }
+    spare->entityNum = entityNum;
+    spare->placed    = false;
+    return spare;
+}
+
+/*
+=================
+PW_Movers
+
+Before the physics steps: where each brush model has got to. One out of sight stays where it was
+last seen (a body may be lying on it), unless a body in sight is beside it and it still isn't
+there: broken or taken away
+=================
+*/
+static void PW_Movers(void)
+{
+    if (!cg.snap) {
+        return;
+    }
+    for (int i = 0; i < cg.snap->numEntities; i++) {
+        const int        num  = cg.snap->entities[i].number;
+        centity_t       *cent = &cg_entities[num];
+        const int        model = cent->currentState.modelindex;
+        pwMover_t       *m;
+        vec3_t           d;
+
+        if (!cent->currentValid || cent->currentState.solid != SOLID_BMODEL || model < 1
+            || model > (int)pwModels.size() || pwModels[model - 1].empty()) {
+            continue;
+        }
+        m = PW_MoverFor(num, model);
+        if (!m->handle) {
+            continue;
+        }
+        CG_CalcEntityLerpPositions(cent); // (this frame's: the entities are only added after the physics)
+        VectorCopy(cent->lerpOrigin, m->toOrigin);
+        VectorCopy(cent->lerpAngles, m->toAngles);
+        VectorSubtract(m->toOrigin, m->origin, d);
+        if (!m->placed || VectorLength(d) > PW_MOVER_TELEPORT || cg.time < m->lastSeen
+            || cg.time - m->lastSeen > PW_MOVER_GONE_MS) {
+            vec3_t axis[3];
+
+            AnglesToAxis(m->toAngles, axis);
+            HRP_MoverPlace(m->handle, m->toOrigin, axis[0], 1);
+            VectorCopy(m->toOrigin, m->origin);
+            VectorCopy(m->toAngles, m->angles);
+            m->placed = true;
+        }
+        m->lastSeen = cg.time;
+        m->moving   = false;
+        for (int k = 0; k < 3; k++) {
+            if (fabs(m->toOrigin[k] - m->origin[k]) > 0.01f
+                || fabs(AngleSubtract(m->toAngles[k], m->angles[k])) > 0.01f) {
+                m->moving = true;
+            }
+        }
+        if (m->moving) {
+            m->lastMoved = cg.time;
+            CG_Ragdoll_MoverNear(m->toOrigin, m->radius, qtrue);
+        }
+    }
+    for (pwMover_t& m : pwMovers) {
+        if (m.entityNum < 0 || !m.placed || m.lastSeen == cg.time) {
+            continue;
+        }
+        const centity_t *cent = &cg_entities[m.entityNum];
+        const bool       here = cent->currentValid && cent->currentState.solid != SOLID_BMODEL;
+
+        m.moving = false;
+        if (cg.time < m.lastSeen || here
+            || (cg.time - m.lastSeen > PW_MOVER_GONE_MS && CG_Ragdoll_MoverNear(m.origin, m.radius, qfalse))) {
+            // not solid any more, or not there: what lay on it falls
+            HRP_MoverHide(m.handle);
+            CG_Ragdoll_MoverNear(m.origin, m.radius, qtrue);
+            m.entityNum = -1;
+            m.placed    = false;
+        }
+    }
+}
+
+qboolean CG_Physics_OnMover(const vec3_t point)
+{
+    for (const pwMover_t& m : pwMovers) {
+        if (m.placed && m.lastMoved && cg.time - m.lastMoved < 300 && Distance(m.origin, point) < m.radius + 40) {
+            return qtrue;
+        }
+    }
+    return qfalse;
+}
+
+// one physics step of the movers' way, with so many steps left this frame (this one too)
+static void PW_StepMovers(int left)
+{
+    for (pwMover_t& m : pwMovers) {
+        vec3_t axis[3];
+
+        if (!m.moving || !m.placed) {
+            continue;
+        }
+        for (int k = 0; k < 3; k++) {
+            m.origin[k] += (m.toOrigin[k] - m.origin[k]) / left;
+            m.angles[k] += AngleSubtract(m.toAngles[k], m.angles[k]) / left;
+        }
+        AnglesToAxis(m.angles, axis);
+        HRP_MoverPlace(m.handle, m.origin, axis[0], 0);
+        if (left <= 1) {
+            m.moving = false;
+        }
+    }
+}
+
+/*
+=================
 PW_Build
 =================
 */
@@ -271,6 +481,7 @@ static bool PW_Build(void)
     HRP_BeginWorld();
     tris = PW_AddModel(bsp->navMap.GetWorldMap());
     HRP_EndWorld();
+    PW_KeepModels(bsp->navMap);
 
     delete bsp;
 
@@ -296,6 +507,8 @@ void CG_Physics_Shutdown(void)
             HRP_Shutdown();
         }
     }
+    pwMovers.clear();
+    pwModels.clear();
     pwBuilt  = false;
     pwReady  = false;
     pwMap[0] = 0;
@@ -349,12 +562,15 @@ void CG_Physics_Frame(void)
     stepMs = cg_ragdollRealWeights->integer ? PW_STEP_MS / 2 : PW_STEP_MS;
     budget = cg_ragdollBudget->integer;
     t0     = cgi.Milliseconds();
+    PW_Movers();
     // (the physics gets so many milliseconds a frame, and one step whatever it costs: a slow
     // frame owing more steps made the next slower still)
     while (pwSimTime + stepMs <= cg.time) {
         pwSimTime += stepMs;
         if (steps < PW_MAX_STEPS * PW_STEP_MS / stepMs
             && (!steps || budget <= 0 || cgi.Milliseconds() - t0 < budget)) {
+            int left = (cg.time - pwSimTime) / stepMs + 1, most = PW_MAX_STEPS * PW_STEP_MS / stepMs - steps;
+            PW_StepMovers(left < most ? left : most);
             HRP_Step(stepMs * 0.001f, cg_ragdollGravity->value);
             steps++;
         }
