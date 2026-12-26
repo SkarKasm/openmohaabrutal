@@ -51,7 +51,7 @@ void CG_PlayerBody_Init(void)
     vr_fullBody       = cgi.Cvar_Get("vr_fullBody", "1", CVAR_ARCHIVE);
     vr_bodyEyesAhead  = cgi.Cvar_Get("vr_bodyEyesAhead", "14", CVAR_ARCHIVE); // eyes this far in front of the neck
     vr_bodyEyesAbove  = cgi.Cvar_Get("vr_bodyEyesAbove", "11", CVAR_ARCHIVE); // ... and above it
-    vr_bodyPalm       = cgi.Cvar_Get("vr_bodyPalm", "0", CVAR_ARCHIVE);       // wrist moved back along the hand
+    vr_bodyPalm       = cgi.Cvar_Get("vr_bodyWristBack", "4", CVAR_ARCHIVE);  // the sleeve stops this short of the hand's wrist
     pbTiki            = NULL;
 }
 
@@ -373,6 +373,15 @@ void CG_PlayerBody_AddVR(centity_t *cent, const refEntity_t *worldModel, const v
         VectorSubtract(wrist[side], body.origin, d);
         for (k = 0; k < 3; k++) {
             local[k] = DotProduct(d, body.axis[k]) / scale;
+        }
+        // a little short of the tracked hand's wrist, back towards the shoulder, so the
+        // sleeve's cuff ends behind the hand rather than swallowing it
+        if (pbUpper[side] >= 0 && vr_bodyPalm->value > 0) {
+            vec3_t back;
+            VectorSubtract(pose + pbUpper[side] * 12 + 9, local, back);
+            if (VectorNormalize(back) > 0.1f) {
+                VectorMA(local, vr_bodyPalm->value / scale, back, local);
+            }
         }
         PB_ReachArm(pose, side, local);
     }

@@ -2017,8 +2017,11 @@ void CG_ModelAnim(centity_t *cent, qboolean bDoShaderTime)
                 }
             }
 
-            if (!(s1->eFlags & EF_CLIMBWALL)) {
+            if (!(s1->eFlags & EF_CLIMBWALL) && !CG_VRHandsTracked()) {
                 // when the player is not climbing ladders show the entity
+                // (Brutally MoHAA: in a headset the hands and what they hold are in the world,
+                // drawn in their true depth, so the body's arms and the walls cover them as
+                // they should; drawn over everything they float in front of the arms)
                 model.renderfx |= RF_DEPTHHACK;
             }
 
