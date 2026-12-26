@@ -790,12 +790,8 @@ static void UploadCompressed(
 		int w, h;
 
 		w = (scaled_width + 3) / 4;
-		if (w > 1) {
-			h = (scaled_height + 3) / 4;
-			if (h > 1) {
-				offset += blockSize * w * h;
-			}
-		}
+		h = (scaled_height + 3) / 4;
+		offset += blockSize * w * h;
 
 		scaled_width >>= 1;
 		scaled_height >>= 1;
@@ -806,7 +802,9 @@ static void UploadCompressed(
 
 	*pBytesUsed = 0;
 
-	while (scaled_width || scaled_height) {
+	// only the levels the file has: past them there is no data to read, and a driver reading
+	// there crashes the game (Spearhead's first level did, with a texture of one level)
+	while ((scaled_width || scaled_height) && (i == iStartImage || i < iMipmapsAvailable)) {
 		int w, h;
 
 		if (!scaled_width) scaled_width = 1;
@@ -816,20 +814,25 @@ static void UploadCompressed(
 		w = (scaled_width + 3) / 4;
 		size = blockSize * w * h;
 
-		if (w > 1 && h > 1) {
-			*pBytesUsed += size;
-		}
+		*pBytesUsed += size;
 
 		qglCompressedTexImage2D(GL_TEXTURE_2D, i - iStartImage, glCompressMode, scaled_width, scaled_height, 0, size, offset);
 		GL_CheckErrors();
 
-		if (i < iMipmapsAvailable && w > 1 && h > 1) {
-			offset += size;
-		}
+		offset += size;
 
 		scaled_width >>= 1;
 		scaled_height >>= 1;
 		i++;
+	}
+
+	// a chain that stops short is only complete if GL is told where it ends
+	if (scaled_width || scaled_height) {
+#if defined(GL_TEXTURE_MAX_LEVEL) && !defined(__ANDROID__)
+		qglTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, i - iStartImage - 1);
+#else
+		numMipmaps = 1;
+#endif
 	}
 
 	if (numMipmaps > 1) {
@@ -1536,6 +1539,7 @@ static void LoadDDS(const char* name, byte** pic, int* width, int* height, qbool
 	int numMips = 0;
 	int size;
 	int intSize;
+	int i;
 
 	*pic = NULL;
 	*piMipmapsAvailable = 0;
@@ -1646,14 +1650,39 @@ static void LoadDDS(const char* name, byte** pic, int* width, int* height, qbool
 		numMips = 1;
 	}
 
+	//
+	// Trust the file's length, not its header: count the levels that are really there
+	//
+	size = 0;
+	w = minWidth;
+	h = minHeight;
+	for (i = 0; i < numMips; i++) {
+		int levelSize = ((w + 3) / 4) * ((h + 3) / 4) * intSize * 4;
+
+		if (levelSize > len - (int)(sizeof(signature) + sizeof(ddsHeader)) - size) {
+			break;
+		}
+		size += levelSize;
+
+		if (w == 1 && h == 1) {
+			i++;
+			break;
+		}
+		w = w > 1 ? w >> 1 : 1;
+		h = h > 1 ? h >> 1 : 1;
+	}
+	numMips = i;
+
+	if (!numMips) {
+		ri.Printf(PRINT_WARNING, "LoadDDS: Image %s is cut short\n", name);
+		ri.FS_CloseFile(handle);
+		*glCompressMode = 0;
+		return;
+	}
+
 	*piMipmapsAvailable = numMips;
 	if (*numMipmaps) {
 		*numMipmaps = numMips;
-	}
-
-	size = ddsHeader.pitchOrFirstMipSize;
-	if (*piMipmapsAvailable > 1) {
-		size = intSize * ddsHeader.pitchOrFirstMipSize;
 	}
 
 	*pic = ri.Malloc(size);
