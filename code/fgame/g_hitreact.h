@@ -34,6 +34,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 //
 // Cvars:
 //   g_hitreact        0 off, 1 stun only, 2 stun and knockdown (default 2)
+//   g_headshotKills   1 a round into an enemy's head kills him (0: four times the damage)
+//   cg_itemPhysics    1 what the dead drop is loose in the client's physics
 //   g_hitreact_debug  1 prints each stun, knockdown and get-up
 
 #pragma once
@@ -41,6 +43,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "g_local.h"
 
 class Actor;
+class Entity;
+class Sentient;
 class Event;
 
 void     G_HitReact_Init(void);                  // once per level, before any actor thinks
@@ -48,5 +52,14 @@ void     G_HitReact_Pain(Actor *self, Event *ev); // EV_Pain on an actor, before
 void     G_HitReact_Killed(Actor *self);          // killed: whatever he was doing is over
 void     G_HitReact_Think(Actor *self);           // every AI frame of a living actor
 bool     G_HitReact_Holding(Actor *self);         // stunned, staggering, down or getting up: keep him in pain
+bool     G_HitReact_ClientActs(void);             // single player, with the client's ragdolls on
+bool     G_HitReact_Owns(Actor *self);            // ...and the client's ragdoll acts it out: no stock pain animation
 bool     G_HitReact_Downed(Actor *self);          // on the floor (or getting up)
-qboolean G_HitReact_ClientCommand(gentity_t *ent, const char *cmd); // hrfell, hrdownpos, hrstagger, hrgetupyaw
+qboolean G_HitReact_ClientCommand(gentity_t *ent, const char *cmd); // hrfell, hrdownpos, hrstagger, hrgetupyaw, hrhead, hritem
+
+// a round into an enemy's head kills him, whatever health he has left (g_headshotKills)
+bool     G_HitReact_HeadKills(Sentient *self, Entity *attacker, int mod, int location);
+void     G_HitReact_ShotBy(Sentient *self, Entity *attacker, int mod); // each hit, for hrhead: who shot him
+
+// dropped: the client's physics has it (EF_LOOSE_ITEM, cg_physitem.cpp) if it can
+bool     G_HitReact_LooseItem(Entity *ent);

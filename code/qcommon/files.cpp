@@ -33,6 +33,23 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "qcommon.h"
 #include "unzip.h"
 
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <filesystem>
+#include <string>
+#include <thread>
+#include <vector>
+#ifdef _WIN32
+#   ifndef NOMINMAX
+#      define NOMINMAX
+#   endif
+#   ifndef WIN32_LEAN_AND_MEAN
+#      define WIN32_LEAN_AND_MEAN
+#   endif
+#   include <windows.h>
+#endif
+
 #ifndef _WIN32
 #   include <sys/types.h>
 #   include <sys/stat.h>
@@ -1560,7 +1577,54 @@ Used for streaming data out of either a
 separate file or a ZIP file.
 ===========
 */
+static long FS_FOpenFileRead_Find(const char *filename, fileHandle_t *file, qboolean uniqueFILE, qboolean quiet);
+
+// Brutally MoHAA: how long the game has waited for files since last asked, how many it opened and
+// the one it waited longest for (cg_goreSlowLog tells of it when a frame takes long)
+static double fs_waitMs, fs_waitWorst;
+static int    fs_waitFiles;
+static char   fs_waitName[MAX_QPATH];
+static std::thread::id fs_waitThread;
+
+struct fsWait_t {
+	const char *name;
+	std::chrono::steady_clock::time_point from;
+	fsWait_t( const char *n ) : name( n ), from( std::chrono::steady_clock::now() ) {}
+	~fsWait_t() {
+		if ( std::this_thread::get_id() != fs_waitThread ) {
+			return;
+		}
+		const double ms = std::chrono::duration<double, std::milli>( std::chrono::steady_clock::now() - from ).count();
+		fs_waitMs += ms;
+		if ( ms > fs_waitWorst ) {
+			fs_waitWorst = ms;
+			Q_strncpyz( fs_waitName, name, sizeof( fs_waitName ) );
+		}
+	}
+};
+
+void FS_WaitStats( double *ms, int *files, char *slowest, int size )
+{
+	fs_waitThread = std::this_thread::get_id();
+	*ms = fs_waitMs;
+	*files = fs_waitFiles;
+	Q_strncpyz( slowest, fs_waitName, size );
+	fs_waitMs = fs_waitWorst = 0;
+	fs_waitFiles = 0;
+	fs_waitName[0] = 0;
+}
+
 long FS_FOpenFileRead(const char *filename, fileHandle_t *file, qboolean uniqueFILE, qboolean quiet)
+{
+	fsWait_t wait( filename );
+	const long len = FS_FOpenFileRead_Find( filename, file, uniqueFILE, quiet );
+	if ( file && *file && std::this_thread::get_id() == fs_waitThread ) {
+		fs_waitFiles++;
+	}
+	return len;
+}
+
+static long FS_FOpenFileRead_Find(const char *filename, fileHandle_t *file, qboolean uniqueFILE, qboolean quiet)
 {
 	searchpath_t *search;
 	long len;
@@ -1627,6 +1691,7 @@ size_t FS_Read( void *buffer, size_t len, fileHandle_t f ) {
 		return 0;
 	}
 
+	fsWait_t wait( fsh[f].name );
 	buf = (byte *)buffer;
 	fs_readCount += len;
 
@@ -3577,6 +3642,146 @@ static void FS_InitPathVars( void ) {
 
 /*
 ================
+FS_ReadAhead
+
+Brutally MoHAA: the game reads a sound, a model or a texture the first time it is needed, in the
+middle of a frame. On a hard disk finding one takes 5 to 200 ms, and a kill wants several at once
+(his cry, his fall, his helmet, his rifle): a stutter at each of the first few kills. So the pk3s
+and the loose sounds are read through once, in order, on a thread of their own. Nothing is kept
+here: Windows then has them in memory, and gives them back as soon as anything needs the room.
+Done as the game starts and again after each map is loaded (no work if they are still there).
+fs_readAhead 0: not.
+================
+*/
+class fsReadAhead_t {
+	std::thread       th;
+	std::atomic<bool> quit { false }, busy { false };
+
+	bool Room( void ) const {
+#ifdef _WIN32
+		MEMORYSTATUSEX m;
+		m.dwLength = sizeof( m );
+		return GlobalMemoryStatusEx( &m ) && m.ullAvailPhys > ( 4ull << 30 );
+#else
+		return true;
+#endif
+	}
+	bool File( const char *path, std::vector<char> &buf ) {
+		FILE *f = fopen( path, "rb" );
+		if ( f ) {
+			setvbuf( f, NULL, _IONBF, 0 );
+			while ( !quit && fread( buf.data(), 1, buf.size(), f ) == buf.size() ) {
+			}
+			fclose( f );
+		}
+		return !quit;
+	}
+	void Run( std::vector<std::string> paks, std::vector<std::string> dirs ) {
+		namespace fs = std::filesystem;
+		std::error_code   e;
+		std::vector<char> buf( 1 << 20 );
+#ifdef _WIN32
+		SetThreadPriority( GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL );
+#endif
+		for ( const std::string &p : paks ) {
+			if ( !Room() || !File( p.c_str(), buf ) ) {
+				return;
+			}
+		}
+		for ( const std::string &d : dirs ) {
+			fs::recursive_directory_iterator it( d, fs::directory_options::skip_permission_denied, e ), end;
+			for ( ; !e && it != end; it.increment( e ) ) {
+				std::error_code e2;
+				if ( quit || !Room() ) {
+					return;
+				}
+				if ( it->is_regular_file( e2 ) ) {
+					FILE *f;
+#ifdef _WIN32
+					f = _wfopen( it->path().c_str(), L"rb" );
+#else
+					f = fopen( it->path().c_str(), "rb" );
+#endif
+					if ( f ) {
+						while ( !quit && fread( buf.data(), 1, buf.size(), f ) == buf.size() ) {
+						}
+						fclose( f );
+					}
+				}
+			}
+		}
+	}
+public:
+	~fsReadAhead_t() {
+		quit = true;
+		if ( th.joinable() ) {
+			th.join();
+		}
+	}
+	void Start( std::vector<std::string> paks, std::vector<std::string> dirs ) {
+		if ( busy ) {
+			return;
+		}
+		if ( th.joinable() ) {
+			th.join();
+		}
+		busy = true;
+		try {
+			th = std::thread( [this, paks, dirs] {
+				try {
+					Run( paks, dirs );
+				} catch ( ... ) {   // (it is only to save time: a file it can't read is no matter)
+				}
+				busy = false;
+			} );
+		} catch ( ... ) {
+			busy = false;
+		}
+	}
+};
+static fsReadAhead_t fs_ahead;
+
+void FS_ReadAhead( void )
+{
+#if !defined( DEDICATED )
+	std::vector<std::string> paks, dirs;
+	searchpath_t *search;
+
+	// (a headset's flash finds a file at once, and has no memory to spare for all of them)
+#ifdef __ANDROID__
+	const char *normally = "0";
+#else
+	const char *normally = "1";
+#endif
+	if ( !Cvar_Get( "fs_readAhead", normally, CVAR_ARCHIVE )->integer ) {
+		return;
+	}
+	for ( search = fs_searchpaths; search; search = search->next ) {
+		if ( search->pack ) {
+			paks.push_back( search->pack->pakFilename );
+		} else if ( search->dir ) {
+			dirs.push_back( std::string( search->dir->fullpath ) + "/sound" );
+		}
+	}
+	// the small ones first: the sounds and the models are in those, the big ones are textures
+	{
+		std::vector<std::pair<long long, std::string>> by;
+		for ( const std::string &p : paks ) {
+			std::error_code e;
+			const auto size = std::filesystem::file_size( p, e );
+			by.push_back( { e ? 0 : (long long)size, p } );
+		}
+		std::sort( by.begin(), by.end() );
+		for ( size_t i = 0; i < by.size(); i++ ) {
+			paks[i] = by[i].second;
+		}
+	}
+	fs_ahead.Start( paks, dirs );
+#endif
+}
+
+/*
+================
 FS_Startup
 ================
 */
@@ -3692,6 +3897,7 @@ static void FS_Startup(const char* gameName)
 	Com_Printf( "%d files in pk3 files\n", fs_packFiles );
 
 	SaveRegistryInfo( qtrue, "basepath", fs_basepath->string, 128 );
+	FS_ReadAhead();
 }
 
 #ifndef STANDALONE

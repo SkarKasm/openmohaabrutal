@@ -5234,6 +5234,12 @@ void Actor::DispatchEventKilled(Event *ev, bool bPlayDeathAnim)
         // Brutally MoHAA: tells the client he died here, so it can take over his body as a
         // ragdoll (scripted corpses, killed without a death animation, keep their pose)
         edict->s.eFlags |= EF_DEAD;
+        if (G_HitReact_ClientActs()) {
+            // and his game body is in nobody's way from now on: it stands where he was shot till the
+            // stock death animation is over, while the ragdoll is lying somewhere else
+            m_bNoPlayerCollision = false;
+            setSolidType(SOLID_NOT);
+        }
     }
 
     SetEnemy(NULL, false);
@@ -11914,7 +11920,8 @@ void Actor::BecomeCorpse(void)
     setSolidType(SOLID_NOT);
 
     CheckGround();
-    if (groundentity) {
+    if (groundentity && (groundentity->entity == world || groundentity->entity->getMoveType() != MOVETYPE_PUSH)) {
+        // (on a truck or a lift he stays loose, and goes where it goes)
         setMoveType(MOVETYPE_NONE);
     } else {
         // enable physics if on air

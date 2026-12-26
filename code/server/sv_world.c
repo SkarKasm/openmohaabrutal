@@ -233,7 +233,9 @@ void SV_LinkEntity( gentity_t *gEnt ) {
 		gEnt->s.solid = 0;
 		break;
 	case SOLID_BBOX:
-		if( !gEnt->r.contents || ( gEnt->r.contents == CONTENTS_SHOOTONLY ) )
+		// (CONTENTS_WEAPONCLIP alone: only bullets hit it. The client takes any box for one that
+		// blocks: a soldier lying down, whom the server lets the player through, stopped him there)
+		if( !( gEnt->r.contents & ~( CONTENTS_SHOOTONLY | CONTENTS_WEAPONCLIP ) ) )
 		{
 			gEnt->s.solid = 0;
 		}

@@ -138,6 +138,8 @@ functions exported to the main executable
         long (*FS_ReadFile)(const char *name, void **buf, qboolean quiet);
         void (*FS_FreeFile)(void *buf);
         int (*FS_WriteFile)(const char *qpath, const void *buffer, int size);
+        // Brutally MoHAA: the time spent waiting for files since last asked (cg_goreSlowLog)
+        void (*FS_WaitStats)(double *ms, int *files, char *slowest, int size);
         void (*FS_WriteTextFile)(const char *qpath, const void *buffer, int size);
         char** (*FS_ListFilteredFiles)(const char* path, const char* extension, const char* filter, qboolean wantSubs, int* numfiles, qboolean allowNonPureFilesOnDisk);
         void (*FS_FreeFileList)(char **list);
@@ -501,6 +503,7 @@ functions exported to the main executable
         struct skelHeaderGame_s *(*Gore_GetSkel)(int meshHandle);
         int (*Gore_GetLocalChannel)(dtiki_t *tiki, int channel);
         int (*Gore_GetPose)(refEntity_t *model, float *bones, int maxBones);
+        const char *(*Gore_GetSkelPath)(int meshHandle); // the file a mesh was loaded from
 
     } clientGameImport_t;
 

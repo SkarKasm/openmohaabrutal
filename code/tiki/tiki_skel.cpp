@@ -951,6 +951,11 @@ skelHeaderGame_t *TIKI_GetSkel(int index)
     return skelcache[index].skel;
 }
 
+const char *TIKI_GetSkelPath(int index)
+{
+    return index >= 0 && index < TIKI_MAX_SKELCACHE ? skelcache[index].path : "";
+}
+
 /*
 ===============
 TIKI_GetSkelCache

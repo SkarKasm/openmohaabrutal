@@ -34,9 +34,12 @@ the Free Software Foundation, either version 3 of the License, or
 #define GORE_DRAW_NONE      0
 #define GORE_DRAW_SKIN      1               // the skin with the holes left out
 #define GORE_DRAW_FLESH     2               // only the wound walls (and the blood runs on them)
+#define GORE_DRAW_SOAK      3               // only the blood soaked into the cloth round them (it darkens what is there)
 
 #define VRG_MAX_SURFS       64              // surfaces of all of a model's meshes (OpenMoHAA: a TIKI can hold several SKD meshes)
 #define VRG_SUB_FLOATS      10              // a sub triangle: its triangle, then 3 corners x 3 weights
+
+#define VRG_SUBVERT_FLOATS  4               // a corner: its triangle, then its 3 weights
 
 typedef struct {
 	int         numVerts, numTriangles;     // must match the surface drawn, else it's drawn whole
@@ -44,6 +47,9 @@ typedef struct {
 	const int   *keep;                      // triangles drawn whole
 	int         numSub;
 	const float *sub;                       // VRG_SUB_FLOATS each
+	int         numSubVerts;                // the same, corners shared: what is drawn
+	const float *subVerts;                  // VRG_SUBVERT_FLOATS each
+	const int   *subIndexes;                // 3 a sub triangle
 } vrGoreSurf_t;
 
 typedef struct vrGoreDraw_s {
@@ -56,6 +62,12 @@ typedef struct vrGoreDraw_s {
 	const float     *fleshNormal;           // 3 each
 	const unsigned char *fleshRGBA;         // 4 each
 	const int       *fleshIndexes;
+
+	// the soaked cloth, posed likewise: colours to multiply the skin by
+	int             numSoakVerts, numSoakIndexes;
+	const float     *soakXyz, *soakNormal;
+	const unsigned char *soakRGBA;
+	const int       *soakIndexes;
 } vrGoreDraw_t;
 
 #endif

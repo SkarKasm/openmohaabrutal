@@ -318,6 +318,26 @@ void skeletor_c::SetRagdollPose(const float *bones, int numBones)
         m_ragdollBones[i] = m_bone[i]->GetTransform(&m_frameList);
     }
 
+    // The helper bones (hips, knees, shoulders, elbows, ankles) bend the cloth there: each works
+    // itself out from the bones it sits between. The physics only carries them along with their
+    // parent, as they were when he died, so the hips and knees of a body lying bent were pulled
+    // out of shape. From the ragdoll's own bones, then, the way the animations have it.
+    for (i = 0; i < numChannels; i++) {
+        if (m_bone[i]->IsFollower()) {
+            m_bone[i]->m_isDirty = true;
+        } else {
+            m_bone[i]->SetTransform(m_ragdollBones[i]);
+        }
+    }
+    for (i = 0; i < numBones; i++) {
+        if (m_bone[i]->IsFollower()) {
+            m_ragdollBones[i] = m_bone[i]->GetTransform(&m_frameList);
+        }
+    }
+    for (i = 0; i < numChannels; i++) {
+        m_bone[i]->m_isDirty = true;
+    }
+
     // bounds and radius from where the bones are now: the body lies far from where its
     // animation would have it, and culled by the animation's bounds it vanished
     m_ragdollBounds[0].set(99999, 99999, 99999);

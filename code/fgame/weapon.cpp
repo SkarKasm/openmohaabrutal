@@ -40,6 +40,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "vehicleturret.h"
 #include "debuglines.h"
 #include "g_spawn.h"
+#include "g_hitreact.h"
 
 Event EV_Weapon_Shoot("shoot", EV_DEFAULT, "S", "mode", "Shoot the weapon", EV_NORMAL);
 Event EV_Weapon_DoneRaising(
@@ -2309,7 +2310,14 @@ qboolean Weapon::Drop(void)
         PostEvent(EV_Remove, g_droppeditemlife->value);
     }
 
-    PostEvent(EV_Weapon_FallingAngleAdjust, level.frametime);
+    if (G_HitReact_LooseItem(this)) {
+        // out of a dead man's hands it just falls (the client has it leave them as they moved)
+        if (!last_owner || !last_owner->isClient()) {
+            velocity *= 0.3f;
+        }
+    } else {
+        PostEvent(EV_Weapon_FallingAngleAdjust, level.frametime);
+    }
     return true;
 }
 
@@ -2790,6 +2798,19 @@ void Weapon::PickupWeapon(Event *ev)
     if ((g_gametype->integer || g_realismmode->integer) && other->IsSubclassOfPlayer()
         && (weapon_class & WEAPON_CLASS_GRENADE) && !hasweapon && hasclass) {
         hasclass = false;
+    }
+
+    if (!hasweapon && hasclass && !g_gametype->integer && other->IsSubclassOfPlayer()) {
+        // Brutally MoHAA, single player: another weapon of a type he already carries (a second
+        // rifle, a second SMG) is taken too, not just its ammo; pressing that type's key again
+        // goes from one to the next (Sentient::EventUseWeaponClass). g_weaponSlots 0: as the game had it
+        static cvar_t *g_weaponSlots;
+        if (!g_weaponSlots) {
+            g_weaponSlots = gi.Cvar_Get("g_weaponSlots", "1", CVAR_ARCHIVE);
+        }
+        if (g_weaponSlots->integer && !(weapon_class & (WEAPON_CLASS_GRENADE | WEAPON_CLASS_ANY_ITEM))) {
+            hasclass = false;
+        }
     }
 
     if (!hasweapon && !hasclass) {

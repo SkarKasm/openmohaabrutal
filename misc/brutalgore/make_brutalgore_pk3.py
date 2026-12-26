@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# make_brutalgore_pk3.py -- builds zz_brutalgore.pk3 (the shaders and the one texture Brutal gore
-# needs) into the folder given, default the current one. The texture is drawn here, so the pk3
+# make_brutalgore_pk3.py -- builds zz_brutalgore.pk3 (the shaders and the few textures Brutal gore
+# needs) into the folder given, default the current one. The textures are drawn here, so the pk3
 # holds no game art:
 #   python3 misc/brutalgore/make_brutalgore_pk3.py <output folder>
 # It goes in the game's main folder beside the game's own pak files.
@@ -68,6 +68,33 @@ def blood_pool(size=64, seed=11):
     return tga(size, size, px)
 
 
+def blood_mist(size=128, seed=23):
+    # a white wisp of fine spray: soft all round, uneven, no edge and nothing drawn in it, as
+    # several small ones over each other make the puff (cg_brutalblood.cpp BB_Spray)
+    rnd = random.Random(seed)
+    grids = [(n, [[rnd.random() for _ in range(n + 1)] for _ in range(n + 1)]) for n in (4, 8, 16)]
+
+    def noise(x, y):
+        total = 0.0
+        for (n, g), w in zip(grids, (0.5, 0.32, 0.18)):
+            fx, fy = x * n, y * n
+            i, j = min(int(fx), n - 1), min(int(fy), n - 1)
+            fx, fy = fx - i, fy - j
+            fx, fy = fx * fx * (3 - 2 * fx), fy * fy * (3 - 2 * fy)
+            total += w * ((g[j][i] * (1 - fx) + g[j][i + 1] * fx) * (1 - fy) + (g[j + 1][i] * (1 - fx) + g[j + 1][i + 1] * fx) * fy)
+        return total
+
+    px = []
+    for y in range(size):
+        for x in range(size):
+            u = (x + 0.5) / size * 2 - 1
+            v = (y + 0.5) / size * 2 - 1
+            r = math.hypot(u, v) + 0.9 * (noise(u * 0.5 + 0.5, v * 0.5 + 0.5) - 0.5)
+            t = max(0.0, min(1.0, 1.0 - r / 0.85)) * max(0.0, min(1.0, (0.98 - math.hypot(u, v)) / 0.25))
+            px.append((255, 255, 255, int(t * t * (3 - 2 * t) * 255)))
+    return tga(size, size, px)
+
+
 def main():
     out = sys.argv[1] if len(sys.argv) > 1 else '.'
     os.makedirs(out, exist_ok=True)
@@ -77,6 +104,10 @@ def main():
             z.writestr('scripts/brutalgore.shader', f.read())
         z.writestr('textures/brutalgore/blooddrop.tga', blood_drop())
         z.writestr('textures/brutalgore/bloodpool.tga', blood_pool())
+        z.writestr('textures/brutalgore/bloodmist.tga', blood_mist())
+        for name in ('organs.obj', 'SOURCES.txt'):      # what is inside the bodies (organs/make_organs.py)
+            with open(os.path.join(HERE, 'organs', name), 'rb') as f:
+                z.writestr('models/brutalgore/' + name, f.read())
     print(path)
 
 

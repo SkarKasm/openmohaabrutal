@@ -150,6 +150,7 @@ void        HRP_RagdollSetPose( int rd, const float *pos, const float *axis );  
 void        HRP_RagdollAddVelocity( int rd, int part, const float *vel );     // part -1: all of it
 void        HRP_RagdollAddVelocityAt( int rd, int part, const float *vel, const float *point );
 int         HRP_RagdollAwake( int rd );
+void        HRP_RagdollLoose( int rd, float friction, float restitution, float angularDamping, const float *spin );   // a thing, not a body (spin: radians/s)
 void        HRP_RagdollSleep( int rd );
 void        HRP_RagdollWake( int rd );
 void        HRP_RagdollGrab( int rd, int part, const float *point );  // held at point by a hand
@@ -375,6 +376,10 @@ void        HR_Stun( hrBody_t *b );                 // shot and stunned (uses th
 void        HR_KnockDown( hrBody_t *b );            // knocked down
 void        HR_Rehit( hrBody_t *b );                // shot again while stunned
 void        HR_Killed( hrBody_t *b );               // killed while alive in physics (stunned, down, getting up)
+// killed, and the host acts out his death animation through the joints (HRP_RagdollDrive,
+// local space only) while their stiffness fades: none of the library's own death behaviour, no
+// balance help, nothing holding the pelvis up. Also for a body killed while alive in physics.
+void        HR_DieAnimated( hrBody_t *b );
 // staggering, he fights back: holds his gun on point (host space; NULL: stops, his arms go back
 // to clutching and balancing), and each shot he fires kicks it back and up (HR_Recoil)
 void        HR_Aim( hrBody_t *b, const float *point );

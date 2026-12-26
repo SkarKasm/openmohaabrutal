@@ -46,6 +46,7 @@ extern "C" {
     void     CG_Physics_Shutdown(void);  // map change, cgame shutdown
     qboolean CG_Physics_Ready(void);     // the world is built and Jolt is running
     float    CG_Physics_UnitsPerInch(void);
+    qboolean CG_Physics_OnMover(const vec3_t point); // on or by a truck or a lift on the move
 
     //
     // cg_ragdoll.cpp
@@ -71,11 +72,28 @@ extern "C" {
     // An explosion throws every ragdoll within radius (strength: the speed at its centre)
     void CG_Ragdoll_Explosion(const vec3_t origin, float radius, float strength);
 
+    // a body within radius of a brush model (wake: those at rest there are woken; else in sight only)
+    qboolean CG_Ragdoll_MoverNear(const vec3_t origin, float radius, qboolean wake);
+
     // Brutally MoHAA: a bullet the server told of (CGM_BRUTAL_GORE_HIT), its push by its damage
     void CG_Ragdoll_BulletHit(int entityNum, const vec3_t point, const vec3_t dir, int damage);
 
     // Brutally MoHAA: a server explosion effect (kind 0 grenade, 1 rocket, 2 heavy shell, 3 tank)
     void CG_Ragdoll_ExplosionEffect(const vec3_t origin, int kind);
+
+    // Brutally MoHAA: a blast the server says hurt or killed him: kept until his body is a ragdoll's
+    // (he is hurt first and falls after), then he is thrown by it. radius in game units, speed in inches/s.
+    void CG_Ragdoll_Blasted(int entityNum, const vec3_t origin, float radius, float speed);
+
+    //
+    // cg_physitem.cpp: what the dead drop, as loose things in the same world
+    //
+    void     CG_PhysItem_Attached(centity_t *cent, const refEntity_t *model); // drawn in someone's hands: where
+    void     CG_PhysItem_Apply(centity_t *cent, refEntity_t *model);          // dropped: drawn where the physics has it
+    void     CG_PhysItem_Frame(void);                                         // after the steps: the server told where
+    void     CG_PhysItem_FreeAll(void);
+    void     CG_PhysItem_Explosion(const vec3_t origin, float radius, float strength);
+    qboolean CG_PhysItem_MoverNear(const vec3_t origin, float radius, qboolean wake);
 
     // where the killer was, for the fall away from him (otherwise away from the local player)
     void CG_Ragdoll_SetKiller(int entityNum, const vec3_t killerOrigin);

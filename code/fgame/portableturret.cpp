@@ -180,6 +180,7 @@ qboolean CarryableTurret::Drop(void)
     qboolean result = Weapon::Drop();
     if (result) {
         spawnflags &= ~SPAWNFLAG_NOPC;
+        edict->s.eFlags &= ~EF_LOOSE_ITEM; // (it's set up where it is put)
         CancelEventsOfType(EV_Remove);
     }
 

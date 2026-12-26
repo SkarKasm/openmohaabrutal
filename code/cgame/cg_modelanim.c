@@ -1667,6 +1667,7 @@ void CG_ModelAnim(centity_t *cent, qboolean bDoShaderTime)
 
     // Brutally MoHAA: the dead are ragdolls (their bones are the physics', not the animation's)
     CG_Ragdoll_Apply(cent, &model);
+    CG_PhysItem_Apply(cent, &model); // (and what they dropped, loose things)
 
     if (cent->currentState.parent != ENTITYNUM_NONE) {
         int          iTagNum;
@@ -1750,6 +1751,8 @@ void CG_ModelAnim(centity_t *cent, qboolean bDoShaderTime)
                 cent->tikiLoopSoundFlags
             );
         }
+
+        CG_PhysItem_Attached(cent, &model);
 
         // set the attached model to have the same render FX
         model.renderfx &= ~(RF_THIRD_PERSON | RF_THIRD_PERSON | RF_DEPTHHACK);
@@ -1879,6 +1882,8 @@ void CG_ModelAnim(centity_t *cent, qboolean bDoShaderTime)
         }
 
         if (!bThirdPerson) {
+            // Brutally MoHAA: his own body, as the others see him (drawn below)
+            refEntity_t worldModel = model;
             // first person view
 
             if (!(cg.predicted_player_state.pm_flags & PMF_CAMERA_VIEW)
@@ -2073,6 +2078,15 @@ void CG_ModelAnim(centity_t *cent, qboolean bDoShaderTime)
             model.renderfx &= ~(RF_FIRST_PERSON | RF_THIRD_PERSON);
             // set the first person render flag
             model.renderfx |= RF_FIRST_PERSON;
+
+            if (!(s1->renderfx & RF_DONTDRAW)) {
+                CG_PlayerBody_Add(
+                    cent, &worldModel,
+                    // (in VR his hands are where the controllers are: the body's own arms would be a second pair)
+                    !bVRHandTracked && ((cent->currentState.eFlags & EF_UNARMED) || cg_drawviewmodel->integer <= 1)
+                        ? qtrue : qfalse
+                );
+            }
         }
     }
 

@@ -33,6 +33,7 @@ extern "C" {
     qboolean          TIKI_LoadSKB(const char *path, skelcache_t *cache);
     qboolean          TIKI_LoadSKD(const char *path, skelcache_t *cache);
     skelHeaderGame_t *TIKI_GetSkel(int index);
+    const char       *TIKI_GetSkelPath(int index);
     int               TIKI_GetSkelCache(skelHeaderGame_t *pSkel);
     void              TIKI_FreeSkel(int index);
     void              TIKI_FreeSkelCache(skelcache_t *cache);

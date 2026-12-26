@@ -748,6 +748,7 @@ void CL_InitCGameDLL( clientGameImport_t *cgi, clientGameExport_t **cge ) {
 	cgi->FS_ReadFile					= FS_ReadFileEx;
 	cgi->FS_FreeFile					= FS_FreeFile;
 	cgi->FS_WriteFile					= FS_WriteFile;
+	cgi->FS_WaitStats					= FS_WaitStats;
 	cgi->FS_WriteTextFile				= FS_WriteTextFile;
     cgi->FS_FOpenFileWrite              = FS_FOpenFileWrite_HomeData;
     cgi->FS_Write                       = FS_Write;
@@ -948,6 +949,7 @@ void CL_InitCGameDLL( clientGameImport_t *cgi, clientGameExport_t **cge ) {
 	cgi->Gore_GetSkel				= TIKI_GetSkel;
 	cgi->Gore_GetLocalChannel		= CL_RefTIKI_GetLocalChannel;
 	cgi->Gore_GetPose				= CL_Gore_GetPose;
+	cgi->Gore_GetSkelPath			= TIKI_GetSkelPath;
 	// FIXME
 	//cgi->pUnknownVar				= NULL;
 

@@ -40,6 +40,19 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 //   cg_ragdollDebug        1: a line for each body made and freed, 2: and HitReact's own
 //   cg_ragdollLiving       1: the living are knocked about too (stunned, knocked down, getting
 //                          up), when the server says so (fgame g_hitreact.cpp, cg_hitreact.c)
+//   cg_ragdollDeathAnim    1: a shot death is a ragdoll death shaped by one of MoHAA's own death
+//                          animations: picked by where he was hit and where from (anim/killed.scr's
+//                          choice), sampled on a skeleton of its own (never shown) and fed to the
+//                          joints in local space only; held till the animation has him going down
+//                          (cg_deathanims.h, measured with rd_deathanims), then fading to limp by
+//                          cg_ragdollDeathTime, faster once he's off balance. 0: HitReact's own deaths
+//   cg_ragdollDeathTime    seconds till he's limp (1.8)
+//   cg_ragdollDeathStiff   how firmly the joints follow the animation (0.55: the bullet and gravity
+//                          still own the body; 1: the animation as made)
+//   cg_ragdollFlinchHits   1: a shot that doesn't kill or knock him down is a flinch: 0.3 s of
+//                          stiff ragdoll chasing his animation, then eased back into it
+//                          (0, the default: HitReact's ragdoll stun, the server holding him)
+//   rd_deathanims [tiki] [extra]  prints how every death animation moves his body (DEATHANIM lines)
 //   (the world, gravity, units and stepping are cg_physworld.cpp's)
 
 #include "cg_local.h"
@@ -131,6 +144,27 @@ typedef struct {
     vec3_t        bone0Pos[RD_MAX_BONES];
     vec3_t        boneAxis[RD_MAX_BONES][3];  // world, now
     vec3_t        bonePos[RD_MAX_BONES];
+
+    // the death animation acting through the joints (cg_ragdollDeathAnim)
+    bool  animDeath;
+    int   animStart;
+    float animTime;                       // seconds it drives him
+    int   collapseAt;                     // off balance then: legs and spine give way (0: not yet)
+    float collapseFrom;                   // their stiffness at that moment
+    bool  haveTarget;
+    float target[HRP_MAX_PARTS * 9];      // per part: where the animation has it (library space)
+    int   deathAnim;                      // the death animation picked for him (-1: none), sampled apart
+    float deathLen;                       // its length, seconds
+    float deathHold;                      // seconds his joints hold their stiffness (till he's going down)
+    float deathFallYaw;                   // which way the animation lays him (degrees from his front)
+    float deathHipZ;                      // his hips above his feet as he died
+    bool  deathNudged;                    // tipped the animation's way once, if he stuck half down
+    const char *deathName;
+    float       facingYaw;                // which way he faced (degrees), for where a shot came from
+
+    // a flinch (cg_ragdollFlinchHits): alive, a moment in the physics
+    bool flinch;
+    int  flinchStart;
 } ragdoll_t;
 
 typedef struct {
@@ -152,6 +186,15 @@ typedef struct {
 static ragdoll_t   rdPool[RD_MAX_RAGDOLLS];
 static rdPending_t rdPending[RD_PENDING];
 static int         rdNextPending;
+
+// the last blast that hurt each one
+typedef struct {
+    int    time;
+    vec3_t origin;
+    float  radius, speed;
+} rdBlast_t;
+static rdBlast_t   rdBlasts[MAX_GENTITIES];
+#define RD_BLAST_MS 1000
 static rdTrack_t   rdTrack[MAX_GENTITIES];
 static float       rdBones[RD_MAX_BONES * 12]; // scratch: the engine's bones, and ours for it
 
@@ -168,6 +211,10 @@ static cvar_t *cg_ragdollDebug;
 static cvar_t *cg_ragdollGravityRD;
 static cvar_t *cg_ragdollRealWeightsRD;
 static cvar_t *cg_ragdollLiving;
+static cvar_t *cg_ragdollDeathAnim;
+static cvar_t *cg_ragdollDeathTime;
+static cvar_t *cg_ragdollDeathStiff;
+static cvar_t *cg_ragdollFlinch;
 
 /*
 ==============================================================================
@@ -229,6 +276,10 @@ static void RD_Cvars(void)
     cg_ragdollGravityRD     = cgi.Cvar_Get("cg_ragdollGravity", "500", CVAR_ARCHIVE);
     cg_ragdollRealWeightsRD = cgi.Cvar_Get("cg_ragdollRealWeights", "1", CVAR_ARCHIVE);
     cg_ragdollLiving        = cgi.Cvar_Get("cg_ragdollLiving", "1", CVAR_ARCHIVE);
+    cg_ragdollDeathAnim     = cgi.Cvar_Get("cg_ragdollDeathAnim", "1", CVAR_ARCHIVE);
+    cg_ragdollDeathTime     = cgi.Cvar_Get("cg_ragdollDeathTime", "1.8", CVAR_ARCHIVE);
+    cg_ragdollDeathStiff    = cgi.Cvar_Get("cg_ragdollDeathStiff", "0.55", CVAR_ARCHIVE);
+    cg_ragdollFlinch        = cgi.Cvar_Get("cg_ragdollFlinchHits", "0", CVAR_ARCHIVE);
 }
 
 static void RD_HostPrint(const char *msg)
@@ -338,6 +389,494 @@ static void RD_MarkNotHuman(dtiki_t *tiki)
 
 /*
 =================
+Animation-driven deaths (cg_ragdollDeathAnim)
+
+MoHAA's directional death animations go on playing on the server (a headshot slump, a chest
+stagger, a spin). The ragdoll starts from his pose and velocity at that moment, and each frame
+its joints chase that animation's pose, parent to child only: nothing in world space holds him
+up or turns him upright, so gravity, the bullet and walls move him while he acts it out. The
+joints soften from full at the start to almost nothing over cg_ragdollDeathTime; once his weight
+is past his feet, or his hips lean more than 35 degrees, the legs and spine lose most of what's
+left within 0.15 s and he goes down.
+=================
+*/
+#define RD_DEATH_FLOOR    0.05f   // the stiffness it fades to before he's let go
+#define RD_COLLAPSE_MS    150     // off balance: legs and spine this long to lose 80% of it
+#define RD_COLLAPSE_TILT  35.0f   // degrees from upright
+#define RD_FLINCH_MS      300     // a flinch: this long chasing his animation, stiff...
+#define RD_FLINCH_BLEND   200     // ...then eased back into it
+#define RD_FLINCH_STIFF   0.85f
+#define RD_FLINCH         100     // RD_Build's living: a flinch
+
+#include "cg_deathanims.h"
+
+static bool RD_DeathAnimOn(void)
+{
+    return cg_ragdollDeathAnim && cg_ragdollDeathAnim->integer && cg_ragdollActive && cg_ragdollActive->integer;
+}
+
+// which of the game's death animations fits this death: anim/killed.scr's choice by where he was hit
+// and where it came from, so the body acts out what the animators made for that wound
+static const char *RD_PickDeathName(int seg, const vec3_t dir, float facingYaw)
+{
+    float yaw = 0;
+    int   r   = rand() % 100, r2 = rand() % 100;
+    bool  front, back, right, left;
+
+    if (dir && VectorLength(dir) > 0.01f) {
+        // where the shot came from, round from his front (0: in front of him, +: his left)
+        yaw = AngleNormalize180(RAD2DEG(atan2f(-dir[1], -dir[0])) - facingYaw);
+    }
+    front = yaw > -45 && yaw < 45;
+    back  = yaw > 135 || yaw < -135;
+    left  = yaw >= 45 && yaw <= 135;
+    right = yaw <= -45 && yaw >= -135;
+
+    switch (seg) {
+    case HR_S_HEAD:
+        if (front && r > 50) return "death_back";
+        if (back && r > 70) return "death_head_flyforward";
+        return r2 > 80 ? "death_headpistol" : r2 > 60 ? "death_twist" : r2 > 40 ? "death_shoot" : r2 > 20 ? "death_fall_to_knees" : "death_collapse";
+    case HR_S_TORSO:
+        if (front && r > 40) return "death_back";
+        if (back && r > 70) return r2 > 50 ? "death_knockedup" : "death_run";
+        return r2 > 40 ? "death_crotch" : "death_chest";
+    case HR_S_LUPPER: case HR_S_LFORE: case HR_S_LHAND:
+    case HR_S_RUPPER: case HR_S_RFORE: case HR_S_RHAND:
+        if ((seg >= HR_S_RUPPER ? back || left : front || right) && r > 50) return "death_twist";
+        return r2 > 70 ? "death_fall_back" : r2 > 40 ? "death_shoot" : "death_chest";
+    case HR_S_LTHIGH: case HR_S_LCALF: case HR_S_LFOOT:
+    case HR_S_RTHIGH: case HR_S_RCALF: case HR_S_RFOOT:
+        if (back && r > 50) return "death_knockedup";
+        return r > 70 ? "death_twist" : r > 40 ? "death_shoot" : "death_collapse";
+    case HR_S_CHEST:
+    default:
+        if (front && r > 40) return r > 70 ? "death_knockedup" : "death_back";
+        if (back && r > 60) return "death_run";
+        return r2 > 70 ? "death_frontchoke" : r2 > 40 ? "death_shoot" : "death_chest";
+    }
+}
+
+static void RD_DeathAnimStart(ragdoll_t *rd, float seconds, int seg = HR_S_CHEST, const float *dir = NULL)
+{
+    const char *name = RD_PickDeathName(seg, dir, rd->facingYaw);
+    int         anim = -1;
+
+    if (rd->tiki) {
+        // one of the animations of that name that starts from standing, as he was
+        int cand[16], nc = 0, na = cgi.TIKI_NumAnims(rd->tiki);
+        for (int a = 0; a < na && nc < 16; a++) {
+            const char *an = cgi.Anim_NameForNum(rd->tiki, a);
+            float       len, best = 1e9f;
+            int         standing = 1;
+            if (!an || Q_stricmp(an, name)) {
+                continue;
+            }
+            len = cgi.Anim_Time(rd->tiki, a);
+            for (size_t i = 0; i < sizeof(rdDeathAnimData) / sizeof(rdDeathAnimData[0]); i++) {
+                if (!Q_stricmp(rdDeathAnimData[i].name, name) && fabsf(rdDeathAnimData[i].len - len) < best) {
+                    best     = fabsf(rdDeathAnimData[i].len - len);
+                    standing = rdDeathAnimData[i].standing;
+                }
+            }
+            if (standing) {
+                cand[nc++] = a;
+            }
+        }
+        anim = nc ? cand[rand() % nc] : cgi.Anim_Random(rd->tiki, name);
+    }
+
+    HR_DieAnimated(&rd->hb);
+    rd->animDeath    = true;
+    rd->animStart    = cg.time;
+    rd->collapseAt   = 0;
+    rd->collapseFrom = 1.0f;
+    rd->haveTarget   = false;
+    rd->deathAnim    = anim;
+    rd->deathName    = name;
+    rd->deathLen     = anim >= 0 ? cgi.Anim_Time(rd->tiki, anim) : 0;
+    rd->deathHold    = 0.3f;
+    rd->deathFallYaw = 0;
+    rd->deathNudged  = false;
+    {
+        vec3_t hips;
+        HR_GetPoint(&rd->hb, HR_P_PELVIS, hips);
+        rd->deathHipZ = hips[2] - rd->deathOrigin[2];
+    }
+    float settled = 1.0f;
+    if (anim >= 0) {
+        // the animators' own timing: hold the joints while it has him going down, give out once
+        // he's settled where it lays him
+        float best = 1e9f;
+        for (size_t i = 0; i < sizeof(rdDeathAnimData) / sizeof(rdDeathAnimData[0]); i++) {
+            if (!Q_stricmp(rdDeathAnimData[i].name, name) && fabsf(rdDeathAnimData[i].len - rd->deathLen) < best) {
+                best             = fabsf(rdDeathAnimData[i].len - rd->deathLen);
+                settled          = rdDeathAnimData[i].settled;
+                rd->deathFallYaw = rdDeathAnimData[i].fallYaw;
+            }
+        }
+        settled       = settled > 0.3f ? settled : 0.3f;
+        rd->deathHold = settled * 0.75f;
+    }
+    // limp by cg_ragdollDeathTime, or once the animation would have him lying still
+    rd->animTime = seconds > settled + 0.5f ? seconds : settled + 0.5f;
+    if (cg_ragdollDebug->integer) {
+        cgi.Printf("ragdolls: body %d dies with %s (%.2f s, holds %.2f s, limp at %.2f s)\n", rd->entityNum, name, rd->deathLen, rd->deathHold, rd->animTime);
+    }
+}
+
+static void RD_DeathAnimEnd(ragdoll_t *rd)
+{
+    rd->animDeath = false;
+    if (rd->hb.phys) {
+        HRP_RagdollTone(rd->hb.phys, NULL, NULL);
+        HRP_RagdollDrive(rd->hb.phys, NULL, NULL, 0); // limp from here: a plain ragdoll
+    }
+}
+
+// where the death animation has each part now (from his bones as the server's animation poses them)
+// his latest shot still waiting to be used, if any
+static const rdPending_t *RD_LastShot(int num)
+{
+    const rdPending_t *shot = NULL;
+    for (int i = 0; i < RD_PENDING; i++) {
+        if (rdPending[i].entityNum == num && cg.time >= rdPending[i].time && cg.time - rdPending[i].time < RD_PENDING_MS * 2) {
+            if (!shot || rdPending[i].time > shot->time) {
+                shot = &rdPending[i];
+            }
+        }
+    }
+    return shot;
+}
+
+static void RD_DeathAnimStartShot(ragdoll_t *rd, float seconds)
+{
+    const rdPending_t *shot = RD_LastShot(rd->entityNum);
+    int                seg  = HR_S_CHEST;
+    if (shot) {
+        float best = 1e9f;
+        for (int s = 0; s < HR_S_COUNT; s++) {
+            vec3_t a, b, m;
+            if (!rd->hb.segValid[s]) {
+                continue;
+            }
+            HR_GetPoint(&rd->hb, rdSegments[s].from, a);
+            HR_GetPoint(&rd->hb, rdSegments[s].to, b);
+            VectorAdd(a, b, m);
+            VectorScale(m, 0.5f, m);
+            float d = Distance(m, shot->point);
+            if (d < best) {
+                best = d;
+                seg  = s;
+            }
+        }
+    }
+    RD_DeathAnimStart(rd, seconds, seg, shot ? shot->vel : NULL);
+}
+
+static void RD_DeathAnimSample(ragdoll_t *rd, refEntity_t *model)
+{
+    static int  parents[RD_MAX_BONES];
+    static char names[RD_MAX_BONES * RD_NAME_LEN];
+    int         n, s;
+
+    if (rd->animDeath && rd->deathAnim >= 0) {
+        // the death animation he was given, on a skeleton of its own: the server's never shows
+        refEntity_t pose;
+        float       t = (cg.time - rd->animStart) * 0.001f;
+
+        memset(&pose, 0, sizeof(pose));
+        pose.tiki               = model->tiki;
+        pose.entityNumber       = ENTITYNUM_NONE;
+        pose.scale              = model->scale;
+        pose.actionWeight       = 1;
+        pose.frameInfo[0].index  = rd->deathAnim;
+        pose.frameInfo[0].time   = t < rd->deathLen ? t : rd->deathLen;
+        pose.frameInfo[0].weight = 1;
+        cgi.TIKI_SetRagdollPose(model->tiki, ENTITYNUM_NONE, model->scale, NULL, 0);
+        cgi.ForceUpdatePose(&pose);
+        n = cgi.TIKI_GetSkeleton(model->tiki, ENTITYNUM_NONE, model->scale, RD_MAX_BONES, parents, names, RD_NAME_LEN, rdBones);
+    } else {
+        cgi.TIKI_SetRagdollPose(model->tiki, rd->entityNum, model->scale, NULL, 0);
+        cgi.ForceUpdatePose(model);
+        n = cgi.TIKI_GetSkeleton(model->tiki, rd->entityNum, model->scale, RD_MAX_BONES, parents, names, RD_NAME_LEN, rdBones);
+    }
+    if (n != rd->numBones) {
+        return;
+    }
+    for (s = 0; s < HR_S_COUNT; s++) {
+        int    key  = rd->segKeyBone[s];
+        int    part = rd->hb.segPart[s];
+        vec3_t axis[3];
+
+        if (!rd->hb.segValid[s] || key < 0 || key >= n || part < 0 || part >= rd->hb.numParts) {
+            continue;
+        }
+        for (int k = 0; k < 3; k++) {
+            RD_ToWorld(model, rdBones + key * 12 + k * 3, axis[k]);
+        }
+        HR_PartTargetFromBone(&rd->hb, part, &axis[0][0], &rd->bone0Axis[key][0][0], rd->target + part * 9);
+    }
+    rd->haveTarget = true;
+}
+
+static float RD_SegMass(int s)
+{
+    switch (s) {
+    case HR_S_TORSO:
+        return 0.30f;
+    case HR_S_CHEST:
+        return 0.20f;
+    case HR_S_HEAD:
+        return 0.08f;
+    case HR_S_LTHIGH:
+    case HR_S_RTHIGH:
+        return 0.10f;
+    case HR_S_LCALF:
+    case HR_S_RCALF:
+        return 0.045f;
+    case HR_S_LUPPER:
+    case HR_S_RUPPER:
+        return 0.03f;
+    case HR_S_LFORE:
+    case HR_S_RFORE:
+        return 0.02f;
+    default:
+        return 0.012f;
+    }
+}
+
+// is his weight still over his feet, and his hips near upright
+static const char *rdBalanceWhy;
+static bool RD_Balanced(const ragdoll_t *rd)
+{
+    vec3_t com = {0, 0, 0}, pelvis, neck, up;
+    vec3_t foot[4];
+    float  total = 0;
+    int    s, i, n = 0, k0;
+    static const int footPts[4] = {HR_P_LANKLE, HR_P_LTOE, HR_P_RANKLE, HR_P_RTOE};
+
+    for (s = 0; s < HR_S_COUNT; s++) {
+        vec3_t a, b;
+        float  m = RD_SegMass(s);
+        if (!rd->hb.segValid[s]) {
+            continue;
+        }
+        HR_GetPoint(&rd->hb, rdSegments[s].from, a);
+        HR_GetPoint(&rd->hb, rdSegments[s].to, b);
+        for (i = 0; i < 3; i++) {
+            com[i] += m * 0.5f * (a[i] + b[i]);
+        }
+        total += m;
+    }
+    if (total <= 0) {
+        return false;
+    }
+    VectorScale(com, 1.0f / total, com);
+
+    // the hips' lean
+    HR_GetPoint(&rd->hb, HR_P_PELVIS, pelvis);
+    HR_GetPoint(&rd->hb, HR_P_NECK, neck);
+    VectorSubtract(neck, pelvis, up);
+    if (VectorNormalize(up) > 1e-3f && up[2] < cosf(DEG2RAD(RD_COLLAPSE_TILT))) {
+        rdBalanceWhy = va("hips lean %.0f deg", RAD2DEG(acosf(up[2] > 1 ? 1 : up[2])));
+        return false;
+    }
+
+    // the feet's outline on the floor: is the weight over it (with a little slack)
+    for (i = 0; i < 4; i++) {
+        if (rd->hb.hasPoint[footPts[i]]) {
+            HR_GetPoint(&rd->hb, footPts[i], foot[n++]);
+        }
+    }
+    if (n < 2) {
+        return true;
+    }
+    {
+        // the hull of the foot points (at most four, counter-clockwise: Andrew's monotone
+        // chain), then the weight's place against each edge
+        vec3_t pts[4], hull[8];
+        int    h = 0;
+        memcpy(pts, foot, sizeof(vec3_t) * n);
+        for (i = 1; i < n; i++) {
+            for (int j = i; j > 0 && (pts[j][0] < pts[j - 1][0] || (pts[j][0] == pts[j - 1][0] && pts[j][1] < pts[j - 1][1])); j--) {
+                vec3_t tmp;
+                VectorCopy(pts[j], tmp);
+                VectorCopy(pts[j - 1], pts[j]);
+                VectorCopy(tmp, pts[j - 1]);
+            }
+        }
+#define RD_CROSS(o, a, b) (((a)[0] - (o)[0]) * ((b)[1] - (o)[1]) - ((a)[1] - (o)[1]) * ((b)[0] - (o)[0]))
+        for (i = 0; i < n; i++) {
+            while (h >= 2 && RD_CROSS(hull[h - 2], hull[h - 1], pts[i]) <= 0) {
+                h--;
+            }
+            VectorCopy(pts[i], hull[h]); // (a macro: not h++ inside it)
+            h++;
+        }
+        for (i = n - 2, k0 = h + 1; i >= 0; i--) {
+            while (h >= k0 && RD_CROSS(hull[h - 2], hull[h - 1], pts[i]) <= 0) {
+                h--;
+            }
+            VectorCopy(pts[i], hull[h]); // (a macro: not h++ inside it)
+            h++;
+        }
+        h--; // (the last is the first again)
+#undef RD_CROSS
+
+        const float slack = RD_In(2.5f);
+        if (h < 3) {
+            // the feet in a line: within a few inches of it
+            vec3_t d, e;
+            VectorSubtract(pts[n - 1], pts[0], d);
+            d[2] = 0;
+            VectorSubtract(com, pts[0], e);
+            e[2]      = 0;
+            float len = VectorNormalize(d);
+            float t   = DotProduct(e, d);
+            t         = t < 0 ? 0 : (t > len ? len : t);
+            VectorMA(e, -t, d, e);
+            rdBalanceWhy = "weight off the line of his feet";
+            return VectorLength(e) <= slack + RD_In(3.0f);
+        }
+        for (i = 0; i < h; i++) {
+            const float *a = hull[i], *b = hull[(i + 1) % h];
+            float        ex = b[0] - a[0], ey = b[1] - a[1];
+            float        len = sqrtf(ex * ex + ey * ey);
+            if (len < 1e-3f) {
+                continue;
+            }
+            // counter-clockwise: inside is to the left of each edge, outside to the right
+            float out = ((com[0] - a[0]) * ey - (com[1] - a[1]) * ex) / len;
+            if (out > slack) {
+                rdBalanceWhy = va("weight %.1f past his feet", out);
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+// the joints this frame: the animation's pose, as stiff as the time and his balance leave them
+static void RD_DeathAnimDrive(ragdoll_t *rd)
+{
+    float strength[HRP_MAX_PARTS], hz[HRP_MAX_PARTS], tq[HRP_MAX_PARTS];
+    float t = (cg.time - rd->animStart) * 0.001f / rd->animTime, base, legs;
+
+    if (!rd->hb.phys || t >= 1.0f || cg.time < rd->animStart) {
+        RD_DeathAnimEnd(rd);
+        return;
+    }
+    if (!rd->haveTarget) {
+        return; // (not drawn yet this death: next frame)
+    }
+    {
+        // his joints hold the animation's pose (at cg_ragdollDeathStiff, so the bullet and gravity
+        // still own him) while it has him on his way down, then give out to limp
+        float peak = cg_ragdollDeathStiff->value > 0.05f ? (cg_ragdollDeathStiff->value < 1 ? cg_ragdollDeathStiff->value : 1) : 0.05f;
+        float secs = (cg.time - rd->animStart) * 0.001f;
+        float f    = secs <= rd->deathHold ? 0 : (secs - rd->deathHold) / (rd->animTime - rd->deathHold);
+        f          = f > 1 ? 1 : f;
+        base       = RD_DEATH_FLOOR + (peak - RD_DEATH_FLOOR) * powf(1.0f - f, 1.3f);
+    }
+    if (!rd->deathNudged && (cg.time - rd->animStart) * 0.001f >= rd->deathHold) {
+        // the animation has him down by now: if he's stuck half way (on his knees, propped up),
+        // tip his chest the way it lays him, as the animators' pose would carry him over
+        vec3_t hips, chest, vel;
+        float  yaw;
+        rd->deathNudged = true;
+        HR_GetPoint(&rd->hb, HR_P_PELVIS, hips);
+        if (rd->deathHipZ > 1 && hips[2] - rd->deathOrigin[2] > rd->deathHipZ * 0.45f) {
+            HR_GetPoint(&rd->hb, HR_P_CHEST, chest);
+            yaw    = DEG2RAD(rd->facingYaw + rd->deathFallYaw);
+            vel[0] = cosf(yaw) * RD_In(55);
+            vel[1] = sinf(yaw) * RD_In(55);
+            vel[2] = 0;
+            HR_BodyShot(&rd->hb, chest, vel);
+            if (cg_ragdollDebug->integer) {
+                cgi.Printf("ragdolls: body %d still half up %d ms in (hips %.0f of %.0f): tipped %.0f deg his way\n", rd->entityNum, cg.time - rd->animStart, hips[2] - rd->deathOrigin[2], rd->deathHipZ, rd->deathFallYaw);
+            }
+        }
+    }
+    if (!rd->collapseAt && !RD_Balanced(rd)) {
+        rd->collapseAt   = cg.time ? cg.time : 1;
+        rd->collapseFrom = base;
+        if (cg_ragdollDebug->integer) {
+            cgi.Printf("ragdolls: body %d off balance %d ms into his death: %s\n", rd->entityNum, cg.time - rd->animStart, rdBalanceWhy ? rdBalanceWhy : "?");
+        }
+    }
+    legs = base;
+    if (rd->collapseAt) {
+        float c = (cg.time - rd->collapseAt) / (float)RD_COLLAPSE_MS;
+        c       = c > 1 ? 1 : c;
+        legs    = rd->collapseFrom * (1.0f - 0.8f * c);
+        legs    = legs < base ? legs : base;
+    }
+    for (int i = 0; i < rd->hb.numParts; i++) {
+        int   seg = rd->hb.partSeg[i];
+        bool  lower = seg == HR_S_TORSO || seg == HR_S_CHEST || seg == HR_S_LTHIGH || seg == HR_S_LCALF
+                  || seg == HR_S_LFOOT || seg == HR_S_RTHIGH || seg == HR_S_RCALF || seg == HR_S_RFOOT;
+        float k = lower ? legs : base;
+        strength[i] = k;
+        hz[i]       = 1.5f + 6.5f * k; // (firm enough to act it out, slack at the end)
+        tq[i]       = 1.0f;
+    }
+    HRP_RagdollTone(rd->hb.phys, hz, tq);
+    HRP_RagdollDrive(rd->hb.phys, rd->target, strength, 1.0f);
+
+    if (cg_ragdollDebug->integer) {
+        // how far the animation has turned his trunk and thighs from where he died, and his
+        // hips' height: is it acting the death out
+        static int next;
+        if (cg.time >= next || cg.time < next - 1000) {
+            float  turn[3];
+            int    segs[3] = {HR_S_CHEST, HR_S_LTHIGH, HR_S_RTHIGH};
+            vec3_t hips;
+            for (int j = 0; j < 3; j++) {
+                int          part = rd->hb.segPart[segs[j]];
+                const float *a = rd->target + part * 9, *b = &rd->hb.part0Axis[part][0][0];
+                float        tr = 0;
+                for (int q = 0; q < 3; q++) {
+                    tr += a[q * 3 + 0] * b[q * 3 + 0] + a[q * 3 + 1] * b[q * 3 + 1] + a[q * 3 + 2] * b[q * 3 + 2];
+                }
+                float c = (tr - 1) * 0.5f;
+                c       = c > 1 ? 1 : (c < -1 ? -1 : c);
+                turn[j] = RAD2DEG(acosf(c));
+            }
+            HR_GetPoint(&rd->hb, HR_P_PELVIS, hips);
+            cgi.Printf(
+                "ragdolls: body %d dying (%s) %d ms: stiffness %.2f legs %.2f, animation turned chest %.0f thighs %.0f %.0f deg, hips at %.0f%s\n",
+                rd->entityNum, rd->deathName ? rd->deathName : "?", cg.time - rd->animStart, base, legs, turn[0], turn[1], turn[2], hips[2], rd->collapseAt ? ", collapsing" : ""
+            );
+            next = cg.time + 150;
+        }
+    }
+}
+
+// a flinch this frame: stiff after his animation, then let go; true when it's over
+static bool RD_FlinchDrive(ragdoll_t *rd)
+{
+    float strength[HRP_MAX_PARTS], hz[HRP_MAX_PARTS], tq[HRP_MAX_PARTS];
+    int   t = cg.time - rd->flinchStart;
+
+    if (!rd->hb.phys || t < 0 || t >= RD_FLINCH_MS + RD_FLINCH_BLEND) {
+        return true;
+    }
+    if (!rd->haveTarget) {
+        return false;
+    }
+    for (int i = 0; i < rd->hb.numParts; i++) {
+        strength[i] = RD_FLINCH_STIFF;
+        hz[i]       = 1.5f + 8.5f * RD_FLINCH_STIFF;
+        tq[i]       = 1.0f;
+    }
+    HRP_RagdollTone(rd->hb.phys, hz, tq);
+    HRP_RagdollDrive(rd->hb.phys, rd->target, strength, 1.0f);
+    return false;
+}
+
+/*
+=================
 RD_Build
 
 His pose now (the frame he died in) becomes a HitReact body
@@ -345,6 +884,9 @@ His pose now (the frame he died in) becomes a HitReact body
 */
 static bool RD_Build(ragdoll_t *rd, centity_t *cent, refEntity_t *model, bool fresh, int living)
 {
+    rd->facingYaw = cent->lerpAngles[YAW];
+    rd->deathAnim = -1;
+    rd->deathName = NULL;
     static int    parents[RD_MAX_BONES];
     static char   names[RD_MAX_BONES * RD_NAME_LEN];
     float         points[HR_P_COUNT][3];
@@ -553,6 +1095,12 @@ static bool RD_Build(ragdoll_t *rd, centity_t *cent, refEntity_t *model, bool fr
     memcpy(rd->boneAxis, rd->bone0Axis, sizeof(rd->boneAxis));
     memcpy(rd->bonePos, rd->bone0Pos, sizeof(rd->bonePos));
 
+    rdBlast_t *blast = NULL;
+    if (num >= 0 && num < MAX_GENTITIES && rdBlasts[num].time && cg.time >= rdBlasts[num].time
+        && cg.time - rdBlasts[num].time < RD_BLAST_MS) {
+        blast = &rdBlasts[num];
+    }
+
     if (living) {
         // alive: the shot that stunned him (kept a moment, it came just before the server's
         // word), braced against; knocked down, or stunned on his feet
@@ -583,8 +1131,18 @@ static bool RD_Build(ragdoll_t *rd, centity_t *cent, refEntity_t *model, bool fr
             VectorScale(d, RD_In(300.0f) * RD_LIVING_KNOCK, d);
             HR_BodyShot(&rd->hb, points[HR_P_CHEST], d);
         }
-        if (living == CG_HR_DOWNED) {
+        if (living == RD_FLINCH) {
+            // a flinch: no behaviour of the library's, his animation through the joints
+            HR_DieAnimated(&rd->hb);
+            rd->flinch      = true;
+            rd->flinchStart = cg.time;
+            rd->haveTarget  = false;
+        } else if (living == CG_HR_DOWNED) {
             HR_KnockDown(&rd->hb);
+            if (blast) { // off his feet, and away from it
+                HR_BodyBlast(&rd->hb, blast->origin, blast->radius, RD_In(blast->speed) * 0.6f);
+                blast->time = 0;
+            }
         } else {
             HR_Stun(&rd->hb);
         }
@@ -592,6 +1150,12 @@ static bool RD_Build(ragdoll_t *rd, centity_t *cent, refEntity_t *model, bool fr
         // dead a while (back in view, or after a load): he just lies there
         rd->hb.blasted = 1;
         HR_Die(&rd->hb, -1, NULL);
+    } else if (blast) {
+        // killed by it: limp, and thrown
+        rd->hb.blasted = 1;
+        HR_Die(&rd->hb, -1, NULL);
+        HR_BodyBlast(&rd->hb, blast->origin, blast->radius, RD_In(blast->speed));
+        blast->time = 0;
     } else {
         rdPending_t *shot = NULL;
         for (i = 0; i < RD_PENDING; i++) {
@@ -601,12 +1165,25 @@ static bool RD_Build(ragdoll_t *rd, centity_t *cent, refEntity_t *model, bool fr
                 }
             }
         }
+        int part = -1;
         if (shot) {
-            int part = HR_BodyShot(&rd->hb, shot->point, shot->vel);
+            part = HR_BodyShot(&rd->hb, shot->point, shot->vel);
+        }
+        if (RD_DeathAnimOn()) {
+            // his own death animation, acted out (a headshot gives out sooner)
+            float secs = cg_ragdollDeathTime->value;
+            int seg = part >= 0 ? rd->hb.partSeg[part] : HR_S_CHEST;
+            if (seg == HR_S_HEAD) {
+                secs *= 0.7f;
+            }
+            RD_DeathAnimStart(rd, secs, seg, shot ? shot->vel : NULL);
+        } else if (shot) {
             HR_Die(&rd->hb, part, shot->point);
-            shot->entityNum = -1;
         } else {
             HR_Die(&rd->hb, -1, NULL);
+        }
+        if (shot) {
+            shot->entityNum = -1;
         }
     }
 
@@ -628,6 +1205,7 @@ static bool RD_Build(ragdoll_t *rd, centity_t *cent, refEntity_t *model, bool fr
             numSegs,
             HR_S_COUNT,
             living == CG_HR_DOWNED ? ", knocked down"
+            : living == RD_FLINCH  ? ", flinching"
             : living           ? ", stunned"
             : fresh            ? ""
                                : ", dead a while"
@@ -736,6 +1314,7 @@ void CG_Ragdoll_Init(void)
     // pose his body was made in, standing, as he was hit)
     HR_SetHost(&host);
     RD_Options();
+    memset(rdBlasts, 0, sizeof(rdBlasts));
     rdNumNotHuman = 0;
 }
 
@@ -747,7 +1326,9 @@ void CG_Ragdoll_FreeAll(void)
     for (int i = 0; i < RD_PENDING; i++) {
         rdPending[i].entityNum = -1;
     }
+    memset(rdBlasts, 0, sizeof(rdBlasts));
     rdNumNotHuman = 0;
+    CG_PhysItem_FreeAll();
 }
 
 void CG_Ragdoll_Shutdown(void)
@@ -802,18 +1383,62 @@ void CG_Ragdoll_Think(void)
         if (!rd->inUse) {
             continue;
         }
-        if (rd->living) {
+        if (rd->living && rd->flinch) {
+            centity_t *cent = &cg_entities[rd->entityNum];
+            if (cent->currentValid && (cent->currentState.eFlags & EF_DEAD)) {
+                // killed while flinching: the same body, now his death animation
+                rd->living = rd->flinch = false;
+                if (RD_DeathAnimOn()) {
+                    RD_DeathAnimStartShot(rd, cg_ragdollDeathTime->value);
+                } else {
+                    HR_Killed(&rd->hb);
+                }
+            } else if (CG_HitReact_State(cent) != CG_HR_NONE || RD_FlinchDrive(rd)) {
+                RD_Free(rd); // over (or the server stunned or downed him: that body is made anew)
+                continue;
+            }
+        } else if (rd->living) {
             centity_t *cent = &cg_entities[rd->entityNum];
             int        st   = CG_HitReact_State(cent);
 
             if (cent->currentValid && (cent->currentState.eFlags & EF_DEAD)) {
                 // killed while knocked about, down or getting up: the same body, now dying (no pop)
                 rd->living = false;
-                HR_Killed(&rd->hb);
+                rd->flinch = false;
+                if (RD_DeathAnimOn() && !rd->hb.downed) {
+                    RD_DeathAnimStartShot(rd, cg_ragdollDeathTime->value);
+                } else {
+                    HR_Killed(&rd->hb);
+                }
             } else if (HR_Living(&rd->hb, st == CG_HR_STUNNED, st == CG_HR_DOWNED)) {
                 RD_Free(rd); // himself again: back to his animation
                 continue;
             }
+        }
+        if (rd->living && rd->hb.downed && !rd->hb.getUpStart) {
+            // alive but off his feet: his game body goes with him, all the way (left where he was
+            // hit, it stood there in the way, and he was dragged back to it)
+            centity_t *cent = &cg_entities[rd->entityNum];
+            vec3_t     hips, d;
+            HR_PointToHost(rd->hb.p[HR_P_PELVIS], hips);
+            VectorSubtract(hips, cent->lerpOrigin, d);
+            // (on a truck or a lift he's carried already: told a moment late where he was, he'd slide back)
+            float slack = CG_Physics_OnMover(hips) ? 24.0f : 5.0f;
+            if (d[0] * d[0] + d[1] * d[1] > Square(RD_In(slack)) || d[2] < -RD_In(8.0f) || d[2] > RD_In(40.0f)) {
+                CG_HitReact_HostEvent(rd->entityNum, HR_EV_POSITION, hips);
+            }
+        }
+        if (!rd->living || (rd->hb.downed && !rd->hb.getUpStart)) {
+            // the dead aren't tethered: he lies where he was thrown (the tether, there for the living,
+            // dragged him back along the floor towards where he died)
+            vec3_t from;
+            HR_PointToLib(rd->deathOrigin, from);
+            for (int k = 0; k < 3; k++) {
+                rd->hb.anchorOffset[k] = rd->hb.p[HR_P_PELVIS][k] - from[k];
+            }
+        }
+        if (rd->animDeath && !rd->living) {
+            RD_DeathAnimDrive(rd);
         }
         HR_Settle(&rd->hb, 0, rd->deathOrigin);
         if (HR_Frame(&rd->hb, rd->deathOrigin, 0, NULL, 0, 0)) {
@@ -898,9 +1523,15 @@ static qboolean RD_DrawLiving(ragdoll_t *rd, centity_t *cent, refEntity_t *model
 
     rd->lastSeen = cg.time;
     rd->scale    = model->scale;
+    if (rd->living) {
+        rd->facingYaw = cent->lerpAngles[YAW];
+    }
     VectorCopy(cent->lerpOrigin, rd->deathOrigin); // (the tether: his game body, which the server moves)
 
-    if (rd->hb.resetDrawn) {
+    if (rd->flinch) {
+        RD_DeathAnimSample(rd, model); // (where his animation has him: the flinch chases it)
+        a = (cg.time - rd->flinchStart - RD_FLINCH_MS) / (float)RD_FLINCH_BLEND;
+    } else if (rd->hb.resetDrawn) {
         rd->hb.resetDrawn = 0; // (knocked down again on his way up: plain physics)
     } else if (rd->hb.recoverStart) {
         a = (cg.time - rd->hb.recoverStart) / (float)RD_RECOVER_MS;
@@ -973,7 +1604,8 @@ qboolean CG_Ragdoll_Apply(centity_t *cent, refEntity_t *model)
         int        st  = CG_HitReact_State(cent);
 
         if (old && old->living && old->tiki == model->tiki
-            && Distance(old->deathOrigin, cent->lerpOrigin) <= RD_In(RD_REUSE_DIST)) {
+            && ((cg.time >= old->lastSeen && cg.time - old->lastSeen < 500) // (his game body can jump after him)
+                || Distance(old->deathOrigin, cent->lerpOrigin) <= RD_In(RD_REUSE_DIST))) {
             // alive in the physics: stunned, down or getting up (CG_Ragdoll_Think's HR_Living)
             RD_TrackStill(t, cent, model);
             return RD_DrawLiving(old, cent, model);
@@ -999,6 +1631,28 @@ qboolean CG_Ragdoll_Apply(centity_t *cent, refEntity_t *model)
                 nrd->inUse = false;
             }
             cgi.TIKI_SetRagdollPose(model->tiki, num, model->scale, NULL, 0);
+        }
+        // shot, and the server neither stunned nor knocked him down (cg_ragdollFlinchHits): a flinch
+        if (st == CG_HR_NONE && cg_ragdollFlinch->integer && cg_ragdollActive->integer && t->time
+            && t->tiki == model->tiki && RD_LivingOn(cent, model)) {
+            bool hit = false;
+            for (int i = 0; i < RD_PENDING; i++) {
+                if (rdPending[i].entityNum == num && cg.time >= rdPending[i].time && cg.time - rdPending[i].time < RD_PENDING_MS) {
+                    hit = true;
+                }
+            }
+            if (hit) {
+                ragdoll_t *nrd = RD_Alloc();
+                if (nrd && RD_Build(nrd, cent, model, true, RD_FLINCH)) {
+                    VectorCopy(cent->lerpOrigin, nrd->deathOrigin);
+                    RD_TrackStill(t, cent, model);
+                    return RD_DrawLiving(nrd, cent, model);
+                }
+                if (nrd) {
+                    nrd->inUse = false;
+                }
+                cgi.TIKI_SetRagdollPose(model->tiki, num, model->scale, NULL, 0);
+            }
         }
         // where he is and how he's moving, for when he dies
         if (t->time && t->tiki == model->tiki && cg.time > t->time && cg.time - t->time < 200) {
@@ -1026,7 +1680,17 @@ qboolean CG_Ragdoll_Apply(centity_t *cent, refEntity_t *model)
     if (rd && rd->living) {
         // killed while in the physics, before CG_Ragdoll_Think saw it: the same body, now dying
         rd->living = false;
-        HR_Killed(&rd->hb);
+        rd->flinch = false;
+        if (RD_DeathAnimOn() && !(rd->hb.downed)) {
+            RD_DeathAnimStartShot(rd, cg_ragdollDeathTime->value);
+        } else {
+            HR_Killed(&rd->hb);
+        }
+    }
+    if (rd && rd->tiki == model->tiki && cg.time >= rd->lastSeen && cg.time - rd->lastSeen < 500) {
+        // the same man, seen a moment ago: however far a blast has thrown his body on the server (made
+        // again there, he jumped to it)
+        VectorCopy(cent->lerpOrigin, rd->deathOrigin);
     }
     if (rd && (rd->tiki != model->tiki || Distance(rd->deathOrigin, cent->lerpOrigin) > RD_In(RD_REUSE_DIST))) {
         RD_Free(rd); // someone else under his number
@@ -1053,6 +1717,10 @@ qboolean CG_Ragdoll_Apply(centity_t *cent, refEntity_t *model)
 
     rd->lastSeen = cg.time;
     rd->scale    = model->scale;
+
+    if (rd->animDeath) {
+        RD_DeathAnimSample(rd, model); // (the ragdoll's pose goes back on just below)
+    }
 
     // the bones, from the world into his model's space as it's drawn this frame
     o = rdBones;
@@ -1107,6 +1775,9 @@ void CG_Ragdoll_Hit(int entityNum, const vec3_t point, const vec3_t dir, float s
         // the new wound
         VectorScale(vel, RD_LIVING_KNOCK, vel);
         HR_BodyShot(&rd->hb, point, vel);
+        if (rd->flinch && cg.time - rd->flinchStart > 100) {
+            rd->flinchStart = cg.time; // (shot again: flinches again)
+        }
         if (rd->hb.stun) {
             HR_Rehit(&rd->hb);
         }
@@ -1145,6 +1816,7 @@ void CG_Ragdoll_Explosion(const vec3_t origin, float radius, float strength)
     if (!CG_Physics_Ready()) {
         return;
     }
+    CG_PhysItem_Explosion(origin, radius, strength);
     for (int i = 0; i < RD_MAX_RAGDOLLS; i++) {
         ragdoll_t *rd = &rdPool[i];
         vec3_t     pelvis;
@@ -1167,6 +1839,46 @@ void CG_Ragdoll_Explosion(const vec3_t origin, float radius, float strength)
             HRP_RagdollWake(rd->hb.phys);
         }
     }
+}
+
+/*
+=================
+CG_Ragdoll_MoverNear
+
+Is a body within this far of a brush model (cg_physworld.cpp)? With wake, any that had come to
+rest there are woken: a lift going up under a corpse takes it along. Without, only bodies in sight
+count.
+=================
+*/
+qboolean CG_Ragdoll_MoverNear(const vec3_t origin, float radius, qboolean wake)
+{
+    qboolean found = CG_PhysItem_MoverNear(origin, radius, wake);
+
+    for (int i = 0; i < RD_MAX_RAGDOLLS; i++) {
+        ragdoll_t *rd = &rdPool[i];
+        vec3_t     pelvis;
+
+        if (!rd->inUse || (!wake && cg.time - rd->lastSeen > 100)) {
+            continue;
+        }
+        HR_GetPoint(&rd->hb, HR_P_PELVIS, pelvis);
+        if (Distance(pelvis, origin) > radius + RD_In(40.0f)) {
+            continue;
+        }
+        found = qtrue;
+        if (wake) {
+            rd->hb.settled    = 0;
+            rd->hb.asleep     = 0;
+            rd->hb.stillSteps = 0;
+            if (rd->hb.settleBy < cg.time + 1000) {
+                rd->hb.settleBy = cg.time + 1000;
+            }
+            if (rd->hb.phys) {
+                HRP_RagdollWake(rd->hb.phys);
+            }
+        }
+    }
+    return found;
 }
 
 /*
@@ -1207,6 +1919,17 @@ void CG_Ragdoll_ExplosionEffect(const vec3_t origin, int kind)
     CG_Ragdoll_Explosion(origin, radius[kind], RD_In(speed[kind]));
 }
 
+void CG_Ragdoll_Blasted(int entityNum, const vec3_t origin, float radius, float speed)
+{
+    if (entityNum < 0 || entityNum >= MAX_GENTITIES) {
+        return;
+    }
+    rdBlasts[entityNum].time = cg.time ? cg.time : 1;
+    VectorCopy(origin, rdBlasts[entityNum].origin);
+    rdBlasts[entityNum].radius = radius;
+    rdBlasts[entityNum].speed  = speed;
+}
+
 void CG_Ragdoll_SetKiller(int entityNum, const vec3_t killerOrigin)
 {
     if (entityNum < 0 || entityNum >= MAX_GENTITIES) {
@@ -1214,4 +1937,128 @@ void CG_Ragdoll_SetKiller(int entityNum, const vec3_t killerOrigin)
     }
     rdTrack[entityNum].killerTime = cg.time;
     VectorCopy(killerOrigin, rdTrack[entityNum].killer);
+}
+
+//
+// rd_deathanims [tiki]: samples every death animation of a soldier's model and prints, ten times a
+// second, how his body moves through it, so the active ragdoll can be shaped from what the game's
+// animators made. Lines start with "DEATHANIM" so a log can be pulled apart afterwards.
+//
+static int RD_DumpFind(const char *names, int n, const char *want)
+{
+    for (int b = 0; b < n; b++) {
+        const char *nm = names + b * RD_NAME_LEN;
+        if (!Q_stricmpn(nm, "Bip01 ", 6) && !Q_stricmp(nm + 6, want)) {
+            return b;
+        }
+    }
+    return -1;
+}
+
+static float RD_DumpAngle(const float *a, const float *b, const float *c)
+{
+    vec3_t u, v;
+    VectorSubtract(a, b, u);
+    VectorSubtract(c, b, v);
+    if (VectorNormalize(u) < 0.001f || VectorNormalize(v) < 0.001f) {
+        return 0;
+    }
+    return 180.0f - RAD2DEG(acos(Q_clamp_float(DotProduct(u, v), -1, 1)));
+}
+
+void CG_Ragdoll_DumpDeathAnims_f(void)
+{
+    static int  parents[RD_MAX_BONES];
+    static char names[RD_MAX_BONES * RD_NAME_LEN];
+    const char *path = cgi.Argc() > 1 ? cgi.Argv(1) : "models/human/german_wehrmact_soldier.tik";
+    dtiki_t    *tiki = cgi.TIKI_FindTiki(path);
+    refEntity_t ent;
+    int         na;
+
+    if (!tiki) {
+        cgi.Printf("DEATHANIM no tiki %s\n", path);
+        return;
+    }
+    na = cgi.TIKI_NumAnims(tiki);
+    cgi.Printf("DEATHANIM tiki %s anims %d\n", path, na);
+    for (int a = 0; a < na; a++) {
+        const char *an = cgi.Anim_NameForNum(tiki, a);
+        bool        want;
+        vec3_t      delta;
+        float       len, ft;
+        int         nf;
+
+        if (!an) {
+            continue;
+        }
+        want = !Q_stricmpn(an, "death_", 6) || Q_stristr(an, "kneestodeath") || !Q_stricmp(an, "diveongrenade_death")
+            || (cgi.Argc() > 2 && Q_stristr(an, cgi.Argv(2)));
+        if (!want) {
+            continue;
+        }
+        len = cgi.Anim_Time(tiki, a);
+        nf  = cgi.Anim_NumFrames(tiki, a);
+        ft  = cgi.Anim_Frametime(tiki, a);
+        VectorClear(delta); // Anim_Delta isn't wired in the client
+        cgi.Printf("DEATHANIM anim %s len %.3f frames %d ft %.4f\n", an, len, nf, ft);
+        for (float t = 0; t <= len + 0.001f; t += 0.1f) {
+            int   n, pel, nek, hed, lth, lca, lft, rth, rca, rft, lua, lfa, lha, rua, rfa, rha;
+            float tt = t > len ? len : t;
+
+            memset(&ent, 0, sizeof(ent));
+            ent.tiki         = tiki;
+            ent.entityNumber = ENTITYNUM_NONE;
+            ent.scale        = 1;
+            ent.actionWeight = 1;
+            ent.frameInfo[0].index  = a;
+            ent.frameInfo[0].time   = tt;
+            ent.frameInfo[0].weight = 1;
+            AxisClear(ent.axis);
+            cgi.TIKI_SetRagdollPose(tiki, ENTITYNUM_NONE, 1, NULL, 0);
+            cgi.ForceUpdatePose(&ent);
+            n = cgi.TIKI_GetSkeleton(tiki, ENTITYNUM_NONE, 1, RD_MAX_BONES, parents, names, RD_NAME_LEN, rdBones);
+            pel = RD_DumpFind(names, n, "Pelvis");
+            nek = RD_DumpFind(names, n, "Neck");
+            hed = RD_DumpFind(names, n, "Head");
+            lth = RD_DumpFind(names, n, "L Thigh");
+            lca = RD_DumpFind(names, n, "L Calf");
+            lft = RD_DumpFind(names, n, "L Foot");
+            rth = RD_DumpFind(names, n, "R Thigh");
+            rca = RD_DumpFind(names, n, "R Calf");
+            rft = RD_DumpFind(names, n, "R Foot");
+            lua = RD_DumpFind(names, n, "L UpperArm");
+            lfa = RD_DumpFind(names, n, "L Forearm");
+            lha = RD_DumpFind(names, n, "L Hand");
+            rua = RD_DumpFind(names, n, "R UpperArm");
+            rfa = RD_DumpFind(names, n, "R Forearm");
+            rha = RD_DumpFind(names, n, "R Hand");
+            if (pel < 0 || nek < 0 || hed < 0 || lth < 0 || lca < 0 || lft < 0 || rth < 0 || rca < 0 || rft < 0
+                || lua < 0 || lfa < 0 || lha < 0 || rua < 0 || rfa < 0 || rha < 0) {
+                cgi.Printf("DEATHANIM missing bones (%d)\n", n);
+                break;
+            }
+#define RDP(b) (rdBones + (b) * 12 + 9)
+            {
+                const float *P = RDP(pel), *N = RDP(nek), *H = RDP(hed);
+                vec3_t       up;
+                float        tilt, head;
+                VectorSubtract(N, P, up);
+                VectorNormalize(up);
+                tilt = RAD2DEG(acos(Q_clamp_float(up[2], -1, 1)));
+                head = RAD2DEG(atan2(up[1], up[0]));
+                cgi.Printf(
+                    "DEATHANIM s %s %.1f pel %.1f %.1f %.1f head %.1f %.1f %.1f tilt %.0f dir %.0f "
+                    "knee %.0f %.0f hip %.0f %.0f elbow %.0f %.0f lhand %.1f %.1f %.1f rhand %.1f %.1f %.1f "
+                    "lfoot %.1f %.1f %.1f rfoot %.1f %.1f %.1f\n",
+                    an, tt, P[0], P[1], P[2], H[0], H[1], H[2], tilt, head,
+                    RD_DumpAngle(RDP(lth), RDP(lca), RDP(lft)), RD_DumpAngle(RDP(rth), RDP(rca), RDP(rft)),
+                    RD_DumpAngle(N, P, RDP(lca)), RD_DumpAngle(N, P, RDP(rca)),
+                    RD_DumpAngle(RDP(lua), RDP(lfa), RDP(lha)), RD_DumpAngle(RDP(rua), RDP(rfa), RDP(rha)),
+                    RDP(lha)[0], RDP(lha)[1], RDP(lha)[2], RDP(rha)[0], RDP(rha)[1], RDP(rha)[2],
+                    RDP(lft)[0], RDP(lft)[1], RDP(lft)[2], RDP(rft)[0], RDP(rft)[1], RDP(rft)[2]);
+            }
+#undef RDP
+        }
+    }
+    cgi.Printf("DEATHANIM done\n");
 }

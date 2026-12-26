@@ -73,7 +73,7 @@ void CG_HitReact_HostEvent(int entityNum, int event, const float *args)
             break;
         }
         cgHrLastPos[entityNum] = cg.time;
-        cgi.SendClientCommand(va("hrdownpos %d %d %d", entityNum, (int)args[0], (int)args[1]));
+        cgi.SendClientCommand(va("hrdownpos %d %d %d %d", entityNum, (int)args[0], (int)args[1], (int)args[2]));
         break;
     case CG_HR_EV_HOLD:
         if (cg.time >= cgHrLastHold[entityNum] && cg.time < cgHrLastHold[entityNum] + CG_HR_HOLD_MS) {
