@@ -42,6 +42,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "object.h"
 #include "../corepp/tiki.h"
 #include "weapturret.h"
+#include "g_hitreact.h"
 
 Event EV_Sentient_ReloadWeapon
 (
@@ -1413,6 +1414,11 @@ void Sentient::ArmorDamage(Event *ev)
         damage *= m_fDamageMultipliers[location];
     } else if (isClient() && attacker && attacker->IsSubclassOfActor() && g_gametype->integer == GT_SINGLE_PLAYER) {
         damage *= AIDamageMult->value;
+    }
+
+    G_HitReact_ShotBy(this, attacker, meansofdeath);
+    if (damage < health + 1 && G_HitReact_HeadKills(this, attacker, meansofdeath, location)) {
+        damage = health + 1;
     }
 
     // See if sentient is immune to this type of damage
@@ -2796,6 +2802,12 @@ void Sentient::EventPopHelmet(Event *ev)
     obj->avelocity.x = fPitchVelocity;
     obj->avelocity.y = fYawVelocity;
     obj->avelocity.z = crandom() * 300.0;
+
+    if (G_HitReact_LooseItem(obj)) {
+        // (it lies there as long as what else he dropped)
+        obj->CancelEventsOfType(EV_Remove);
+        obj->PostEvent(EV_Remove, g_droppeditemlife->value > 5 ? g_droppeditemlife->value : 5);
+    }
 }
 
 void Sentient::ReceivedItem(Item *item) {}

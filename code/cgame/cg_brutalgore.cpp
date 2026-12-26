@@ -1269,6 +1269,8 @@ static qboolean BG_EnsureBody(bgEnt_t *e)
 static int   BG_AimAt(bgEnt_t *e, const vec3_t point, const vec3_t dir, vec3_t at);
 static float BG_SegSeg(const vec3_t p0, const vec3_t p1, const vec3_t q0, const vec3_t q1, float *sOut);
 
+static qboolean BG_ThroughHead(const bgEnt_t *e, const bgModel_t *m, const goreShot_t *r);
+
 static void BG_Shot(int entityNum, const vec3_t where, const vec3_t dir, int damage, int location, int calibre)
 {
     vec3_t     point;
@@ -1375,6 +1377,9 @@ static void BG_Shot(int entityNum, const vec3_t where, const vec3_t dir, int dam
             r.exited ? "out the back" : "stayed in"
         );
     }
+    if (!e->dead && !BG_IsPlayer(entityNum) && BG_ThroughHead(e, m, &r)) {
+        cgi.SendClientCommand(va("hrhead %d", entityNum));
+    }
     {
         // the wound keeps bleeding (a jet out of an artery, or where the round came out)
         qboolean artery = location == HITLOC_NECK || location == HITLOC_HEAD || location == HITLOC_R_LEG_UPPER
@@ -1412,6 +1417,35 @@ static void BG_Shot(int entityNum, const vec3_t where, const vec3_t dir, int dam
     // however many pellets went in
     e->severDue = qtrue;
     VectorCopy(dir, e->severDir);
+}
+
+/*
+=================
+BG_ThroughHead
+
+The round went through his head as he's drawn. The server scores hits on its own copy of him, which
+stands as his animation has it: reeling or falling, the head you see and shot through isn't where
+the server's is, and it took the hit for his neck or shoulder. So it is told (g_hitreact.cpp hrhead).
+=================
+*/
+static qboolean BG_ThroughHead(const bgEnt_t *e, const bgModel_t *m, const goreShot_t *r)
+{
+    int k;
+
+    if (m->head < 0) {
+        return qfalse;
+    }
+    for (k = 1; k <= 3; k++) {
+        vec3_t p;
+        int    i;
+        for (i = 0; i < 3; i++) {
+            p[i] = r->entry[i] + (r->exit[i] - r->entry[i]) * k * 0.25f;
+        }
+        if (Gore_NearBone(e->body, e->pose, p) == m->head) {
+            return qtrue;
+        }
+    }
+    return qfalse;
 }
 
 // the player's limb nearest a bullet's path: where to shoot from to go through the middle of it

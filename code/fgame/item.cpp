@@ -32,6 +32,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "scriptmaster.h"
 #include "health.h"
 #include "game.h"
+#include "g_hitreact.h"
 
 typedef struct {
     str  name;
@@ -515,6 +516,10 @@ qboolean Item::Drop(void)
 
     PostEvent(EV_Remove, g_droppeditemlife->value);
 
+    if (G_HitReact_LooseItem(this)) {
+        velocity[2] = 50; // (it falls out of his kit, it isn't tossed up)
+    }
+
     return true;
 }
 
@@ -546,6 +551,7 @@ void Item::SetOwner(Sentient *ent)
     }
 
     owner = ent;
+    edict->s.eFlags &= ~EF_LOOSE_ITEM;
     setRespawn(false);
 
     setSolidType(SOLID_NOT);

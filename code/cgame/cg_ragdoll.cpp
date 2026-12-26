@@ -1328,6 +1328,7 @@ void CG_Ragdoll_FreeAll(void)
     }
     memset(rdBlasts, 0, sizeof(rdBlasts));
     rdNumNotHuman = 0;
+    CG_PhysItem_FreeAll();
 }
 
 void CG_Ragdoll_Shutdown(void)
@@ -1815,6 +1816,7 @@ void CG_Ragdoll_Explosion(const vec3_t origin, float radius, float strength)
     if (!CG_Physics_Ready()) {
         return;
     }
+    CG_PhysItem_Explosion(origin, radius, strength);
     for (int i = 0; i < RD_MAX_RAGDOLLS; i++) {
         ragdoll_t *rd = &rdPool[i];
         vec3_t     pelvis;
@@ -1850,7 +1852,7 @@ count.
 */
 qboolean CG_Ragdoll_MoverNear(const vec3_t origin, float radius, qboolean wake)
 {
-    qboolean found = qfalse;
+    qboolean found = CG_PhysItem_MoverNear(origin, radius, wake);
 
     for (int i = 0; i < RD_MAX_RAGDOLLS; i++) {
         ragdoll_t *rd = &rdPool[i];

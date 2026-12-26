@@ -150,6 +150,7 @@ void        HRP_RagdollSetPose( int rd, const float *pos, const float *axis );  
 void        HRP_RagdollAddVelocity( int rd, int part, const float *vel );     // part -1: all of it
 void        HRP_RagdollAddVelocityAt( int rd, int part, const float *vel, const float *point );
 int         HRP_RagdollAwake( int rd );
+void        HRP_RagdollLoose( int rd, float friction, float restitution, float angularDamping, const float *spin );   // a thing, not a body (spin: radians/s)
 void        HRP_RagdollSleep( int rd );
 void        HRP_RagdollWake( int rd );
 void        HRP_RagdollGrab( int rd, int part, const float *point );  // held at point by a hand

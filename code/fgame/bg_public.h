@@ -406,6 +406,8 @@ movement on the server game.
 // MoHAA's 16-bit network eFlags, so stock clients get them and ignore them.
 #define EF_HR_STUNNED 0x00004000 // shot and stunned: staggering under the bullets
 #define EF_HR_DOWNED  0x00008000 // knocked down, alive: on the floor until he gets up
+// on dropped weapons, items and helmets only (on a player this bit is EF_PLAYER_ARTILLERY)
+#define EF_LOOSE_ITEM 0x00002000 // the client's physics has it (cg_physitem.cpp)
 
 //
 // Team assault flags

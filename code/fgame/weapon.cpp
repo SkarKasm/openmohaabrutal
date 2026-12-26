@@ -40,6 +40,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "vehicleturret.h"
 #include "debuglines.h"
 #include "g_spawn.h"
+#include "g_hitreact.h"
 
 Event EV_Weapon_Shoot("shoot", EV_DEFAULT, "S", "mode", "Shoot the weapon", EV_NORMAL);
 Event EV_Weapon_DoneRaising(
@@ -2309,7 +2310,14 @@ qboolean Weapon::Drop(void)
         PostEvent(EV_Remove, g_droppeditemlife->value);
     }
 
-    PostEvent(EV_Weapon_FallingAngleAdjust, level.frametime);
+    if (G_HitReact_LooseItem(this)) {
+        // out of a dead man's hands it just falls (the client has it leave them as they moved)
+        if (!last_owner || !last_owner->isClient()) {
+            velocity *= 0.3f;
+        }
+    } else {
+        PostEvent(EV_Weapon_FallingAngleAdjust, level.frametime);
+    }
     return true;
 }
 
