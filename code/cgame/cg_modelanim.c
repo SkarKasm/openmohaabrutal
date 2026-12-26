@@ -1514,10 +1514,16 @@ void CG_ModelAnim(centity_t *cent, qboolean bDoShaderTime)
             model.renderfx |= RF_FIRST_PERSON;
 
             if (!(s1->renderfx & RF_DONTDRAW)) {
-                CG_PlayerBody_Add(
-                    cent, &worldModel,
-                    (cent->currentState.eFlags & EF_UNARMED) || cg_drawviewmodel->integer <= 1 ? qtrue : qfalse
-                );
+                if (CG_PlayerBody_Add(
+                        cent, &worldModel, &model,
+                        (cent->currentState.eFlags & EF_UNARMED) || cg_drawviewmodel->integer <= 1 ? qtrue : qfalse
+                    )) {
+                    // his own arms hold the weapon, in these hands
+                    int iSleeves = cgi.Surface_NameToNum(model.tiki, "viewsleeves");
+                    if (iSleeves >= 0 && iSleeves < MAX_MODEL_SURFACES) {
+                        model.surfaces[iSleeves] |= MDL_SURFACE_NODRAW;
+                    }
+                }
             }
         }
     }

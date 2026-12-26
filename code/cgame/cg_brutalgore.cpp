@@ -2168,6 +2168,23 @@ static void BG_AddCopy(const refEntity_t *body, int parent, qhandle_t shader, in
     cgi.R_AddRefEntityToScene(&c, parent);
 }
 
+// the wound walls (and the blood running down him), then the inside of his skin wherever
+// the holes show more than the walls cover
+void CG_BrutalGore_AddWounds(const refEntity_t *model, int parent)
+{
+    const vrGoreDraw_t *d = model->goreDraw;
+
+    if (d->numFleshIndexes > 0 && bgFleshShader) {
+        BG_AddCopy(model, parent, bgFleshShader, GORE_DRAW_FLESH);
+    }
+    if (d->numSoakIndexes > 0 && bgSoakShader) {
+        BG_AddCopy(model, parent, bgSoakShader, GORE_DRAW_SOAK);
+    }
+    if (bgInsideShader) {
+        BG_AddCopy(model, parent, bgInsideShader, GORE_DRAW_SKIN);
+    }
+}
+
 /*
 =================
 BG_PlayerHeals
@@ -2464,17 +2481,7 @@ void CG_BrutalGore_Body(centity_t *cent, refEntity_t *model, int parent)
     model->goreDraw = d;
     model->goreMode = GORE_DRAW_SKIN;
 
-    // the wound walls (and the blood running down him), then the inside of his skin wherever
-    // the holes show more than the walls cover
-    if (d->numFleshIndexes > 0 && bgFleshShader) {
-        BG_AddCopy(model, parent, bgFleshShader, GORE_DRAW_FLESH);
-    }
-    if (d->numSoakIndexes > 0 && bgSoakShader) {
-        BG_AddCopy(model, parent, bgSoakShader, GORE_DRAW_SOAK);
-    }
-    if (bgInsideShader) {
-        BG_AddCopy(model, parent, bgInsideShader, GORE_DRAW_SKIN);
-    }
+    CG_BrutalGore_AddWounds(model, parent);
 }
 
 /*
@@ -2484,9 +2491,10 @@ CG_BrutalGore_Player
 The player's own body as he sees it looking down (cg_playerbody.cpp), about to be drawn: wounded as
 anyone else is. drawn: its pose with his head and arms folded away, whole: with them where they
 are (what hits him is cut into him there). hidden: he looks through a scope, nothing is drawn.
+arms: his own arms hold the view model's hands, in sight wherever he looks.
 =================
 */
-void CG_BrutalGore_Player(centity_t *cent, refEntity_t *body, float *drawn, const float *whole, int numBones, qboolean hidden)
+void CG_BrutalGore_Player(centity_t *cent, refEntity_t *body, float *drawn, const float *whole, int numBones, qboolean hidden, qboolean arms)
 {
     int                 num = cent->currentState.number, mi, k;
     const vrGoreDraw_t *d;
@@ -2548,8 +2556,8 @@ void CG_BrutalGore_Player(centity_t *cent, refEntity_t *body, float *drawn, cons
     {
         bgTimer_t t(SLOW_POSE);
         e->viewDist = 0;
-        // (looking ahead, none of him is in sight)
-        e->detail = cg.refdefViewAngles[PITCH] > 8 ? 0 : GORE_DETAILS - 1;
+        // (looking ahead, none of him is in sight but the arms)
+        e->detail = cg.refdefViewAngles[PITCH] > 8 ? 0 : arms ? 1 : GORE_DETAILS - 1;
         Gore_SetDetail(e->body, e->detail);
         d = Gore_Draw(e->body, e->pose, bgWhite, bgNone, bgUp);
     }
@@ -2560,15 +2568,7 @@ void CG_BrutalGore_Player(centity_t *cent, refEntity_t *body, float *drawn, cons
     bgSlowTris += Gore_DrawnTris(e->body);
     body->goreDraw = d;
     body->goreMode = GORE_DRAW_SKIN;
-    if (d->numFleshIndexes > 0 && bgFleshShader) {
-        BG_AddCopy(body, ENTITYNUM_NONE, bgFleshShader, GORE_DRAW_FLESH);
-    }
-    if (d->numSoakIndexes > 0 && bgSoakShader) {
-        BG_AddCopy(body, ENTITYNUM_NONE, bgSoakShader, GORE_DRAW_SOAK);
-    }
-    if (bgInsideShader) {
-        BG_AddCopy(body, ENTITYNUM_NONE, bgInsideShader, GORE_DRAW_SKIN);
-    }
+    CG_BrutalGore_AddWounds(body, ENTITYNUM_NONE);
 }
 
 // is it our blood that flies out of whoever is hit (cg_parsemsg.cpp CG_FleshImpact)

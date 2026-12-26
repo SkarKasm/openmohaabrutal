@@ -92,7 +92,7 @@ voxel body too.
 - **Limbs.** Arms, legs and the neck are cut into slices; hits add up per slice (`Gore_WeakLimbs`), and the limb comes off once he is dead.
 - **Blasts.** The server sends `CGM_BRUTAL_GORE_BLAST` (62) from `RadiusDamage` in single player: the blast, then each one it hurt. `Gore_Blast` tears the side facing it, worst on the nearest limb, never bone, and adds splinter wounds; the nearest limb comes off a man it killed; his ragdoll is thrown.
 - **Threads.** Voxel bodies and wounds are worked out on worker threads (`cg_goreThread 0`: in the frame).
-- **The player's body.** `cg_playerbody.cpp`: `cg_playerBody 0` turns it off, `cg_playerBodyBack` is how far behind the eyes it stands.
+- **The player's body.** `cg_playerbody.cpp`: `cg_playerBody 0` turns it off, `cg_playerBodyBack` is how far behind the eyes it stands. Its arms reach to the first-person hands (`cg_playerarms.h`) in place of the first-person sleeves; `cg_playerBodyArms 0`: the sleeves as the game has them.
 
 The server and client messages changed: both sides must be this version.
 - **The skeleton is drawn as the model it is.** The voxels only say what stops a round. `skeleton.obj` is fitted to each man, bent along his own bones, whole inside him; a limb that comes off takes its bones with it. The skull keeps its proportions and is turned the way he faces.
