@@ -110,3 +110,11 @@ hard disk that wait is 5 to 200 ms, felt as a stutter at the first few kills. A 
 reads the pk3s and loose sounds through once at start, and again after each map loads, so they are in
 memory by then (`FS_ReadAhead`, qcommon/files.cpp). `cg_goreSlowLog` notes frames over 25 ms, with the
 files opened, the time spent waiting for them and the slowest.
+
+## Guts
+
+- A dead man whose belly is torn open loses up to three loops of gut out of it (`cg_brutalguts.cpp`), and the organs behind
+  the hole push out through it. Behind the ribs nothing comes out until ribs are gone. `cg_goreGuts 0` turns it off.
+- A blast that kills from close by breaks ribs away where it caught his chest, never the backbone: `cg_goreBlastRibs 0`
+  turns that off. Other bones still hold against blasts.
+- It needs the organs (`cg_goreOrgans`), so there is none of it where they are off (Quest).
