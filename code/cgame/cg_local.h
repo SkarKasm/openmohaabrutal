@@ -914,6 +914,7 @@ extern "C" {
     // cg_playerbody.cpp: the player's own body, seen when he looks down
     void CG_PlayerBody_Init(void);
     void CG_PlayerBody_Add(centity_t *cent, const refEntity_t *worldModel, qboolean armsShown);
+    void CG_PlayerBody_AddVR(centity_t *cent, const refEntity_t *worldModel, const vec3_t wrist[2], const qboolean valid[2]);
 
     //
     // cg_brutalblood.cpp

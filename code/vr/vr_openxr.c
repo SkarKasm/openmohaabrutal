@@ -486,6 +486,8 @@ static struct {
 	// Where the head was last frame, for turning walking into movement.
 	vec3_t          lastHeadOrigin;
 	qboolean        stepValid;
+	const char     *recenterWhy;
+	int             traceUntil;
 
 	// Frame timing, split by phase. See VR_TraceFrameTiming.
 	int             eyeStart;
@@ -3800,6 +3802,11 @@ static void VR_PollEvents(void)
 				((XrEventDataSessionStateChanged *)&event)->state);
 			break;
 
+		case XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING:
+			// The player held the Meta button to recentre, or the guardian moved
+			VR_Recenter("runtime recentred");
+			break;
+
 		case XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING:
 			Com_Printf("OpenXR: instance loss pending\n");
 			vr.sessionRunning = qfalse;
@@ -3983,6 +3990,10 @@ qboolean VR_BeginFrame(void)
 		vr.viewsValid = qtrue;
 
 		if (!vr.trackingOriginValid) {
+			Com_Printf("VR: tracking origin taken (%s): head %.2f m above the floor\n",
+				vr.recenterWhy ? vr.recenterWhy : "first frame",
+				(vr.views[0].pose.position.y + vr.views[1].pose.position.y) * 0.5f);
+			vr.traceUntil = Sys_Milliseconds() + 90000;
 			// Midway between the eyes is the head.
 			vr.trackingOrigin.x = (vr.views[0].pose.position.x + vr.views[1].pose.position.x) * 0.5f;
 			vr.trackingOrigin.y = (vr.views[0].pose.position.y + vr.views[1].pose.position.y) * 0.5f;
@@ -4004,7 +4015,9 @@ qboolean VR_BeginFrame(void)
 			static int lastTrace;
 			int now = Sys_Milliseconds();
 
-			if (vr_traceTracking && vr_traceTracking->integer && now - lastTrace > 1000) {
+			// Also for the first minute and a half after each recentre, so a log
+			// pulled off the headset shows where the head was during a level start
+			if (((vr_traceTracking && vr_traceTracking->integer) || now < vr.traceUntil) && now - lastTrace > ((vr_traceTracking && vr_traceTracking->integer) ? 1000 : 3000)) {
 				lastTrace = now;
 				Com_Printf("VR head: xr pos %.3f %.3f %.3f  origin %.3f %.3f %.3f  scale %.0f\n",
 					vr.views[0].pose.position.x, vr.views[0].pose.position.y, vr.views[0].pose.position.z,
@@ -4105,6 +4118,15 @@ qboolean VR_PrepareEye(int eye)
 VR_SetBaseYaw
 ==================
 */
+void VR_Recenter(const char *why)
+{
+	// The next located frame takes the head as the origin. The step is
+	// restarted too, or the jump to the new origin would walk the character.
+	vr.recenterWhy         = why;
+	vr.trackingOriginValid = qfalse;
+	vr.stepValid           = qfalse;
+}
+
 void VR_SetBaseYaw(float yaw)
 {
 	vr.baseYaw = yaw;

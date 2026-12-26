@@ -2077,10 +2077,43 @@ void CG_ModelAnim(centity_t *cent, qboolean bDoShaderTime)
             model.renderfx |= RF_FIRST_PERSON;
 
             if (!(s1->renderfx & RF_DONTDRAW)) {
-                CG_PlayerBody_Add(
-                    cent, &worldModel,
-                    (cent->currentState.eFlags & EF_UNARMED) || cg_drawviewmodel->integer <= 1 ? qtrue : qfalse
-                );
+                if (bVRHandTracked) {
+                    //
+                    // Brutally MoHAA: in a headset the body's own arms lead up to the
+                    // tracked hands, which are drawn at its wrists: the wrist of each is
+                    // where the view model's hand bone lands once that hand is placed
+                    //
+                    vec3_t   vWrist[2];
+                    qboolean bWrist[2] = {qfalse, qfalse};
+                    int      iHand;
+
+                    for (iHand = 0; iHand < 2; iHand++) {
+                        refEntity_t hand = model;
+                        int         tagNum;
+
+                        if (iHand == 0 && (!pszVROffHandSurf || !CG_VRPlaceOffHandModel(&hand))) {
+                            if (cgi.Cvar_Get("vr_bodyDebug", "0", 0)->integer) cgi.Printf("VR body: no off hand (%s)\n", pszVROffHandSurf ? "not placed" : "no surface");
+                            continue;
+                        }
+                        tagNum = cgi.Tag_NumForName(hand.tiki, iHand ? "Bip01 R Hand" : "Bip01 L Hand");
+                        if (tagNum >= 0) {
+                            orientation_t o = cgi.TIKI_Orientation(&hand, tagNum);
+                            int           k;
+
+                            VectorCopy(hand.origin, vWrist[iHand]);
+                            for (k = 0; k < 3; k++) {
+                                VectorMA(vWrist[iHand], o.origin[k], hand.axis[k], vWrist[iHand]);
+                            }
+                            bWrist[iHand] = qtrue;
+                        }
+                    }
+                    CG_PlayerBody_AddVR(cent, &worldModel, (const vec3_t *)vWrist, bWrist);
+                } else {
+                    CG_PlayerBody_Add(
+                        cent, &worldModel,
+                        (cent->currentState.eFlags & EF_UNARMED) || cg_drawviewmodel->integer <= 1 ? qtrue : qfalse
+                    );
+                }
             }
         }
     }

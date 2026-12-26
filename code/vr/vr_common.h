@@ -304,6 +304,11 @@ qboolean VR_GetHandPose(int hand, vec3_t trackingOffset, vec3_t angles, float *b
 // the game's camera, so the same rotation is not applied twice.
 void VR_SetBaseYaw(float yaw);
 
+// Takes where the head is now as the new tracking origin and its heading as
+// forward. Run at every level start and when the runtime recentres, so the
+// height and heading the player has when the level begins are the character's.
+void VR_Recenter(const char *why);
+
 // The renderer's own split of the frame, for the timing report: how long was
 // spent building the scene against how long was spent issuing it.
 void VR_TraceRenderTimes(int frontEndMsec, int backEndMsec);

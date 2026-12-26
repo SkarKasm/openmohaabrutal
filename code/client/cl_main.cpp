@@ -2767,6 +2767,16 @@ static void CL_RunStartupCommand( void ) {
 
 	if ( !activeSince ) {
 		activeSince = cls.realtime;
+#ifdef USE_OPENXR
+		// Whatever height and heading the player has as the level begins become
+		// the character's. The origin taken on the app's first frame can be far
+		// off by now - the player sat for the menus and stood up, or the runtime
+		// had not placed the floor yet when that frame came - and every level
+		// would then start with the camera that far above (or below) the body.
+		if ( VR_Enabled() ) {
+			VR_Recenter( "level start" );
+		}
+#endif
 		return;
 	}
 
@@ -2786,6 +2796,12 @@ static void CL_RunStartupCommand( void ) {
 		Cbuf_AddText( va( "%s\n", cmd->string ) );
 	}
 }
+
+#ifdef USE_OPENXR
+static void CL_VRRecenter_f( void ) {
+	VR_Recenter( "vr_recenter" );
+}
+#endif
 
 void CL_Frame ( int msec ) {
 
@@ -3863,6 +3879,9 @@ void CL_Init( void ) {
 	Cmd_AddCommand ("snd_restart", CL_Snd_Restart_f);
 	Cmd_AddCommand ("vid_restart", CL_Vid_Restart_f);
 	Cmd_AddCommand ("disconnect", CL_Disconnect_f);
+#ifdef USE_OPENXR
+	Cmd_AddCommand ("vr_recenter", CL_VRRecenter_f);
+#endif
 	Cmd_AddCommand ("record", CL_Record_f);
 	Cmd_AddCommand ("demo", CL_PlayDemo_f);
 	Cmd_AddCommand ("cinematic", CL_PlayCinematic_f);

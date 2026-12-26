@@ -2,6 +2,14 @@ if(NOT USE_OPENXR OR NOT BUILD_CLIENT)
     return()
 endif()
 
+# Cloud tests only: every VR code path, with a pretend headset and no runtime
+if(USE_OPENXR_STUB)
+    list(APPEND CLIENT_DEFINITIONS USE_OPENXR)
+    list(APPEND CLIENT_LIBRARY_SOURCES ${SOURCE_DIR}/vr/vr_stub.c)
+    list(APPEND RENDERER_DEFINITIONS USE_OPENXR)
+    return()
+endif()
+
 # The Khronos loader is the vendor-neutral one: it finds whatever runtime the
 # device provides (Meta, Pico, SteamVR) rather than binding us to a vendor SDK.
 include(FetchContent)
