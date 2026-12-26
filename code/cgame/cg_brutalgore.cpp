@@ -41,6 +41,7 @@ any later version.
 #    define BG_ORGANS "1"
 #endif
 #include "cg_gore.h"
+#include "cg_brutalguts.h"
 #include "cg_ragdoll.h"
 #include "../tiki/tiki_shared.h"
 
@@ -66,6 +67,8 @@ any later version.
 
 static cvar_t *cg_gore;             // 0: none of this
 static cvar_t *cg_goreBlastLimbs; // a blast close enough also takes limbs off, beside the wounds it tears
+static cvar_t *cg_goreGuts;         // organs and guts come out of the dead who are torn open (0: they stay in)
+static cvar_t *cg_goreBlastRibs;    // a blast right at his chest breaks ribs away (0: never bone)
 static cvar_t *cg_gorePlayer;       // the player's own body is wounded too (0: never)
 static cvar_t *cg_goreUnit;         // a model unit in metres (MoHAA's characters are made in centimetres)
 static cvar_t *cg_goreCell;         // voxel size, inches
@@ -280,6 +283,7 @@ CG_BrutalGore_Init / Clear / Shutdown
 static void BG_FreeAll(void)
 {
     Gore_Shutdown();
+    CG_Guts_Clear();
     memset(bgModels, 0, sizeof(bgModels));
     memset(bgEnts, 0, sizeof(bgEnts));
     memset(bgPieces, 0, sizeof(bgPieces));
@@ -303,6 +307,8 @@ void CG_BrutalGore_Init(void)
     cg_goreSkeleton      = cgi.Cvar_Get("cg_goreSkeleton", "1", CVAR_ARCHIVE | CVAR_LATCH);
     cg_goreBloodRuns = cgi.Cvar_Get("cg_goreBloodRuns", "1", CVAR_ARCHIVE);
     cg_goreSever     = cgi.Cvar_Get("cg_goreSever", "1", CVAR_ARCHIVE);
+    cg_goreGuts      = cgi.Cvar_Get("cg_goreGuts", "1", CVAR_ARCHIVE);
+    cg_goreBlastRibs = cgi.Cvar_Get("cg_goreBlastRibs", "1", CVAR_ARCHIVE);
     cg_goreBlastLimbs = cgi.Cvar_Get("cg_goreBlastLimbs", "1", CVAR_ARCHIVE);
 
     CG_BB_Init();
@@ -693,6 +699,7 @@ static bgEnt_t *BG_Ent(int entityNum)
 static void BG_FreeEnt(bgEnt_t *e)
 {
     if (e->body) {
+        CG_Guts_Free(e->body);
         Gore_FreeBody(e->body);
     }
     memset(e, 0, sizeof(*e));
@@ -1863,6 +1870,13 @@ static void BG_BlastDue(void)
                 VectorCopy(from, hit);
                 cells = Gore_BlastAt(e->body, e->pose, from, 0.010f + 0.045f * e->blastPower, (unsigned)rand(), hit);
                 BG_PickLimbs(e, hit);
+                // (only one that kills him, and from close by: further off his ribs hold)
+                if (cg_goreBlastRibs->integer && (e->blastDue & 2) && e->blastPower > 0.6f) {
+                    int ribs = Gore_BreakRibs(e->body, e->pose, hit, 0.055f + 0.07f * (e->blastPower - 0.6f), (unsigned)rand());
+                    if (cg_goreDebug->integer) {
+                        cgi.Printf("brutal gore: %d ribs broken: %d voxels\n", e->entityNum, ribs);
+                    }
+                }
                 BG_ToWorld(e->origin, e->axis, e->scale, hit, at, qfalse);
             }
             if (cg_goreDebug->integer) {
@@ -2281,6 +2295,8 @@ round the edges of the wounds, some at once, more as he comes to rest (and what 
 is the lower one).
 =================
 */
+static void BG_Guts(bgEnt_t *e);
+
 static void BG_Edges(bgEnt_t *e)
 {
     float  at[8][3], out[8][3];
@@ -2499,6 +2515,9 @@ void CG_BrutalGore_Body(centity_t *cent, refEntity_t *model, int parent)
             e->detail = GORE_DETAILS - 1; // (behind him, or off to the side: the least there is)
         }
         Gore_SetDetail(e->body, e->detail);
+        if (dead) {
+            BG_Guts(e);
+        }
         d = Gore_Draw(e->body, e->pose, bgWhite, bgNone, bgUp);
     }
     if (!d) {
@@ -2520,6 +2539,27 @@ void CG_BrutalGore_Body(centity_t *cent, refEntity_t *model, int parent)
     if (bgInsideShader) {
         BG_AddCopy(model, parent, bgInsideShader, GORE_DRAW_SKIN);
     }
+}
+
+// what comes out of him where he is torn open (cg_brutalguts.cpp)
+static void BG_Guts(bgEnt_t *e)
+{
+    gutsBody_t b;
+    int        bone[24], k;
+
+    if (!cg_goreGuts->integer || e->blastDue || BG_IsPlayer(e->entityNum)) {
+        return; // (what a blast does to him comes first)
+    }
+    b.body   = e->body;
+    b.pose   = e->pose;
+    b.scale  = e->scale;
+    b.metres = bgUnitLoaded;
+    VectorCopy(e->origin, b.origin);
+    for (k = 0; k < 3; k++) {
+        VectorCopy(e->axis[k], b.axis[k]);
+    }
+    b.numCaps = BG_Caps(e, b.a, b.b, b.r, bone);
+    CG_Guts_Body(&b);
 }
 
 /*
