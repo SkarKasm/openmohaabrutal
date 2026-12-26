@@ -893,8 +893,7 @@ extern "C" {
 
     // cg_playerbody.cpp: the player's own body, seen when he looks down
     void CG_PlayerBody_Init(void);
-    // true: the view model's hands are on his own arms, its sleeves aren't to be drawn
-    qboolean CG_PlayerBody_Add(centity_t *cent, const refEntity_t *worldModel, refEntity_t *viewModel, qboolean armsShown);
+    void CG_PlayerBody_Add(centity_t *cent, const refEntity_t *worldModel, qboolean armsShown);
 
     //
     // cg_brutalblood.cpp
@@ -924,8 +923,7 @@ extern "C" {
     void CG_BrutalGore_Body(centity_t *cent, refEntity_t *model, int parent);
     void CG_BrutalGore_AddFrame(void);
     qboolean CG_BrutalGore_Sprays(void);
-    void CG_BrutalGore_Player(centity_t *cent, refEntity_t *body, float *drawn, const float *whole, int numBones, qboolean hidden, qboolean arms);
-    void CG_BrutalGore_AddWounds(const refEntity_t *model, int parent);
+    void CG_BrutalGore_Player(centity_t *cent, refEntity_t *body, float *drawn, const float *whole, int numBones, qboolean hidden);
     void CG_BrutalGore_PhysicsTime(double ms); // (cg_goreSlowLog)
     void CG_BrutalGore_FrameTime(int done);
     void CG_BrutalGore_Test_f(void);
