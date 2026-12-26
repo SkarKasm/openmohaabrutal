@@ -994,6 +994,7 @@ void SV_ServerLoaded( void ) {
 	}
 
 	sv.state = SS_GAME;
+	FS_ReadAhead();
 	sv.timeResidual = 0;
 	svs.startTime = svs.time - svs.mapTime;
 	if( svs.startTime < 0 )

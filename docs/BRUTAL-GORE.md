@@ -102,3 +102,11 @@ The server and client messages changed: both sides must be this version.
 - **In nobody's way.** A dying man's game body stops being solid as he dies, not when the stock death animation ends, and the client no longer takes a box only bullets hit (a soldier lying down) for one that stops the player.
 - **Head shots kill** (`g_headshotKills` 1; single player, the other side only, not those the level keeps alive). The server scores the head and the helmet; the client also tells it when a round went through the head as drawn (`hrhead`), which on a reeling man isn't where the server's copy of him has it.
 - **What the dead drop is loose** (`cg_itemPhysics` 1, `cg_physitem.cpp`): weapons, items and helmets are rigid boxes in the ragdolls' physics, marked by the server with `EF_LOOSE_ITEM`. The client tells the server where they lie (`hritem`), so they are picked up there.
+
+## Files read ahead (`fs_readAhead`, 1)
+
+The game reads a sound, model or texture the first time it is needed, in the middle of a frame. On a
+hard disk that wait is 5 to 200 ms, felt as a stutter at the first few kills. A background thread now
+reads the pk3s and loose sounds through once at start, and again after each map loads, so they are in
+memory by then (`FS_ReadAhead`, qcommon/files.cpp). `cg_goreSlowLog` notes frames over 25 ms, with the
+files opened, the time spent waiting for them and the slowest.
