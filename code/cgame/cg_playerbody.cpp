@@ -16,7 +16,9 @@ or (at your option) any later version.
 // Look down, and there are your legs, boots and uniform. The model the other players and the
 // mirrors see, in the animation the server has it in, a little behind the eyes. Its head is folded
 // away into the neck (the eyes would be inside it), and its arms into the shoulders while the view
-// model's own arms are shown. cg_playerBody 0: none, as the game had it.
+// model's own arms are shown. Its neck is kept just behind and below the eyes (cg_playerBodyNeck,
+// units behind them; -1: placed cg_playerBodyBack behind his origin, as before), so a crouch that
+// leans his trunk forward doesn't put his chest in the camera. cg_playerBody 0: none, as the game had it.
 
 #include "cg_local.h"
 #include "cg_gore.h"
@@ -25,6 +27,7 @@ or (at your option) any later version.
 
 static cvar_t *cg_playerBody;
 static cvar_t *cg_playerBodyBack;
+static cvar_t *cg_playerBodyNeck;
 
 static dtiki_t *pbTiki;
 static int      pbNumBones;             // 0: not a man we know, not drawn
@@ -35,6 +38,7 @@ void CG_PlayerBody_Init(void)
 {
     cg_playerBody     = cgi.Cvar_Get("cg_playerBody", "1", CVAR_ARCHIVE);
     cg_playerBodyBack = cgi.Cvar_Get("cg_playerBodyBack", "10", CVAR_ARCHIVE);
+    cg_playerBodyNeck = cgi.Cvar_Get("cg_playerBodyNeck", "7", CVAR_ARCHIVE);
     pbTiki            = NULL;
 }
 
@@ -127,6 +131,26 @@ void CG_PlayerBody_Add(centity_t *cent, const refEntity_t *worldModel, qboolean 
     }
     if (!pbNumBones || pbNumBones != cgi.Gore_GetPose(&body, pose, PB_MAX_BONES)) {
         return;
+    }
+    if (cg_playerBodyNeck->value >= 0) {
+        // his neck goes where his eyes are, whatever the animation does with his trunk: crouched,
+        // the animation leans him forward and would put his chest into the camera. The neck sits
+        // cg_playerBodyNeck units behind the eyes and a little below them; the rest hangs from it.
+        float  s = body.tiki->load_scale * (body.scale > 0 ? body.scale : 1.0f);
+        vec3_t n, neckWorld, want, d;
+        for (int k = 0; k < 3; k++) {
+            n[k] = (pose[pbJoint[1] * 12 + 9 + k] + body.tiki->load_origin[k]) * s;
+        }
+        VectorCopy(body.origin, neckWorld);
+        for (int k = 0; k < 3; k++) {
+            VectorMA(neckWorld, n[k], body.axis[k], neckWorld);
+        }
+        VectorMA(cg.refdef.vieworg, -cg_playerBodyNeck->value, body.axis[0], want);
+        VectorSubtract(want, neckWorld, d);
+        // (up and down only if it would come up into the eyes: his feet stay on the ground)
+        d[2] = neckWorld[2] > cg.refdef.vieworg[2] - 3 ? cg.refdef.vieworg[2] - 3 - neckWorld[2] : 0;
+        VectorAdd(body.origin, d, body.origin);
+        VectorCopy(body.origin, body.oldorigin);
     }
     for (i = 1; i < 4; i++) {
         VectorCopy(pose + pbJoint[i] * 12 + 9, joint[i]);

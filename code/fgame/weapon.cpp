@@ -2496,6 +2496,19 @@ void Weapon::PickupWeapon(Event *ev)
         hasclass = false;
     }
 
+    if (!hasweapon && hasclass && !g_gametype->integer && other->IsSubclassOfPlayer()) {
+        // Brutally MoHAA, single player: another weapon of a type he already carries (a second
+        // rifle, a second SMG) is taken too, not just its ammo; pressing that type's key again
+        // goes from one to the next (Sentient::EventUseWeaponClass). g_weaponSlots 0: as the game had it
+        static cvar_t *g_weaponSlots;
+        if (!g_weaponSlots) {
+            g_weaponSlots = gi.Cvar_Get("g_weaponSlots", "1", CVAR_ARCHIVE);
+        }
+        if (g_weaponSlots->integer && !(weapon_class & (WEAPON_CLASS_GRENADE | WEAPON_CLASS_ANY_ITEM))) {
+            hasclass = false;
+        }
+    }
+
     if (!hasweapon && !hasclass) {
         if (other->IsSubclassOfPlayer()) {
             gi.SendServerCommand(
