@@ -59,6 +59,7 @@ any later version.
 
 static cvar_t *cg_gore;             // 0: none of this
 static cvar_t *cg_goreBlastLimbs; // a blast close enough also takes limbs off, beside the wounds it tears
+static cvar_t *cg_gorePlayer;       // the player's own body is wounded too (0: never)
 static cvar_t *cg_goreUnit;         // a model unit in metres (MoHAA's characters are made in centimetres)
 static cvar_t *cg_goreCell;         // voxel size, inches
 static cvar_t *cg_goreDebug;
@@ -175,6 +176,59 @@ static qboolean BG_On(void)
     return cg_gore && cg_gore->integer && cgs.gametype == GT_SINGLE_PLAYER;
 }
 
+// the player himself: his body as he sees it, looking down (cg_playerbody.cpp), or from behind
+static qboolean BG_IsPlayer(int entityNum)
+{
+    return cg.snap && entityNum == cg.snap->ps.clientNum ? qtrue : qfalse;
+}
+
+static qboolean BG_PlayerOn(void)
+{
+    return cg_gorePlayer && cg_gorePlayer->integer ? qtrue : qfalse;
+}
+
+static float  bgPlayerWhole[BG_MAX_BONES * 12]; // his pose with his head and arms where they are
+static vec3_t bgPlayerShift;                    // from where the server has him to where he's drawn
+static int    bgPlayerBones;                    // 0: seen from behind, his pose is the whole one
+static int    bgPlayerHealth;
+
+// while it lasts his pose is the whole one: what hits him, hits him there
+struct bgWhole_t {
+    bgEnt_t *e;
+    float    drawn[BG_MAX_BONES * 12];
+    bgWhole_t(bgEnt_t *ent) : e(NULL)
+    {
+        if (BG_IsPlayer(ent->entityNum) && bgPlayerBones && ent->posed && bgPlayerBones == ent->numBones) {
+            e = ent;
+            memcpy(drawn, e->pose, sizeof(float) * 12 * bgPlayerBones);
+            memcpy(e->pose, bgPlayerWhole, sizeof(float) * 12 * bgPlayerBones);
+        }
+    }
+    ~bgWhole_t()
+    {
+        if (e) {
+            memcpy(e->pose, drawn, sizeof(float) * 12 * bgPlayerBones);
+        }
+    }
+};
+
+// is this bone of his folded away (his head, his arms): nothing to bleed from there
+static qboolean BG_Folded(const bgEnt_t *e, int bone)
+{
+    const float *m = e->pose + bone * 12;
+    int          k;
+
+    if (bone < 0 || bone >= e->numBones || !BG_IsPlayer(e->entityNum) || !bgPlayerBones) {
+        return qfalse;
+    }
+    for (k = 0; k < 9; k++) {
+        if (m[k]) {
+            return qfalse;
+        }
+    }
+    return qtrue;
+}
+
 static float BG_Unit(void)
 {
     float u = cg_goreUnit ? cg_goreUnit->value : 0.01f;
@@ -235,6 +289,7 @@ void CG_BrutalGore_Init(void)
     cg_goreUnit      = cgi.Cvar_Get("cg_goreMetres", "0.01", 0);
     cg_goreCell      = cgi.Cvar_Get("cg_goreVoxel", "0.4", CVAR_ARCHIVE);
     cg_goreDebug     = cgi.Cvar_Get("cg_goreDebug", "0", 0);
+    cg_gorePlayer    = cgi.Cvar_Get("cg_gorePlayer", "1", CVAR_ARCHIVE);
     cg_goreSpray     = cgi.Cvar_Get("cg_goreSpray", "1", CVAR_ARCHIVE);
     cg_gorePool      = cgi.Cvar_Get("cg_gorePool", "7", CVAR_ARCHIVE);
     cg_goreShotsPerFrame = cgi.Cvar_Get("cg_goreShotsPerFrame", "3", CVAR_ARCHIVE);
@@ -994,7 +1049,7 @@ static void BG_Pump(bgEnt_t *e)
         int        age = cg.time - w->born;
         vec3_t     tip, p, q, wp, wq, n, down;
 
-        if (age < 0 || age > BG_SEEP_MS || w->bone < 0) {
+        if (age < 0 || age > BG_SEEP_MS || w->bone < 0 || BG_Folded(e, w->bone)) {
             continue;
         }
         Gore_RestToPose(e->body, e->pose, w->bone, w->restPoint, p);
@@ -1011,7 +1066,8 @@ static void BG_Pump(bgEnt_t *e)
         if (VectorNormalize(down) < 0.1f) {
             PerpendicularVector(down, n);
         }
-        if (age < BG_PUMP_MS && !w->dead && pumps < BG_PUMPS_A_FRAME) {
+        // (his own: no jets up into his eyes)
+        if (age < BG_PUMP_MS && !w->dead && pumps < BG_PUMPS_A_FRAME && !BG_IsPlayer(e->entityNum)) {
             pumps++;
             CG_BB_Wound(
                 &w->pump, wp, n, down, w->artery ? BB_ARTERY : BB_FLOW,
@@ -1210,21 +1266,30 @@ static qboolean BG_EnsureBody(bgEnt_t *e)
     return e->body ? qtrue : qfalse;
 }
 
-static void BG_Shot(int entityNum, const vec3_t point, const vec3_t dir, int damage, int location, int calibre)
+static int   BG_AimAt(bgEnt_t *e, const vec3_t point, const vec3_t dir, vec3_t at);
+static float BG_SegSeg(const vec3_t p0, const vec3_t p1, const vec3_t q0, const vec3_t q1, float *sOut);
+
+static void BG_Shot(int entityNum, const vec3_t where, const vec3_t dir, int damage, int location, int calibre)
 {
+    vec3_t     point;
     bgEnt_t   *e;
     bgModel_t *m;
     vec3_t     p, d, out;
     goreShot_t r;
     float      energy, rIn, rOut;
-    int        mi, bone;
+    int        mi, bone, k;
     qboolean   small;
 
-    if (!BG_On() || !cg.snap || entityNum < 0 || entityNum >= MAX_GENTITIES || entityNum == cg.snap->ps.clientNum) {
+    if (!BG_On() || !cg.snap || entityNum < 0 || entityNum >= MAX_GENTITIES
+        || (BG_IsPlayer(entityNum) && !BG_PlayerOn())) {
         if (cg_goreDebug->integer) {
             cgi.Printf("brutal gore: shot at %d not taken (gore off or not single player)\n", entityNum);
         }
         return;
+    }
+    VectorCopy(where, point);
+    if (BG_IsPlayer(entityNum) && bgPlayerBones) {
+        VectorAdd(point, bgPlayerShift, point);
     }
     e = BG_Ent(entityNum);
     if (!e || cg.time - e->lastSeen > 500) {
@@ -1252,12 +1317,15 @@ static void BG_Shot(int entityNum, const vec3_t point, const vec3_t dir, int dam
     if (!BG_EnsureBody(e)) {
         return;
     }
+    bgWhole_t whole(e);
     BG_Round(calibre, damage, &energy, &rIn, &rOut, &small);
     if (cg_bloodFX_On()) {
         CG_BB_Impact(point, dir, entityNum, damage);
         // the neck, the head or a thigh: an artery, a spurt out of the exit
-        if (location == HITLOC_NECK || location == HITLOC_HEAD || location == HITLOC_R_LEG_UPPER
-            || location == HITLOC_L_LEG_UPPER) {
+        // (not his own: it would be in his eyes)
+        if (!BG_IsPlayer(entityNum)
+            && (location == HITLOC_NECK || location == HITLOC_HEAD || location == HITLOC_R_LEG_UPPER
+                || location == HITLOC_L_LEG_UPPER)) {
             vec3_t d;
             VectorNormalize2(dir, d);
             d[2] += 0.2f;
@@ -1281,8 +1349,15 @@ static void BG_Shot(int entityNum, const vec3_t point, const vec3_t dir, int dam
             rOut   = 0.011f;
         }
     }
-    if (!(small ? Gore_ShotSmall(e->body, e->pose, p, d, rIn, energy, &r)
-                : Gore_Shot(e->body, e->pose, p, d, rIn, rOut, energy, &r))) {
+    k = small ? Gore_ShotSmall(e->body, e->pose, p, d, rIn, energy, &r)
+              : Gore_Shot(e->body, e->pose, p, d, rIn, rOut, energy, &r);
+    if (!k && BG_IsPlayer(entityNum) && BG_AimAt(e, point, dir, point)) {
+        // (the body he sees stands straighter than the one the server shot at: into the nearest of it)
+        BG_ToModel(e->origin, e->axis, e->scale, point, p, qfalse);
+        k = small ? Gore_ShotSmall(e->body, e->pose, p, d, rIn, energy, &r)
+                  : Gore_Shot(e->body, e->pose, p, d, rIn, rOut, energy, &r);
+    }
+    if (!k) {
         if (cg_goreDebug->integer) {
             cgi.Printf("brutal gore: shot at %d missed its body\n", entityNum);
         }
@@ -1339,6 +1414,31 @@ static void BG_Shot(int entityNum, const vec3_t point, const vec3_t dir, int dam
     VectorCopy(dir, e->severDir);
 }
 
+// the player's limb nearest a bullet's path: where to shoot from to go through the middle of it
+static int BG_AimAt(bgEnt_t *e, const vec3_t point, const vec3_t dir, vec3_t at)
+{
+    vec3_t a[24], b[24], from, to, mid;
+    float  r[24], best = 1e18f, s;
+    int    bone[24], i, pick = -1, n = BG_Caps(e, a, b, r, bone);
+
+    VectorMA(point, -40, dir, from);
+    VectorMA(point, 80, dir, to);
+    for (i = 0; i < n; i++) {
+        float d2 = BG_SegSeg(from, to, a[i], b[i], &s);
+        if (d2 < best) {
+            best = d2;
+            pick = i;
+        }
+    }
+    if (pick < 0) {
+        return 0;
+    }
+    VectorAdd(a[pick], b[pick], mid);
+    VectorScale(mid, 0.5f, mid);
+    VectorMA(mid, -(r[pick] + 4.0f), dir, at);
+    return 1;
+}
+
 static void BG_SeverDue(void)
 {
     int i;
@@ -1377,7 +1477,7 @@ static int BG_ToBone(int entityNum, const vec3_t point, const vec3_t dir, vec3_t
     float      best = 1e9f;
     int        i, k, bone = -1;
 
-    if (!e || cg.time - e->lastSeen > 500) {
+    if (!e || cg.time - e->lastSeen > 500 || BG_IsPlayer(entityNum)) { // (himself: BG_Shot puts it where he is)
         return -1;
     }
     if ((e->model = BG_Model(e->tiki, e->ref.hModel, 2)) < 0 || bgModels[e->model].gore <= 0) {
@@ -1708,6 +1808,7 @@ static void BG_BlastDue(void)
             continue;
         }
         if (e->blastDue & 1) {
+            bgWhole_t whole(e);
             e->blastDue &= ~1;
             // (from the ground it can come from right under him: seen from a little above it)
             VectorCopy(e->blastOrigin, at);
@@ -1762,6 +1863,9 @@ static void BG_Blasted(bgEnt_t *e, const vec3_t origin, float power, qboolean ki
     if (e->blastTime && cg.time >= e->blastTime && cg.time - e->blastTime < 600 && !killed) {
         return;
     }
+    if (BG_IsPlayer(e->entityNum) && e->blasts >= BG_MAX_BLASTS) {
+        return; // (he lives through many: until he is patched up, no more off him than this)
+    }
     if (e->dead && (e->blasts >= BG_MAX_BLASTS || (e->blastTime && cg.time >= e->blastTime && cg.time - e->blastTime < 600))) {
         return; // (barrels going off one after another: the dead were cut up again by each)
     }
@@ -1799,7 +1903,7 @@ void CG_BrutalGore_ParseBlast(void)
     if (entityNum != ENTITYNUM_NONE) {
         bgEnt_t *e;
         CG_Ragdoll_Blasted(entityNum, origin, radius, speed);
-        if (BG_On() && cg.snap && entityNum != cg.snap->ps.clientNum && (e = BG_Ent(entityNum)) != NULL
+        if (BG_On() && cg.snap && (!BG_IsPlayer(entityNum) || BG_PlayerOn()) && (e = BG_Ent(entityNum)) != NULL
             && cg.time - e->lastSeen <= 1000) {
             if (killed & 2) {
                 // one of ours, and he lives: kept for if he doesn't (BG_Hold)
@@ -2066,6 +2170,25 @@ static void BG_AddCopy(const refEntity_t *body, int parent, qhandle_t shader, in
 
 /*
 =================
+BG_PlayerHeals
+
+Patched up to full health again, the player's own body is whole again (he is hit so many times in
+a level that there would be little left of it to look down at).
+=================
+*/
+static void BG_PlayerHeals(void)
+{
+    int      health = cg.snap->ps.stats[STAT_HEALTH], full = cg.snap->ps.stats[STAT_MAXHEALTH];
+    bgEnt_t *e;
+
+    if (full > 0 && health >= full && bgPlayerHealth > 0 && bgPlayerHealth < full && (e = BG_Ent(cg.snap->ps.clientNum)) != NULL) {
+        BG_FreeEnt(e);
+    }
+    bgPlayerHealth = health;
+}
+
+/*
+=================
 BG_Detail
 
 How finely a body is drawn (cg_gore.h Gore_SetDetail): all of it within five metres, the three
@@ -2131,6 +2254,7 @@ static void BG_Edges(bgEnt_t *e)
     for (k = 0; k < 3; k++) {
         down[k] = -e->axis[k][2];
     }
+    bgWhole_t whole(e);
     n = Gore_WoundEdges(e->body, e->pose, down, at, out, 8, (unsigned)rand());
     for (k = 0; k < n; k++) {
         Gore_Bleed(e->body, e->pose, at[k], out[k], 2.4f, 4, (unsigned)cg.time * 31u + rand());
@@ -2241,12 +2365,17 @@ void CG_BrutalGore_Body(centity_t *cent, refEntity_t *model, int parent)
     model->goreDraw  = NULL;
     model->goreMode  = GORE_DRAW_NONE;
     model->goreBones = NULL;
-    if (!BG_On() || !cg.snap || !model->tiki || !model->tiki->a || !model->tiki->a->bIsCharacter || num == cg.snap->ps.clientNum
+    if (!BG_On() || !cg.snap || !model->tiki || !model->tiki->a || !model->tiki->a->bIsCharacter
+        || (num == cg.snap->ps.clientNum && (!cg.renderingThirdPerson || !BG_PlayerOn()))
         || (model->renderfx & (RF_FIRST_PERSON | RF_DEPTHHACK))) {
         return;
     }
     if (bgUnitLoaded != BG_Unit()) {
         CG_BrutalGore_Init(); // cg_goreUnit changed: the models are made again
+    }
+    if (num == cg.snap->ps.clientNum) {
+        bgPlayerBones = 0;
+        BG_PlayerHeals();
     }
     e = BG_Ent(num);
     // someone new in that entity (another character, back to life, long gone): a clean body
@@ -2346,6 +2475,106 @@ void CG_BrutalGore_Body(centity_t *cent, refEntity_t *model, int parent)
     if (bgInsideShader) {
         BG_AddCopy(model, parent, bgInsideShader, GORE_DRAW_SKIN);
     }
+}
+
+/*
+=================
+CG_BrutalGore_Player
+
+The player's own body as he sees it looking down (cg_playerbody.cpp), about to be drawn: wounded as
+anyone else is. drawn: its pose with his head and arms folded away, whole: with them where they
+are (what hits him is cut into him there). hidden: he looks through a scope, nothing is drawn.
+=================
+*/
+void CG_BrutalGore_Player(centity_t *cent, refEntity_t *body, float *drawn, const float *whole, int numBones, qboolean hidden)
+{
+    int                 num = cent->currentState.number, mi, k;
+    const vrGoreDraw_t *d;
+    bgEnt_t            *e;
+
+    if (!BG_On() || !BG_PlayerOn() || !cg.snap || !body->tiki || !body->tiki->a || !body->tiki->a->bIsCharacter
+        || numBones > BG_MAX_BONES) {
+        bgPlayerBones = 0;
+        return;
+    }
+    if (bgUnitLoaded != BG_Unit()) {
+        CG_BrutalGore_Init();
+    }
+    BG_PlayerHeals();
+    e = BG_Ent(num);
+    if (e && (e->tiki != body->tiki || e->dead || cg.time < e->lastSeen || cg.time - e->lastSeen > 30000)) {
+        BG_FreeEnt(e);
+        e = NULL;
+    }
+    if (!e) {
+        e       = BG_NewEnt(num);
+        e->tiki = body->tiki;
+    }
+    e->lastSeen  = cg.time ? cg.time : 1;
+    e->ref       = *body;
+    e->parent    = ENTITYNUM_NONE;
+    e->numBones  = numBones;
+    e->posed     = qtrue;
+    e->dead      = qfalse;
+    e->scale     = body->tiki->load_scale * (body->scale > 0 ? body->scale : 1.0f);
+    bgPlayerBones = numBones;
+    memcpy(e->pose, drawn, sizeof(float) * 12 * numBones);
+    memcpy(bgPlayerWhole, whole, sizeof(float) * 12 * numBones);
+    VectorCopy(body->origin, e->origin);
+    VectorSubtract(body->origin, cent->lerpOrigin, bgPlayerShift);
+    for (k = 0; k < 3; k++) {
+        VectorCopy(body->axis[k], e->axis[k]);
+    }
+    {
+        bgTimer_t t(SLOW_NEWMEN);
+        mi = BG_Model(e->tiki, body->hModel, 1);
+    }
+    if (!e->body) {
+        return;
+    }
+    if (mi < 0 || bgModels[mi].gore <= 0 || bgModels[mi].numBones != numBones) {
+        return;
+    }
+    Gore_SetTime(cg.time);
+    BG_Pump(e);
+    {
+        bgTimer_t t(SLOW_RUNS);
+        BG_Edges(e);
+        BG_RunsFrame(e->body, e->pose, e->origin, e->axis, e->scale);
+    }
+    if (hidden) {
+        return;
+    }
+    {
+        bgTimer_t t(SLOW_POSE);
+        e->viewDist = 0;
+        // (looking ahead, none of him is in sight)
+        e->detail = cg.refdefViewAngles[PITCH] > 8 ? 0 : GORE_DETAILS - 1;
+        Gore_SetDetail(e->body, e->detail);
+        d = Gore_Draw(e->body, e->pose, bgWhite, bgNone, bgUp);
+    }
+    if (!d) {
+        return;
+    }
+    bgSlowBodies++;
+    bgSlowTris += Gore_DrawnTris(e->body);
+    body->goreDraw = d;
+    body->goreMode = GORE_DRAW_SKIN;
+    if (d->numFleshIndexes > 0 && bgFleshShader) {
+        BG_AddCopy(body, ENTITYNUM_NONE, bgFleshShader, GORE_DRAW_FLESH);
+    }
+    if (d->numSoakIndexes > 0 && bgSoakShader) {
+        BG_AddCopy(body, ENTITYNUM_NONE, bgSoakShader, GORE_DRAW_SOAK);
+    }
+    if (bgInsideShader) {
+        BG_AddCopy(body, ENTITYNUM_NONE, bgInsideShader, GORE_DRAW_SKIN);
+    }
+}
+
+// is it our blood that flies out of whoever is hit (cg_parsemsg.cpp CG_FleshImpact)
+qboolean CG_BrutalGore_Sprays(void)
+{
+    return BG_On() && cg_bloodFX_On() ? qtrue : qfalse;
 }
 
 /*

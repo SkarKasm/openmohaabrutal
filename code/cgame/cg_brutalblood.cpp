@@ -24,7 +24,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 //
 // Ported from Brutally RealRTCW VR's cgame/cg_vrblood.c (vr_bloodFX, vr_bloodRuns):
 //
-// - a hit (CG_BB_Impact): a fine mist sprayed out of the exit side and a little back towards
+// - a hit (CG_BB_Impact): a cloud of blood bursting out of the hole and out behind him
+//   (cg_bloodSpray: how much, 1; 0 none), a fine mist sprayed out of the exit side and a little back towards
 //   the shooter, and a few heavier drops that splash on the floor and the wall behind him;
 // - drops off a wound (CG_BB_Drip) and spurts (CG_BB_Spurt), a spurt drawn as one rope of blood
 //   that breaks into drops as it flies;
@@ -63,7 +64,8 @@ enum {
     BB_MIST,
     BB_GLOB,
     BB_STREAM,
-    BB_DRIP
+    BB_DRIP,
+    BB_PUFF                         // the cloud: a picture of torn mist, swelling and thinning
 };
 
 typedef struct {
@@ -96,8 +98,8 @@ static int      bbDropsLive, bbOnBodies;
 
 static bbDrop_t  bbDrops[BB_MAX];
 static int       bbNext, bbLastUpdate, bbMarkSecond, bbMarksThisSecond;
-static qhandle_t bbDotShader, bbRopeShader, bbPoolShader;
-static cvar_t   *cg_bloodFX, *cg_bloodRuns, *cg_bloodTime, *cg_bloodRound, *cg_bloodDebug;
+static qhandle_t bbDotShader, bbRopeShader, bbPoolShader, bbMistShader;
+static cvar_t   *cg_bloodFX, *cg_bloodRuns, *cg_bloodTime, *cg_bloodRound, *cg_bloodDebug, *cg_bloodSpray;
 static int       bbOnWorld, bbDebugSecond, bbPolys;
 static float     bbPixel;
 
@@ -126,10 +128,12 @@ void CG_BB_Init(void)
     cg_bloodTime  = cgi.Cvar_Get("cg_bloodTime", "120", CVAR_ARCHIVE);
     cg_bloodRound = cgi.Cvar_Get("cg_bloodRound", "1", CVAR_ARCHIVE);
     cg_bloodDebug = cgi.Cvar_Get("cg_bloodDebug", "0", 0);
+    cg_bloodSpray = cgi.Cvar_Get("cg_bloodSpray", "1", CVAR_ARCHIVE);
 
     bbDotShader  = cgi.R_RegisterShader("brutalgore/blooddrop");
     bbRopeShader = cgi.R_RegisterShader("brutalgore/bloodrope");
     bbPoolShader = cgi.R_RegisterShader("brutalgore/bloodpool");
+    bbMistShader = cgi.R_RegisterShader("brutalgore/bloodmist");
     CG_BB_Clear();
 }
 
@@ -156,6 +160,10 @@ static bbDrop_t *BB_New(int kind, const vec3_t pos, const vec3_t vel, float size
         d->drag    = 3.0f;
         d->alpha   = 0.8f;
         d->amount  = 0.6f * size * size;
+        break;
+    case BB_PUFF:
+        d->drag  = 5.0f;
+        d->alpha = 0.95f;
         break;
     case BB_GLOB:
         d->stretch = 0.025f;
@@ -185,6 +193,60 @@ static void BB_Spread(const vec3_t dir, float spread, vec3_t out)
     out[1] = dir[1] + crandom() * spread;
     out[2] = dir[2] + crandom() * spread;
     VectorNormalize(out);
+}
+
+/*
+=================
+BB_Spray
+
+What is seen of a hit: a burst of blood out of the hole back at whoever fired (the side of him he
+sees), and a bigger one out behind him, with drops thrown through both. In place of the grey dust
+the game had there (cg_parsemsg.cpp CG_FleshImpact).
+=================
+*/
+static void BB_Spray(const vec3_t point, const vec3_t dir, const vec3_t back, int entityNum, float scale, int nth)
+{
+    float  much = cg_bloodSpray ? cg_bloodSpray->value : 1.0f;
+    vec3_t v, at;
+    int    i, n;
+
+    if (much <= 0 || !bbMistShader || nth > 7) {
+        return;
+    }
+    much = much > 3 ? 3 : much;
+    if (cg.snap && entityNum == cg.snap->ps.clientNum) {
+        return; // (himself: it would only be a red screen)
+    }
+    // (a shotgun's pellets, a blast's fragments: a cloud each would be a wall of it)
+    n = nth ? 1 : (int)(3 * much + 0.5f);
+    for (i = 0; i < n; i++) {
+        bbDrop_t *d;
+        BB_Spread(back, 0.45f, v);
+        VectorScale(v, (30 + random() * 90) * scale * BB_U, v);
+        v[2] += 40 * BB_U;
+        VectorMA(point, 1.5f * BB_U, back, at);
+        d = BB_New(BB_PUFF, at, v, (10.0f + random() * 6.0f) * scale, 380 + rand() % 250, entityNum);
+        d->stretch = random() * 360;
+    }
+    n = nth ? 1 : (int)(4 * much + 0.5f);
+    for (i = 0; i < n; i++) {
+        bbDrop_t *d;
+        BB_Spread(dir, 0.35f, v);
+        VectorScale(v, (50 + random() * 170) * scale * BB_U, v);
+        v[2] += 40 * BB_U;
+        VectorMA(point, (4 + random() * 8) * BB_U, dir, at);
+        d = BB_New(BB_PUFF, at, v, (13.0f + random() * 9.0f) * scale, 480 + rand() % 350, entityNum);
+        d->stretch = random() * 360;
+    }
+    // the drops in it, big enough to be seen across a field
+    n = (int)((nth ? 3 : 14) * scale * much);
+    for (i = 0; i < n; i++) {
+        qboolean front = i % 2 == 0;
+        BB_Spread(front ? back : dir, front ? 0.55f : 0.4f, v);
+        v[2] += 0.3f;
+        VectorScale(v, (90 + random() * 200) * BB_U, v);
+        BB_New(BB_GLOB, point, v, 0.7f + random() * 0.8f, 1300, entityNum);
+    }
 }
 
 /*
@@ -229,6 +291,7 @@ void CG_BB_Impact(const vec3_t point, const vec3_t dir, int entityNum, int damag
             BB_New(BB_GLOB, point, v, 0.6f + random() * 0.6f, 2000, entityNum);
         }
     }
+    BB_Spray(point, d, back, entityNum, scale, burst);
     n = (int)((34 + rand() % 14) * scale * mist);
     for (i = 0; i < n; i++) {
         // most out of the far side, some back out of the hole
@@ -720,7 +783,8 @@ static void BB_Shade(polyVert_t *v, const vec3_t nrm, const vec3_t toEye, float 
     float up = nrm[2] * 0.5f + 0.5f, face = -DotProduct(nrm, toEye);
     float lit   = 0.28f + 0.5f * up + 0.22f * (face > 0 ? face : 0);
     float glint = face > 0.86f ? (face - 0.86f) * 5.0f : 0;
-    float r = lit * 44 + glint * 120, g = lit * 2 + glint * 55, b2 = lit * 1 + glint * 50;
+    // (the one blood's red: cg_gore.h)
+    float r = lit * GORE_BLOOD_R * 163 + glint * 84, g = lit * GORE_BLOOD_G * 163 + glint * 36, b2 = lit * GORE_BLOOD_B * 163 + glint * 32;
     v->st[0] = v->st[1] = 0.5f;
     v->modulate[0]      = (byte)(r > 255 ? 255 : r);
     v->modulate[1]      = (byte)(g > 255 ? 255 : g);
@@ -869,6 +933,42 @@ static void BB_Bead(const vec3_t p, const vec3_t dir, float r, float len, float 
             BB_Poly(3, verts);
         }
     }
+}
+
+// a puff of the cloud (BB_Spray): turned to the eye, swelling fast and then slower as it thins
+static void BB_Puff(const bbDrop_t *d, float f)
+{
+    polyVert_t verts[4];
+    vec3_t     to, right, up;
+    float      dist, r, alpha, ang = DEG2RAD(d->stretch + f * 25.0f), c = cos(ang), s = sin(ang);
+    int        i, k;
+
+    VectorSubtract(d->pos, cg.refdef.vieworg, to);
+    dist  = VectorLength(to);
+    r     = d->size * (0.25f + 0.75f * (1.0f - (1.0f - f) * (1.0f - f)));
+    alpha = d->alpha * (1.0f - f * f) * (f < 0.06f ? f / 0.06f : 1.0f);
+    // (right in his face it would blind him)
+    alpha *= dist < 16 ? 0 : dist < 56 ? (dist - 16) / 40.0f : 1.0f;
+    if (alpha < 0.01f || DotProduct(to, cg.refdef.viewaxis[0]) < 0) {
+        return;
+    }
+    for (k = 0; k < 3; k++) {
+        right[k] = c * cg.refdef.viewaxis[1][k] + s * cg.refdef.viewaxis[2][k];
+        up[k]    = -s * cg.refdef.viewaxis[1][k] + c * cg.refdef.viewaxis[2][k];
+    }
+    for (i = 0; i < 4; i++) {
+        float x = i == 0 || i == 3 ? -1 : 1, y = i < 2 ? -1 : 1;
+        VectorMA(d->pos, x * r, right, verts[i].xyz);
+        VectorMA(verts[i].xyz, y * r, up, verts[i].xyz);
+        verts[i].st[0] = x * 0.5f + 0.5f;
+        verts[i].st[1] = y * 0.5f + 0.5f;
+        // (blood in fine drops lets light through: a little redder than what lies on the ground)
+        verts[i].modulate[0] = (byte)(GORE_BLOOD_R * 1.7f * 255);
+        verts[i].modulate[1] = (byte)(GORE_BLOOD_G * 1.7f * 255);
+        verts[i].modulate[2] = (byte)(GORE_BLOOD_B * 1.7f * 255);
+        verts[i].modulate[3] = (byte)(255 * alpha);
+    }
+    cgi.R_AddPolyToScene(bbMistShader, 4, verts, 0);
 }
 
 static float BB_Thick(const bbDrop_t *d)
@@ -1229,9 +1329,12 @@ void CG_BB_Frame(void)
             k2 = 1.0f - d->drag * sec;
             k2 = k2 < 0 ? 0 : k2;
             VectorScale(d->vel, k2, d->vel);
-            d->vel[2] -= BB_GRAVITY * sec;
+            d->vel[2] -= (d->kind == BB_PUFF ? 0.15f : 1.0f) * BB_GRAVITY * sec;
             VectorCopy(d->pos, d->last);
             VectorMA(d->pos, sec, d->vel, d->pos);
+            if (d->kind == BB_PUFF) {
+                continue; // (thin air: it lands on nothing, the drops in it do)
+            }
             if (d->kind != BB_MIST && bbAnyBodies && BB_HitBodies(d)) {
                 d->life = 0;
                 continue;
@@ -1282,6 +1385,10 @@ void CG_BB_Frame(void)
             continue;
         }
         alpha = d->alpha;
+        if (d->kind == BB_PUFF) {
+            BB_Puff(d, age / d->life);
+            continue;
+        }
         if (d->kind == BB_MIST) {
             alpha *= 1.0f - age / d->life;
         } else if (d->life - age < 200) {

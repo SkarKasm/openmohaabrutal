@@ -232,6 +232,18 @@ static void CG_MakeBulletHoleType(
     sfxManager.MakeEffect_Normal(iEffectNum, i_vPos, i_vNorm);
 }
 
+// Brutal gore: a bullet into someone. The game's own effect (models/fx/bh_human_uniform_*.tik) is
+// three puffs of light grey dust and a sound; with our blood on, just the sound: what flies out of
+// him is blood (cg_brutalblood.cpp BB_Spray)
+static void CG_FleshImpact(const vec3_t pos, const vec3_t norm, int large)
+{
+    if (CG_BrutalGore_Sprays()) {
+        commandManager.PlaySound("snd_bh_flesh", pos, -1, 1.5f, 128, 0.8f + 0.2f * random(), 1);
+        return;
+    }
+    sfxManager.MakeEffect_Normal(large ? SFX_BHIT_HUMAN_UNIFORM_HARD : SFX_BHIT_HUMAN_UNIFORM_LITE, pos, norm);
+}
+
 static void CG_MakeBulletHole(
     const vec3_t i_vPos, const vec3_t i_vNorm, int iLarge, trace_t *pPreTrace, qboolean bMakeSound, int iPreEffect
 )
@@ -980,27 +992,15 @@ void CG_AddBulletImpacts()
             }
 
             if (fImpSndDistRA < 9999) {
-                sfxManager.MakeEffect_Normal(
-                    flesh_impact_large[iImpSndIndexRA] ? SFX_BHIT_HUMAN_UNIFORM_HARD : SFX_BHIT_HUMAN_UNIFORM_LITE,
-                    flesh_impact_pos[iImpSndIndexRA],
-                    flesh_impact_norm[iImpSndIndexRA]
-                );
+                CG_FleshImpact(flesh_impact_pos[iImpSndIndexRA], flesh_impact_norm[iImpSndIndexRA], flesh_impact_large[iImpSndIndexRA]);
             }
 
             if (fImpSndDistLA < 9999) {
-                sfxManager.MakeEffect_Normal(
-                    flesh_impact_large[iImpSndIndexLA] ? SFX_BHIT_HUMAN_UNIFORM_HARD : SFX_BHIT_HUMAN_UNIFORM_LITE,
-                    flesh_impact_pos[iImpSndIndexLA],
-                    flesh_impact_norm[iImpSndIndexLA]
-                );
+                CG_FleshImpact(flesh_impact_pos[iImpSndIndexLA], flesh_impact_norm[iImpSndIndexLA], flesh_impact_large[iImpSndIndexLA]);
             }
         } else {
             for (i = 0; i < flesh_impact_count; i++) {
-                sfxManager.MakeEffect_Normal(
-                    flesh_impact_large[i] ? SFX_BHIT_HUMAN_UNIFORM_HARD : SFX_BHIT_HUMAN_UNIFORM_LITE,
-                    flesh_impact_pos[i],
-                    flesh_impact_norm[i]
-                );
+                CG_FleshImpact(flesh_impact_pos[i], flesh_impact_norm[i], flesh_impact_large[i]);
             }
         }
 

@@ -40,7 +40,7 @@ brutalgore/inside
 	cull back
 	{
 		map $whiteimage
-		rgbGen const ( 0.20 0.012 0.009 )
+		rgbGen const ( 0.14 0.0085 0.0065 )
 	}
 }
 
@@ -64,6 +64,19 @@ brutalgore/bloodrope
 	cull none
 	{
 		map $whiteimage
+		blendFunc blend
+		rgbGen vertex
+		alphaGen vertex
+	}
+}
+
+// the cloud a bullet throws out of someone (cg_brutalblood.cpp BB_PUFF): torn mist, coloured there
+brutalgore/bloodmist
+{
+	nopicmip
+	cull none
+	{
+		clampmap textures/brutalgore/bloodmist.tga
 		blendFunc blend
 		rgbGen vertex
 		alphaGen vertex
