@@ -21,9 +21,9 @@ Ported from Brutally RealRTCW VR. Flatscreen, single player.
 ## Credits and permissions
 
 - Blood runs: the design and every number are KUPOkinz's, from the Dynamic Blood System of
-  TTWVR (Tale of Two Wastelands VR), used in Brutally RealRTCW VR with his permission.
-  **Credit him in anything that uses this.** His permission was given for Brutally RealRTCW VR;
-  ask him whether it covers a MoHAA version before anything is released.
+  TTWVR (Tale of Two Wastelands VR), used in Brutally RealRTCW VR with permission.
+  **Credit KUPOkinz in anything that uses this**: the permission covers all of this author's mods on
+  that condition.
 - No game art is shipped. `misc/brutalgore/make_brutalgore_pk3.py` builds `zz_brutalgore.pk3`
   (three shaders and one blood drop texture it draws itself). Put it in the game's `main`
   folder.
