@@ -15,8 +15,10 @@ or (at your option) any later version.
 //
 // Look down, and there are your legs, boots and uniform. The model the other players and the
 // mirrors see, in the animation the server has it in, a little behind the eyes. Its head is folded
-// away into the neck (the eyes would be inside it), and its arms into the shoulders while the view
-// model's own arms are shown. Its neck is kept just behind and below the eyes (cg_playerBodyNeck,
+// away into the neck (the eyes would be inside it), and its arms, shoulders and all, into the chest
+// while the view model's own arms are shown (folded only from the upper arm down, the shoulders,
+// which hang on the collarbones, stayed: two stumps swinging about in front of him as he aimed).
+// It is wounded as the enemies are (cg_brutalgore.cpp CG_BrutalGore_Player). Its neck is kept just behind and below the eyes (cg_playerBodyNeck,
 // units behind them; -1: placed cg_playerBodyBack behind his origin, as before), so a crouch that
 // leans his trunk forward doesn't put his chest in the camera. cg_playerBody 0: none, as the game had it.
 
@@ -31,8 +33,9 @@ static cvar_t *cg_playerBodyNeck;
 
 static dtiki_t *pbTiki;
 static int      pbNumBones;             // 0: not a man we know, not drawn
-static int      pbFold[PB_MAX_BONES];   // 0 kept, 1 the head, 2 and 3 the arms
-static int      pbJoint[4];             // the bone each of those folds into
+static int      pbFold[PB_MAX_BONES];   // 0 kept, 1 the head, 2 and 3 the arms from the collarbones on
+static int      pbJoint[4];             // the neck, and the bone each arm starts at
+static int      pbChest;                // the arms fold in between this and the neck
 
 void CG_PlayerBody_Init(void)
 {
@@ -47,7 +50,7 @@ static void PB_Learn(dtiki_t *tiki, float scale)
     static int   parents[PB_MAX_BONES];
     static char  names[PB_MAX_BONES * 32];
     static float bones[PB_MAX_BONES * 12];
-    static const char *const joints[4] = {"", "Bip01 Neck", "Bip01 L UpperArm", "Bip01 R UpperArm"};
+    static const char *const joints[4] = {"", "Bip01 Neck", "Bip01 L Clavicle", "Bip01 R Clavicle"};
     int n, i, j, k;
 
     pbTiki     = tiki;
@@ -70,39 +73,32 @@ static void PB_Learn(dtiki_t *tiki, float scale)
     for (i = 0; i < n; i++) {
         pbFold[i] = 0;
         for (j = i, k = 0; j >= 0 && k < PB_MAX_BONES && !pbFold[i]; j = parents[j], k++) {
+            // (the collarbones hang from the neck: met first on the way up from an arm)
             pbFold[i] = j == pbJoint[1] ? 1 : j == pbJoint[2] ? 2 : j == pbJoint[3] ? 3 : 0;
         }
     }
-    // (the collarbones hang from the neck: they and the shoulders on them stay)
-    for (i = 0; i < n; i++) {
-        if (pbFold[i] == 1 && i != pbJoint[1]) {
-            for (j = i, k = 0; j >= 0 && k < PB_MAX_BONES; j = parents[j], k++) {
-                if (Q_stristr(names + j * 32, "Clavicle")) {
-                    pbFold[i] = 0;
-                    break;
-                }
-            }
-        }
-    }
+    pbChest = parents[pbJoint[1]] >= 0 ? parents[pbJoint[1]] : pbJoint[1];
     pbNumBones = n;
 }
 
 void CG_PlayerBody_Add(centity_t *cent, const refEntity_t *worldModel, qboolean armsShown)
 {
-    static float  pose[PB_MAX_BONES * 12];
+    static float  pose[PB_MAX_BONES * 12], whole[PB_MAX_BONES * 12];
     static int    noTags[NUM_BONE_CONTROLLERS];
     static vec4_t noQuats[NUM_BONE_CONTROLLERS];
     refEntity_t   body;
     vec3_t        yaw, joint[4];
+    qboolean      zoomed;
     int           i;
 
     if (!cg_playerBody || !cg_playerBody->integer || !worldModel->tiki || !cg.snap
         || (cg.snap->ps.pm_flags & (PMF_CAMERA_VIEW | PMF_TURRET | PMF_SPECTATING | PMF_INTERMISSION))
-        || cg.snap->ps.stats[STAT_HEALTH] <= 0 || cg.snap->ps.stats[STAT_INZOOM]
+        || cg.snap->ps.stats[STAT_HEALTH] <= 0
         || cent->currentState.parent != ENTITYNUM_NONE || worldModel->tiki == cg.pPlayerFPSModel) {
         return;
     }
 
+    zoomed            = cg.snap->ps.stats[STAT_INZOOM] ? qtrue : qfalse; // (not drawn, but he can be hit)
     body              = *worldModel;
     body.reType       = RT_MODEL;
     body.entityNumber = ENTITYNUM_NONE; // (the view model goes by his number: what he holds hangs on that)
@@ -152,8 +148,10 @@ void CG_PlayerBody_Add(centity_t *cent, const refEntity_t *worldModel, qboolean 
         VectorAdd(body.origin, d, body.origin);
         VectorCopy(body.origin, body.oldorigin);
     }
-    for (i = 1; i < 4; i++) {
-        VectorCopy(pose + pbJoint[i] * 12 + 9, joint[i]);
+    memcpy(whole, pose, sizeof(float) * 12 * pbNumBones);
+    VectorCopy(pose + pbJoint[1] * 12 + 9, joint[1]);
+    for (i = 0; i < 3; i++) {
+        joint[2][i] = joint[3][i] = 0.35f * joint[1][i] + 0.65f * pose[pbChest * 12 + 9 + i];
     }
     for (i = 0; i < pbNumBones; i++) {
         int f = pbFold[i];
@@ -164,5 +162,8 @@ void CG_PlayerBody_Add(centity_t *cent, const refEntity_t *worldModel, qboolean 
         VectorCopy(joint[f], pose + i * 12 + 9);
     }
     body.goreBones = pose;
-    cgi.R_AddRefEntityToScene(&body, ENTITYNUM_NONE);
+    CG_BrutalGore_Player(cent, &body, pose, whole, pbNumBones, zoomed);
+    if (!zoomed) {
+        cgi.R_AddRefEntityToScene(&body, ENTITYNUM_NONE);
+    }
 }

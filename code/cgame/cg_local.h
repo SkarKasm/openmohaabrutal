@@ -922,6 +922,8 @@ extern "C" {
     void     CG_BrutalGore_DropLanded(int entityNum, const vec3_t point, const vec3_t normal, float amount);
     void CG_BrutalGore_Body(centity_t *cent, refEntity_t *model, int parent);
     void CG_BrutalGore_AddFrame(void);
+    qboolean CG_BrutalGore_Sprays(void);
+    void CG_BrutalGore_Player(centity_t *cent, refEntity_t *body, float *drawn, const float *whole, int numBones, qboolean hidden);
     void CG_BrutalGore_PhysicsTime(double ms); // (cg_goreSlowLog)
     void CG_BrutalGore_FrameTime(int done);
     void CG_BrutalGore_Test_f(void);

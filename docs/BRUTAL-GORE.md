@@ -65,6 +65,8 @@ on every vertex.
 | `cg_goreBloodRuns` | 1 | blood running down bodies |
 | `cg_goreSever` | 1 | parts shot off dead bodies fall off |
 | `cg_goreBlastLimbs` | 1 | a blast close enough also takes limbs off, beside the wounds it tears (0: wounds only) |
+| `cg_gorePlayer` | 1 | the player's own body (seen looking down) is wounded as the enemies are, and whole again at full health |
+| `cg_bloodSpray` | 1 | the burst of blood out of whoever is hit, in place of the game's grey dust: how much (0 none, up to 3) |
 | `cg_goreDebug` | 0 | prints what each shot did |
 
 `goretest [n]` shoots n rifle rounds from your eye into the character you're looking at.

@@ -42,9 +42,9 @@ typedef struct {
 #define GORE_DETAILS    3
 
 // one blood: the flesh, the runs, the soaked cloth, what is in the air and what is on the ground
-#define GORE_BLOOD_R    0.27f
-#define GORE_BLOOD_G    0.012f
-#define GORE_BLOOD_B    0.009f
+#define GORE_BLOOD_R    0.19f
+#define GORE_BLOOD_G    0.0085f
+#define GORE_BLOOD_B    0.0065f
 
 void        Gore_Shutdown( void );      // frees everything (a new level)
 void        Gore_NewFrame( void );      // once a frame: wounds are worked out again one body a frame
