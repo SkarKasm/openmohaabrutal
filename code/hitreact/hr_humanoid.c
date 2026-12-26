@@ -2691,6 +2691,32 @@ void HR_Killed( hrBody_t *rd ) {
 	}
 }
 
+void HR_DieAnimated( hrBody_t *rd ) {
+	if ( rd->living ) {
+		HR_GetUpAnimAbort( rd );
+		rd->living = qfalse;
+		rd->getUpStart = 0;
+		rd->resetDrawn = qtrue;
+	}
+	rd->downed = qfalse;
+	rd->stun = qfalse;
+	rd->recoverStart = 0;
+	rd->active = qfalse;
+	rd->eu = 0;
+	if ( rd->phys ) {
+		// purely dynamic: no lift or upright torque on the pelvis, no net, no planted legs
+		HRP_RagdollSupport( rd->phys, 0, 0, 0, NULL );
+		HRP_RagdollPin( rd->phys, NULL, NULL, 0 );
+		HRP_RagdollCatch( rd->phys, 0, 0, 0 );
+		HRP_RagdollLegPush( rd->phys, -1, -1, 0, 0 );
+		if ( rd->gravK && rd->gravK != 1.0f ) {
+			rd->gravK = 1.0f;
+		}
+		HRP_RagdollGravity( rd->phys, 1.0f );
+		HRP_RagdollWake( rd->phys );
+	}
+}
+
 /*
 =================
 HR_Settle

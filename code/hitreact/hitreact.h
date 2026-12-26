@@ -375,6 +375,10 @@ void        HR_Stun( hrBody_t *b );                 // shot and stunned (uses th
 void        HR_KnockDown( hrBody_t *b );            // knocked down
 void        HR_Rehit( hrBody_t *b );                // shot again while stunned
 void        HR_Killed( hrBody_t *b );               // killed while alive in physics (stunned, down, getting up)
+// killed, and the host acts out his death animation through the joints (HRP_RagdollDrive,
+// local space only) while their stiffness fades: none of the library's own death behaviour, no
+// balance help, nothing holding the pelvis up. Also for a body killed while alive in physics.
+void        HR_DieAnimated( hrBody_t *b );
 // staggering, he fights back: holds his gun on point (host space; NULL: stops, his arms go back
 // to clutching and balancing), and each shot he fires kicks it back and up (HR_Recoil)
 void        HR_Aim( hrBody_t *b, const float *point );
