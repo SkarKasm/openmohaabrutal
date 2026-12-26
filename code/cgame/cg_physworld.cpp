@@ -577,6 +577,7 @@ void CG_Physics_Frame(void)
     }
 
     CG_Ragdoll_Think();
+    CG_PhysItem_Frame();
     CG_BrutalGore_PhysicsTime(cgi.Milliseconds() - t0);
 
     if (cg_ragdollStats->integer && steps) {

@@ -1184,6 +1184,7 @@ void CG_ModelAnim(centity_t *cent, qboolean bDoShaderTime)
 
     // Brutally MoHAA: the dead are ragdolls (their bones are the physics', not the animation's)
     CG_Ragdoll_Apply(cent, &model);
+    CG_PhysItem_Apply(cent, &model); // (and what they dropped, loose things)
 
     if (cent->currentState.parent != ENTITYNUM_NONE) {
         int          iTagNum;
@@ -1267,6 +1268,8 @@ void CG_ModelAnim(centity_t *cent, qboolean bDoShaderTime)
                 cent->tikiLoopSoundFlags
             );
         }
+
+        CG_PhysItem_Attached(cent, &model);
 
         // set the attached model to have the same render FX
         model.renderfx &= ~(RF_THIRD_PERSON | RF_THIRD_PERSON | RF_DEPTHHACK);

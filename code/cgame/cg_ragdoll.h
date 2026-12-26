@@ -85,6 +85,16 @@ extern "C" {
     // (he is hurt first and falls after), then he is thrown by it. radius in game units, speed in inches/s.
     void CG_Ragdoll_Blasted(int entityNum, const vec3_t origin, float radius, float speed);
 
+    //
+    // cg_physitem.cpp: what the dead drop, as loose things in the same world
+    //
+    void     CG_PhysItem_Attached(centity_t *cent, const refEntity_t *model); // drawn in someone's hands: where
+    void     CG_PhysItem_Apply(centity_t *cent, refEntity_t *model);          // dropped: drawn where the physics has it
+    void     CG_PhysItem_Frame(void);                                         // after the steps: the server told where
+    void     CG_PhysItem_FreeAll(void);
+    void     CG_PhysItem_Explosion(const vec3_t origin, float radius, float strength);
+    qboolean CG_PhysItem_MoverNear(const vec3_t origin, float radius, qboolean wake);
+
     // where the killer was, for the fall away from him (otherwise away from the local player)
     void CG_Ragdoll_SetKiller(int entityNum, const vec3_t killerOrigin);
 

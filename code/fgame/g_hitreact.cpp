@@ -26,6 +26,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "actor.h"
 #include "player.h"
 #include "level.h"
+#include "g_phys.h"
 
 // timings, from RealRTCW-VR (g_vrextras.c), in ms
 #define HR_STUN_MS    1100 // shot and still on his feet: stunned this long...
@@ -56,6 +57,13 @@ static hrState_t hrState[MAX_GENTITIES];
 static cvar_t   *g_hitreact;
 static cvar_t   *g_hitreact_debug;
 static cvar_t   *hr_ragdolls, *hr_living, *hr_active; // the cgame's: does it draw the living as ragdolls
+static cvar_t   *hr_items;        // the cgame's cg_itemPhysics
+static cvar_t   *g_headshotKills;
+
+// the last round into each: who fired it (HR_HeadShot)
+static struct {
+    int time, by, mod;
+} hrShots[MAX_GENTITIES];
 static cvar_t   *hr_flinch; // the cgame's cg_ragdollFlinchHits: a shot is a flinch there, not a stun here
 
 #define HR_STEP       18   // a step's height, for moving his body as a man walks
@@ -103,7 +111,120 @@ void G_HitReact_Init(void)
     hr_living        = gi.Cvar_Get("cg_ragdollLiving", "1", CVAR_ARCHIVE);
     hr_active        = gi.Cvar_Get("cg_ragdollActive", "1", CVAR_ARCHIVE);
     hr_flinch        = gi.Cvar_Get("cg_ragdollFlinchHits", "0", CVAR_ARCHIVE);
+    hr_items         = gi.Cvar_Get("cg_itemPhysics", "1", CVAR_ARCHIVE);
+    g_headshotKills  = gi.Cvar_Get("g_headshotKills", "1", CVAR_ARCHIVE);
     memset(hrState, 0, sizeof(hrState));
+    memset(hrShots, 0, sizeof(hrShots));
+}
+
+static bool HR_Bullet(int mod)
+{
+    return mod == MOD_BULLET || mod == MOD_FAST_BULLET || mod == MOD_SHOTGUN;
+}
+
+// a soldier of the other side, one the level lets die
+static bool HR_HeadTarget(Sentient *self)
+{
+    Player *player = (Player *)G_GetEntity(0);
+
+    return g_headshotKills && g_headshotKills->integer && g_gametype->integer == GT_SINGLE_PLAYER && player
+        && self->IsSubclassOfActor() && self->m_Team != player->m_Team && !self->IsDead() && self->health > 0
+        && self->takedamage != DAMAGE_NO && !(self->flags & FL_GODMODE) && !((Actor *)self)->IsImmortal();
+}
+
+bool G_HitReact_HeadKills(Sentient *self, Entity *attacker, int mod, int location)
+{
+    return (location == HITLOC_HEAD || location == HITLOC_HELMET) && HR_Bullet(mod) && attacker
+        && attacker->IsSubclassOfSentient() && ((Sentient *)attacker)->m_Team != self->m_Team && HR_HeadTarget(self);
+}
+
+void G_HitReact_ShotBy(Sentient *self, Entity *attacker, int mod)
+{
+    if (HR_Bullet(mod) && attacker && attacker->IsSubclassOfSentient() && self->entnum >= 0
+        && self->entnum < MAX_GENTITIES) {
+        hrShots[self->entnum].time = HR_Now();
+        hrShots[self->entnum].by   = attacker->entnum;
+        hrShots[self->entnum].mod  = mod;
+    }
+}
+
+/*
+===============
+HR_HeadShot
+
+The client carved a round through his head, as it draws him ("hrhead"). If the server's own copy of
+him was hit somewhere else by that round and he lived, he's dead now.
+===============
+*/
+static void HR_HeadShot(int num)
+{
+    Entity   *e, *by;
+    Sentient *self;
+    Vector    dir;
+
+    if (num <= 0 || num >= globals.num_entities || !(e = G_GetEntity(num)) || !e->IsSubclassOfActor()) {
+        return;
+    }
+    self = (Sentient *)e;
+    // (only of a round the server knows of, a moment ago)
+    if (!HR_HeadTarget(self) || !hrShots[num].time || HR_Now() < hrShots[num].time
+        || HR_Now() - hrShots[num].time > 1500) {
+        return;
+    }
+    by = G_GetEntity(hrShots[num].by);
+    if (!by || !by->IsSubclassOfSentient() || ((Sentient *)by)->m_Team == self->m_Team) {
+        return;
+    }
+    hrShots[num].time = 0;
+    HR_Debug((Actor *)self, "shot through the head");
+    dir = self->origin - by->origin;
+    dir.normalize();
+    self->Damage(
+        by, by, self->health + 1, self->origin + Vector(0, 0, self->maxs[2] - 8), dir, dir * -1, 0,
+        DAMAGE_NO_KNOCKBACK | DAMAGE_BULLET, hrShots[num].mod, HITLOC_HEAD
+    );
+}
+
+bool G_HitReact_LooseItem(Entity *ent)
+{
+    if (g_gametype->integer != GT_SINGLE_PLAYER || !hr_items || !hr_items->integer || !hr_ragdolls
+        || !hr_ragdolls->integer) {
+        return false;
+    }
+    ent->edict->s.eFlags |= EF_LOOSE_ITEM;
+    return true;
+}
+
+// where the client's physics has a dropped thing: it's picked up there
+static void HR_PlaceItem(gentity_t *ent)
+{
+    Entity *e;
+    float   v[6];
+    int     n, i;
+
+    if (g_gametype->integer != GT_SINGLE_PLAYER || !ent || !ent->entity || gi.Argc() < 8) {
+        return;
+    }
+    n = atoi(gi.Argv(1));
+    if (n <= 0 || n >= globals.num_entities || !(e = G_GetEntity(n))) {
+        return;
+    }
+    if (!(e->edict->s.eFlags & EF_LOOSE_ITEM) || e->edict->s.parent != ENTITYNUM_NONE) {
+        return; // (picked up meanwhile)
+    }
+    for (i = 0; i < 6; i++) {
+        v[i] = atof(gi.Argv(2 + i));
+        if (!(fabs(v[i]) < 65536.0f)) {
+            return;
+        }
+    }
+    if (e->movetype != MOVETYPE_NONE) {
+        e->setMoveType(MOVETYPE_NONE);
+        e->velocity  = vec_zero;
+        e->avelocity = vec_zero;
+    }
+    e->setAngles(Vector(v[3], v[4], v[5]));
+    e->setOrigin(Vector(v[0], v[1], v[2]));
 }
 
 // can this actor be knocked about at all: a person, with the stock pain think, pain on
@@ -529,6 +650,14 @@ qboolean G_HitReact_ClientCommand(gentity_t *ent, const char *cmd)
             s->staggerUntil = 0;
             HR_KnockDown(a, s);
         }
+        return qtrue;
+    }
+    if (!Q_stricmp(cmd, "hrhead")) {
+        HR_HeadShot(gi.Argc() >= 2 ? atoi(gi.Argv(1)) : 0);
+        return qtrue;
+    }
+    if (!Q_stricmp(cmd, "hritem")) {
+        HR_PlaceItem(ent);
         return qtrue;
     }
     if (!Q_stricmp(cmd, "hrdownpos")) {
