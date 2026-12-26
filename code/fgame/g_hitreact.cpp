@@ -56,7 +56,7 @@ static hrState_t hrState[MAX_GENTITIES];
 static cvar_t   *g_hitreact;
 static cvar_t   *g_hitreact_debug;
 static cvar_t   *hr_ragdolls, *hr_living, *hr_active; // the cgame's: does it draw the living as ragdolls
-static cvar_t   *hr_flinch; // the cgame's cg_ragdollFlinch: a shot is a flinch there, not a stun here
+static cvar_t   *hr_flinch; // the cgame's cg_ragdollFlinchHits: a shot is a flinch there, not a stun here
 
 #define HR_STEP       18   // a step's height, for moving his body as a man walks
 
@@ -102,7 +102,7 @@ void G_HitReact_Init(void)
     hr_ragdolls      = gi.Cvar_Get("cg_ragdolls", "1", CVAR_ARCHIVE);
     hr_living        = gi.Cvar_Get("cg_ragdollLiving", "1", CVAR_ARCHIVE);
     hr_active        = gi.Cvar_Get("cg_ragdollActive", "1", CVAR_ARCHIVE);
-    hr_flinch        = gi.Cvar_Get("cg_ragdollFlinch", "1", CVAR_ARCHIVE);
+    hr_flinch        = gi.Cvar_Get("cg_ragdollFlinchHits", "0", CVAR_ARCHIVE);
     memset(hrState, 0, sizeof(hrState));
 }
 

@@ -541,6 +541,7 @@ static consoleCommand_t commands[] = {
     {"callentryvote",          &CG_CallEntryVote_f         },
     // Brutal gore
     {"goretest",               &CG_BrutalGore_Test_f       },
+    {"rd_deathanims",          &CG_Ragdoll_DumpDeathAnims_f},
 };
 
 /*
