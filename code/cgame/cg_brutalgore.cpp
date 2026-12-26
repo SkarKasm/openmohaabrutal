@@ -2355,21 +2355,25 @@ static void BG_SlowFrame(void)
     static char   text[32768];
     static int    len, written, lines;
     static double last, nextWrite, worst;
-    double        now = BG_Now(), frame = last > 0 ? now - last : 0;
+    double        now = BG_Now(), frame = last > 0 ? now - last : 0, fileMs = 0;
+    int           files = 0;
+    char          fileName[MAX_QPATH] = "";
 
     last = now;
-    if (cg_goreSlowLog && cg_goreSlowLog->integer && frame > 40 && frame < 2000 && len < (int)sizeof(text) - 400) {
+    cgi.FS_WaitStats(&fileMs, &files, fileName, sizeof(fileName));
+    if (cg_goreSlowLog && cg_goreSlowLog->integer && frame > 25 && frame < 2000 && len < (int)sizeof(text) - 400) {
         // (the first of each quarter of a second, and any worse than that)
         if (now > nextWrite || frame > worst * 1.5) {
             if (!lines++) {
                 len += Com_sprintf(text + len, sizeof(text) - len,
-                    "frames over 40 ms: whole frame | ragdoll physics, posing flesh, blood runs, blood in the air, cutting wounds, loose limbs, new men | all of cgame (ms) = snapshots, view, people, effects, drawing | wounded bodies, triangles\n");
+                    "frames over 25 ms: whole frame | ragdoll physics, posing flesh, blood runs, blood in the air, cutting wounds, loose limbs, new men | all of cgame (ms) = snapshots, view, people, effects, drawing | wounded bodies, triangles | files opened, waited for them (ms), the slowest\n");
             }
             len += Com_sprintf(
-                text + len, sizeof(text) - len, "%s %7.1fs  %6.1f | %5.1f %5.1f %5.1f %5.1f %5.1f %5.1f %5.1f | %5.1f = %5.1f %5.1f %5.1f %5.1f %5.1f | %d bodies %d tris\n", cgs.mapname,
+                text + len, sizeof(text) - len, "%s %7.1fs  %6.1f | %5.1f %5.1f %5.1f %5.1f %5.1f %5.1f %5.1f | %5.1f = %5.1f %5.1f %5.1f %5.1f %5.1f | %d bodies %d tris | %d files %.1f %s\n", cgs.mapname,
                 cg.time * 0.001f, frame, bgSlow[SLOW_PHYSICS], bgSlow[SLOW_POSE], bgSlow[SLOW_RUNS], bgSlow[SLOW_BLOOD],
                 bgSlow[SLOW_WOUNDS], bgSlow[SLOW_PIECES], bgSlow[SLOW_NEWMEN], bgSlow[SLOW_CGAME], bgSlowPart[0], bgSlowPart[1],
-                bgSlowPart[2], bgSlowPart[3], bgSlowPart[4], bgSlowBodies, bgSlowTris
+                bgSlowPart[2], bgSlowPart[3], bgSlowPart[4], bgSlowBodies, bgSlowTris,
+                files, fileMs, fileName
             );
             nextWrite = now + 250;
             worst     = frame;

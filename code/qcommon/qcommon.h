@@ -831,6 +831,8 @@ const char	*FS_PrepFileWrite( const char *filename );
 // prepares the file to be written
 
 int     FS_WriteFile( const char *qpath, const void *buffer, int size );
+void    FS_ReadAhead( void );
+void    FS_WaitStats( double *ms, int *files, char *slowest, int size );
 // writes a complete file, creating any subdirectories needed
 
 void	FS_WriteTextFile( const char *qpath, const void *buffer, int size );
