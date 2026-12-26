@@ -124,6 +124,30 @@ int         Gore_ShotSmall( int body, const float *pose, const float point[3], c
 int         Gore_Blast( int body, const float *pose, const float origin[3], float depth, unsigned seed );
 int         Gore_BlastAt( int body, const float *pose, const float origin[3], float depth, unsigned seed, float at[3] );
 
+// a blast right at his chest breaks his ribs away where it caught him (at: Gore_BlastAt's, the pose's
+// space; radius in metres), never his backbone: how much bone went, 0 if there are no ribs there
+int         Gore_BreakRibs( int body, const float *pose, const float at[3], float radius, unsigned seed );
+
+// Where he is open wide enough for what is inside to come out: his belly torn open, or his chest with
+// the ribs gone. The organs behind it push out through it from now on. Those new since it was last
+// asked (none if he hasn't been hurt since), in the rest pose, model units.
+typedef struct {
+	int     chest;          // 0: his belly
+	float   at[3], out[3];
+	float   radius;
+} goreOpening_t;
+int         Gore_Openings( int body, goreOpening_t out[2] );
+
+// loops of gut out of him, drawn with his flesh: points along each (his pose's space) and how thick
+typedef struct {
+	int          num;
+	const float  ( *pts )[3];
+	float        radius;
+	unsigned     seed;
+} goreStrand_t;
+void        Gore_SetStrands( int body, int num, const goreStrand_t *strands );
+int         Gore_Detail( int body );        // Gore_SetDetail's
+
 // the limbs (and the neck) shot nearly through where they were hit: what still held is cut, for
 // Gore_Sever to take them off. How many.
 int         Gore_WeakLimbs( int body );
