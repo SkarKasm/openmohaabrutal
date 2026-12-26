@@ -1,3 +1,39 @@
+# MoH Brutal Assault
+
+Brutal gore and physics for **Medal of Honor: Allied Assault**, **Spearhead** and **Breakthrough**, built on [OpenMoHAA](https://github.com/openmoh/openmohaa). The effects come from Brutally RealRTCW VR and are rebuilt here for MoHAA.
+
+> [!NOTE]
+> Work in progress. You need your own copy of Medal of Honor: Allied Assault. This repository holds code only, with no game files.
+
+## What it adds
+
+- **Wounds through flesh to the bone:** every bullet carves a hole through the body, down to a real skeleton with a skull, bones and organs inside. Bullets punch holes through bone too.
+- **Blood:** wounds pump with the heartbeat, then seep. Blood sprays from exit wounds, runs down bodies and walls, drips, splatters on walls and pools on the ground.
+- **Dismemberment:** blasts and shotguns take limbs off, alive or dead.
+- **Ragdolls:** soldiers die into physics ragdolls that act out the game's death animation. Corpses still take shots.
+- **Active ragdolls and hit reactions:** living soldiers flinch, stagger, get stunned, fall and get back up.
+
+## Versions
+
+- **Flatscreen (PC):** playable. The newest flatscreen code is on the `port/flatscreen-3` branch.
+- **Quest 3 VR:** a native build on OpenMoHAA VR, in testing.
+
+## Credits
+
+- [OpenMoHAA](https://github.com/openmoh/openmohaa) by the OpenMoHAA team, the engine this is built on.
+- [OpenMoHAA VR](https://github.com/bearstonem/openmohaa-vr) by bearstonem, the base of the Quest 3 version.
+- Brutally RealRTCW VR, where these effects come from.
+- KUPOkinz, for the design of the blood runs (the Dynamic Blood System of TTWVR).
+- 606tom, for the "Lowpoly Skeleton" model used for the skeleton inside the bodies.
+- The organs: the Human Reference Atlas 3D Reference Object Library (HuBMAP; Schlehlein, Herr, Quardokus, Bueckle and Börner), CC BY 4.0, and BodyParts3D, © The Database Center for Life Science, CC BY 4.0. Changed: outer surfaces only, fewer triangles, coloured, scaled and fitted to the skeleton. The full credit is in `misc/brutalgore/organs/SOURCES.txt`.
+- [Jolt Physics](https://github.com/jrouwe/JoltPhysics), for the ragdoll physics.
+
+MoH Brutal Assault is a fan project. It is not affiliated with or endorsed by Electronic Arts. Like OpenMoHAA, it is licensed under the GNU GPL (see [COPYING.txt](COPYING.txt)).
+
+---
+
+*Everything below is OpenMoHAA's own README, kept for its install, build and licence notes.*
+
 # OpenMoHAA
 
 [![Build](https://github.com/openmoh/openmohaa/actions/workflows/branches-build.yml/badge.svg?branch=main)](https://github.com/openmoh/openmohaa/actions/workflows/branches-build.yml) [![Release](https://img.shields.io/github/v/release/openmoh/openmohaa)](https://github.com/openmoh/openmohaa/releases) [![Downloads](https://img.shields.io/github/downloads/openmoh/openmohaa/total)](https://github.com/openmoh/openmohaa/releases)
