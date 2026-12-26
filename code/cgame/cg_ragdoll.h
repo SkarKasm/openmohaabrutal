@@ -46,6 +46,7 @@ extern "C" {
     void     CG_Physics_Shutdown(void);  // map change, cgame shutdown
     qboolean CG_Physics_Ready(void);     // the world is built and Jolt is running
     float    CG_Physics_UnitsPerInch(void);
+    qboolean CG_Physics_OnMover(const vec3_t point); // on or by a truck or a lift on the move
 
     //
     // cg_ragdoll.cpp
@@ -70,6 +71,9 @@ extern "C" {
 
     // An explosion throws every ragdoll within radius (strength: the speed at its centre)
     void CG_Ragdoll_Explosion(const vec3_t origin, float radius, float strength);
+
+    // a body within radius of a brush model (wake: those at rest there are woken; else in sight only)
+    qboolean CG_Ragdoll_MoverNear(const vec3_t origin, float radius, qboolean wake);
 
     // Brutally MoHAA: a bullet the server told of (CGM_BRUTAL_GORE_HIT), its push by its damage
     void CG_Ragdoll_BulletHit(int entityNum, const vec3_t point, const vec3_t dir, int damage);

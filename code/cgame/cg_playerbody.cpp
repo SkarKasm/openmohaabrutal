@@ -18,7 +18,7 @@ or (at your option) any later version.
 // away into the neck (the eyes would be inside it), and its arms, shoulders and all, into the chest
 // while the view model's own arms are shown (folded only from the upper arm down, the shoulders,
 // which hang on the collarbones, stayed: two stumps swinging about in front of him as he aimed).
-// It is wounded as the enemies are (cg_brutalgore.cpp CG_BrutalGore_Player). Its neck is kept just behind and below the eyes (cg_playerBodyNeck,
+// It is wounded as the enemies are (cg_brutalgore.cpp CG_BrutalGore_Player). Its neck is kept just behind and below the eyes (cg_playerBodyBehind,
 // units behind them; -1: placed cg_playerBodyBack behind his origin, as before), so a crouch that
 // leans his trunk forward doesn't put his chest in the camera. cg_playerBody 0: none, as the game had it.
 
@@ -29,7 +29,7 @@ or (at your option) any later version.
 
 static cvar_t *cg_playerBody;
 static cvar_t *cg_playerBodyBack;
-static cvar_t *cg_playerBodyNeck;
+static cvar_t *cg_playerBodyBehind;
 
 static dtiki_t *pbTiki;
 static int      pbNumBones;             // 0: not a man we know, not drawn
@@ -58,7 +58,7 @@ void CG_PlayerBody_Init(void)
     vr_bodyEyesAhead  = cgi.Cvar_Get("vr_bodyEyesAhead", "14", CVAR_ARCHIVE); // eyes this far in front of the neck
     vr_bodyEyesAbove  = cgi.Cvar_Get("vr_bodyEyesAbove", "11", CVAR_ARCHIVE); // ... and above it
     vr_bodyPalm       = cgi.Cvar_Get("vr_bodyWristBack", "4", CVAR_ARCHIVE);  // the sleeve stops this short of the hand's wrist
-    cg_playerBodyNeck = cgi.Cvar_Get("cg_playerBodyNeck", "7", CVAR_ARCHIVE);
+    cg_playerBodyBehind = cgi.Cvar_Get("cg_playerBodyBehind", "15", CVAR_ARCHIVE);
     pbTiki            = NULL;
 }
 
@@ -478,10 +478,10 @@ void CG_PlayerBody_Add(centity_t *cent, const refEntity_t *worldModel, qboolean 
     if (!pbNumBones || pbNumBones != cgi.Gore_GetPose(&body, pose, PB_MAX_BONES)) {
         return;
     }
-    if (cg_playerBodyNeck->value >= 0) {
+    if (cg_playerBodyBehind->value >= 0) {
         // his neck goes where his eyes are, whatever the animation does with his trunk: crouched,
         // the animation leans him forward and would put his chest into the camera. The neck sits
-        // cg_playerBodyNeck units behind the eyes and a little below them; the rest hangs from it.
+        // cg_playerBodyBehind units behind the eyes and a little below them; the rest hangs from it.
         float  s = body.tiki->load_scale * (body.scale > 0 ? body.scale : 1.0f);
         vec3_t n, neckWorld, want, d;
         for (int k = 0; k < 3; k++) {
@@ -491,7 +491,7 @@ void CG_PlayerBody_Add(centity_t *cent, const refEntity_t *worldModel, qboolean 
         for (int k = 0; k < 3; k++) {
             VectorMA(neckWorld, n[k], body.axis[k], neckWorld);
         }
-        VectorMA(cg.refdef.vieworg, -cg_playerBodyNeck->value, body.axis[0], want);
+        VectorMA(cg.refdef.vieworg, -cg_playerBodyBehind->value, body.axis[0], want);
         VectorSubtract(want, neckWorld, d);
         // (up and down only if it would come up into the eyes: his feet stay on the ground)
         d[2] = neckWorld[2] > cg.refdef.vieworg[2] - 3 ? cg.refdef.vieworg[2] - 3 - neckWorld[2] : 0;
