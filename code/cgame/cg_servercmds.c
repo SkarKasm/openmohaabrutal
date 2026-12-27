@@ -396,6 +396,20 @@ static void CG_ServerCommand(qboolean modelOnly)
         return;
     }
 
+    // Brutally MoHAA (fgame g_hitreact.cpp): down for good of a wound, a hand wound's pose, a war crime
+    if (!strcmp(cmd, "hrdown")) {
+        CG_Ragdoll_OrganDown(atoi(cgi.Argv(1)), atoi(cgi.Argv(2)), atof(cgi.Argv(3)));
+        return;
+    }
+    if (!strcmp(cmd, "hrpose")) {
+        CG_Ragdoll_SetPose(atoi(cgi.Argv(1)), atoi(cgi.Argv(2)));
+        return;
+    }
+    if (!strcmp(cmd, "hrcrime")) {
+        CG_WarCrime_Charge(atoi(cgi.Argv(1)), cgi.Argv(2));
+        return;
+    }
+
     if (!strcmp(cmd, "stopwatch")) {
         CG_Stopwatch_f();
         return;

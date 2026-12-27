@@ -69,6 +69,8 @@ qboolean G_HitReact_ClientCommand(gentity_t *ent, const char *cmd); // hrfell, h
 // a round into an enemy's head kills him, whatever health he has left (g_headshotKills)
 bool     G_HitReact_HeadKills(Sentient *self, Entity *attacker, int mod, int location);
 void     G_HitReact_ShotBy(Sentient *self, Entity *attacker, int mod); // each hit, for hrhead: who shot him
+void     G_HitReact_Died(Sentient *self, Entity *attacker); // killed
+void     G_HitReact_Hand(Sentient *self, Entity *attacker, int location, int mod); // a hand shot through (g_handDisarm)
 
 // dropped: the client's physics has it (EF_LOOSE_ITEM, cg_physitem.cpp) if it can
 bool     G_HitReact_LooseItem(Entity *ent);

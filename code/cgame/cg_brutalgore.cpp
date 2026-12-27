@@ -1295,6 +1295,10 @@ HR_OrganShot), the ragdolls show it (CG_Ragdoll_Organ).
 #define BG_ORG_LIVER  16
 #define BG_ORG_NECK   32
 #define BG_ORG_SPINE  64
+#define BG_ORG_KIDNEY_L 128
+#define BG_ORG_KIDNEY_R 256
+#define BG_ORG_SPLEEN 512
+#define BG_ORG_GUT    1024 // the stomach or the intestines
 static void BG_Organs(int entityNum, bgEnt_t *e, bgModel_t *m, const goreShot_t *r, int location)
 {
     static cvar_t *g_organDamage;
@@ -1323,6 +1327,14 @@ static void BG_Organs(int entityNum, bgEnt_t *e, bgModel_t *m, const goreShot_t 
             kinds |= BG_ORG_LUNG_R;
         } else if (!Q_stricmp(nm, "liver")) {
             kinds |= BG_ORG_LIVER;
+        } else if (!Q_stricmp(nm, "kidney_l")) {
+            kinds |= BG_ORG_KIDNEY_L;
+        } else if (!Q_stricmp(nm, "kidney_r")) {
+            kinds |= BG_ORG_KIDNEY_R;
+        } else if (!Q_stricmp(nm, "spleen")) {
+            kinds |= BG_ORG_SPLEEN;
+        } else if (Q_stristr(nm, "intestine") || !Q_stricmp(nm, "stomach")) {
+            kinds |= BG_ORG_GUT;
         }
     }
     // the neck: through its bone (the spine) or beside it (an artery)
@@ -1332,10 +1344,11 @@ static void BG_Organs(int entityNum, bgEnt_t *e, bgModel_t *m, const goreShot_t 
         kinds |= r->boneCells > 0 ? BG_ORG_SPINE : BG_ORG_NECK;
     }
     if (cg_goreDebug->integer) {
-        cgi.Printf("brutal gore: %d's organs hit: %s%s%s%s%s%s%s(organ bits %x)\n", entityNum,
+        cgi.Printf("brutal gore: %d's organs hit: %s%s%s%s%s%s%s%s%s(organ bits %x)\n", entityNum,
             kinds & BG_ORG_BRAIN ? "brain " : "", kinds & BG_ORG_HEART ? "heart " : "", kinds & BG_ORG_LUNG_L ? "left lung " : "",
             kinds & BG_ORG_LUNG_R ? "right lung " : "", kinds & BG_ORG_LIVER ? "liver " : "", kinds & BG_ORG_NECK ? "neck artery " : "",
-            kinds & BG_ORG_SPINE ? "neck spine " : "", mask);
+            kinds & BG_ORG_SPINE ? "neck spine " : "", kinds & (BG_ORG_KIDNEY_L | BG_ORG_KIDNEY_R) ? "kidney " : "",
+            kinds & (BG_ORG_SPLEEN | BG_ORG_GUT) ? "spleen or gut " : "", mask);
     }
     if (kinds) {
         cgi.SendClientCommand(va("hrorgan %d %d", entityNum, kinds));
@@ -2073,6 +2086,23 @@ void CG_BrutalGore_ParseBlast(void)
 
 static void BG_WarCrime(bgEnt_t *e, const vec3_t start);
 
+// war crimes are once for each man: those the server charged (by number, till that number's body
+// is gone) and those we did
+static int bgCharged[MAX_GENTITIES];
+qboolean CG_BrutalGore_WarCrimeMark(int entityNum)
+{
+    bgEnt_t *e = BG_Ent(entityNum);
+    if (entityNum <= 0 || entityNum >= MAX_GENTITIES || (e && e->warCrime)
+        || (bgCharged[entityNum] && cg.time >= bgCharged[entityNum] && cg.time - bgCharged[entityNum] < 120000)) {
+        return qfalse;
+    }
+    bgCharged[entityNum] = cg.time ? cg.time : 1;
+    if (e) {
+        e->warCrime = qtrue;
+    }
+    return qtrue;
+}
+
 void CG_BrutalGore_ParseHit(void)
 {
     vec3_t point, dir;
@@ -2218,6 +2248,12 @@ static void BG_WarCrime(bgEnt_t *e, const vec3_t start)
         return;
     }
     e->warCrime = qtrue;
+    if (e->entityNum > 0 && e->entityNum < MAX_GENTITIES) {
+        if (bgCharged[e->entityNum] && cg.time - bgCharged[e->entityNum] < 120000) {
+            return; // (charged already: the server's word)
+        }
+        bgCharged[e->entityNum] = cg.time ? cg.time : 1;
+    }
     CG_WarCrime_Add(e->dead && !down ? "shooting a dead enemy" : "shooting a dying enemy");
 }
 
