@@ -1426,8 +1426,8 @@ static void RD_Turn(float *v, const vec3_t k, float deg)
 RD_NeckLock
 
 Shot through the neck, the spine missed: the blood to his brain cut off, he locks up. Every joint
-holds the pose he was in, his head thrown back, a few twitches, and he goes over stiff, then gives
-up and goes limp (RD_NeckDrive). He lives on a little, down, his heart pumping it out of his neck
+holds the pose he was in, his head thrown back, a few twitches; then he folds, legs first, and
+goes limp (RD_NeckDrive). He lives on a little, down, his heart pumping it out of his neck
 (RD_OrganFrame), till the server has him die of it.
 =================
 */
@@ -1462,8 +1462,8 @@ static void RD_NeckLock(ragdoll_t *rd)
     }
 }
 
-#define RD_NECK_LOCK_MS 700  // locked stiff...
-#define RD_NECK_FADE_MS 1800 // ...then giving out, limp by the end of this
+#define RD_NECK_LOCK_MS 650  // locked stiff where he stood...
+#define RD_NECK_FADE_MS 600  // ...then he folds: his legs give first, limp by the end of this
 static void RD_NeckDrive(ragdoll_t *rd)
 {
     float strength[HRP_MAX_PARTS], hz[HRP_MAX_PARTS], tq[HRP_MAX_PARTS], k;
@@ -1482,14 +1482,23 @@ static void RD_NeckDrive(ragdoll_t *rd)
     k = t < RD_NECK_LOCK_MS ? 0.9f : 0.9f * (1.0f - (float)(t - RD_NECK_LOCK_MS) / RD_NECK_FADE_MS);
     k = k < 0.05f ? 0.05f : k;
     for (int i = 0; i < rd->hb.numParts; i++) {
-        // (locked: strong enough to keep his legs and back straight under him as he goes over)
-        strength[i] = k;
-        hz[i]       = 2.0f + 14.0f * k;
-        tq[i]       = 1.0f + 4.0f * k;
+        // locked: strong enough to hold him rigid on his feet; then he folds, his knees and hips
+        // first (three times as fast), his back and arms after
+        int   seg  = rd->hb.partSeg[i];
+        bool  legs = seg == HR_S_LTHIGH || seg == HR_S_LCALF || seg == HR_S_LFOOT || seg == HR_S_RTHIGH
+                 || seg == HR_S_RCALF || seg == HR_S_RFOOT || seg == HR_S_TORSO;
+        float ki   = k;
+        if (legs && t >= RD_NECK_LOCK_MS) {
+            ki = 0.9f * (1.0f - 3.0f * (float)(t - RD_NECK_LOCK_MS) / RD_NECK_FADE_MS);
+            ki = ki < 0.05f ? 0.05f : ki;
+        }
+        strength[i] = ki;
+        hz[i]       = 2.0f + 14.0f * ki;
+        tq[i]       = 1.0f + 4.0f * ki;
     }
     HRP_RagdollTone(rd->hb.phys, hz, tq);
     HRP_RagdollDrive(rd->hb.phys, rd->neckTarget, strength, 1.0f);
-    if (cg.time >= rd->neckSpasm && t < RD_NECK_LOCK_MS + RD_NECK_FADE_MS / 2) {
+    if (cg.time >= rd->neckSpasm && t < RD_NECK_LOCK_MS + RD_NECK_FADE_MS) {
         // a twitch he can't help: an arm or a leg jerks
         static const int limbs[] = {HR_P_LELBOW, HR_P_RELBOW, HR_P_LWRIST, HR_P_RWRIST, HR_P_LKNEE, HR_P_RKNEE};
         vec3_t           at, v;

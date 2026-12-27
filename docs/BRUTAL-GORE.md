@@ -104,7 +104,7 @@ The server and client messages changed: both sides must be this version.
 - **Organs decide the wound** (`g_organDamage` 1; 0 turns it all off; single player, the other side only). The round's path through the voxel body as drawn is checked against the organs in it (organs.obj) and the neck; the client tells the server what it went through (`hrorgan`) and the server decides (g_hitreact.cpp `HR_OrganShot`):
   - brain, or the spine in the neck: dead at once;
   - heart: a moment of shock, the weapon dropped, dead in `g_organHeartMin` to `g_organHeartMax` seconds (0.5 to 1.5);
-  - an artery in the neck (the spine missed): the weapon dropped, he locks up, head thrown back, twitches, goes over stiff, then limp; it pumps out of his neck with each beat, and he dies within `g_organNeckTime` (20) seconds;
+  - an artery in the neck (the spine missed): the weapon dropped, he locks up, head thrown back, twitches, then folds, legs first, and goes limp; it pumps out of his neck with each beat, and he dies within `g_organNeckTime` (20) seconds;
   - both lungs: down for good, the weapon dropped, fighting for air, trying to get up and failing; dead within `g_organLungsTime` (45);
   - the liver: down for good, the weapon dropped, bleeding out within `g_organLiverTime` (75);
   - one lung: fights on, coughing blood, his aim times `g_organLungAim` (0.5) and his pace times `g_organLungSpeed` (0.75), worse as he tires over `g_organLungTire` (60) seconds.
