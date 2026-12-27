@@ -173,6 +173,10 @@ int         Gore_Chop( int body, int from, int to, float t, float radius );
 // the bone a point of the pose is nearest (the one Gore_Shot / Gore_Slice would take it in through)
 int         Gore_NearBone( int body, const float *pose, const float point[3] );
 
+// which organs a path through the body as posed crosses: bit n-1 for organ n (Gore_OrganName)
+int         Gore_OrgansOnPath( int body, const float *pose, const float from[3], const float to[3] );
+const char *Gore_OrganName( int n );
+
 // a blade into body at point along dir (the pose it was drawn in). limbRadius 0: a slit where it
 // went in, reach its half length (units), turned by roll. limbRadius over 0: a cut across the limb
 // there, as far as reach from where the blade met it; blows close by carry on in the same cut, and

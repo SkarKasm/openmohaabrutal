@@ -51,6 +51,12 @@ typedef struct {
     int   nextSay;      // cries out again no sooner than this
     int   passable;     // down: the player walks through his game body (his ragdoll is on the floor)
     int   spawnId;      // which actor this slot is for (an entity number is reused)
+    int   organs;       // organs a round has gone through (g_organDamage, HR_ORG_*)
+    int   pinned;       // down for good: liver, both lungs, an artery in the neck
+    int   dieAt;        // dies then, of his wound (0: not of it)
+    int   dieBy, dieMod; // who shot him, with what
+    int   lungAt;       // one lung: impaired since then (slower, worse aim, tiring)
+    float baseAccuracy, baseRunRate; // his own, before the lung
 } hrState_t;
 
 static hrState_t hrState[MAX_GENTITIES];
@@ -59,6 +65,10 @@ static cvar_t   *g_hitreact_debug;
 static cvar_t   *hr_ragdolls, *hr_living, *hr_active; // the cgame's: does it draw the living as ragdolls
 static cvar_t   *hr_items;        // the cgame's cg_itemPhysics
 static cvar_t   *g_headshotKills;
+static cvar_t   *g_organDamage;
+// the organs' timings and penalties, all of them here (g_hitreact.h lists them)
+static cvar_t   *g_organHeartMin, *g_organHeartMax, *g_organNeckTime, *g_organLiverTime, *g_organLungsTime;
+static cvar_t   *g_organLungAim, *g_organLungSpeed, *g_organLungTire;
 
 // the last round into each: who fired it (HR_HeadShot)
 static struct {
@@ -113,6 +123,15 @@ void G_HitReact_Init(void)
     hr_flinch        = gi.Cvar_Get("cg_ragdollFlinchHits", "0", CVAR_ARCHIVE);
     hr_items         = gi.Cvar_Get("cg_itemPhysics", "1", CVAR_ARCHIVE);
     g_headshotKills  = gi.Cvar_Get("g_headshotKills", "1", CVAR_ARCHIVE);
+    g_organDamage    = gi.Cvar_Get("g_organDamage", "1", CVAR_ARCHIVE);
+    g_organHeartMin  = gi.Cvar_Get("g_organHeartMin", "0.5", CVAR_ARCHIVE);
+    g_organHeartMax  = gi.Cvar_Get("g_organHeartMax", "1.5", CVAR_ARCHIVE);
+    g_organNeckTime  = gi.Cvar_Get("g_organNeckTime", "20", CVAR_ARCHIVE);
+    g_organLiverTime = gi.Cvar_Get("g_organLiverTime", "75", CVAR_ARCHIVE);
+    g_organLungsTime = gi.Cvar_Get("g_organLungsTime", "45", CVAR_ARCHIVE);
+    g_organLungAim   = gi.Cvar_Get("g_organLungAim", "0.5", CVAR_ARCHIVE);
+    g_organLungSpeed = gi.Cvar_Get("g_organLungSpeed", "0.75", CVAR_ARCHIVE);
+    g_organLungTire  = gi.Cvar_Get("g_organLungTire", "60", CVAR_ARCHIVE);
     memset(hrState, 0, sizeof(hrState));
     memset(hrShots, 0, sizeof(hrShots));
 }
@@ -183,6 +202,159 @@ static void HR_HeadShot(int num)
         by, by, self->health + 1, self->origin + Vector(0, 0, self->maxs[2] - 8), dir, dir * -1, 0,
         DAMAGE_NO_KNOCKBACK | DAMAGE_BULLET, hrShots[num].mod, HITLOC_HEAD
     );
+}
+
+// what a round went through, as the client carved it (cg_brutalgore.cpp, "hrorgan")
+#define HR_ORG_BRAIN  1
+#define HR_ORG_HEART  2
+#define HR_ORG_LUNG_L 4
+#define HR_ORG_LUNG_R 8
+#define HR_ORG_LIVER  16
+#define HR_ORG_NECK   32  // the neck, the spine missed: an artery
+#define HR_ORG_SPINE  64  // the spine in the neck
+
+static void HR_KillNow(Sentient *self, Entity *by, int mod, int location, const char *why)
+{
+    Vector dir;
+
+    HR_Debug((Actor *)self, why);
+    dir = self->origin - by->origin;
+    dir.normalize();
+    self->Damage(
+        by, by, self->health + 1, self->origin + Vector(0, 0, self->maxs[2] - 8), dir, dir * -1, 0,
+        DAMAGE_NO_KNOCKBACK | DAMAGE_BULLET, mod, location
+    );
+}
+
+static void HR_Stun(Actor *self, hrState_t *s);
+
+static float HR_Secs(cvar_t *cv, float def)
+{
+    float v = cv ? cv->value : def;
+    return v > 0.05f ? v : 0.05f;
+}
+
+// dies of it between lo and hi seconds from now (sooner if he was dying sooner already)
+static void HR_DieIn(hrState_t *s, float lo, float hi)
+{
+    int at = HR_Now() + (int)(1000 * (lo + (hi > lo ? (hi - lo) * G_Random() : 0)));
+    s->dieAt = s->dieAt && s->dieAt < at ? s->dieAt : at;
+}
+
+// what he holds falls from his hands
+static void HR_DropWeapon(Actor *self)
+{
+    Weapon *w = self->GetActiveWeapon(WEAPON_MAIN);
+    if (w) {
+        w->Drop();
+    }
+}
+
+// one lung: slower, worse aim, worse as he tires (g_organLungTire seconds to the worst of it)
+static void HR_Lung(Actor *self, hrState_t *s)
+{
+    float tire = (HR_Now() - s->lungAt) / (1000.0f * HR_Secs(g_organLungTire, 60));
+    float aim  = g_organLungAim ? g_organLungAim->value : 0.5f, speed = g_organLungSpeed ? g_organLungSpeed->value : 0.75f;
+    tire       = tire > 1 ? 1 : tire;
+    // (at the start the penalties, tired out half as much again)
+    aim   = aim * (1.0f - 0.5f * tire);
+    speed = speed * (1.0f - 0.33f * tire);
+    self->mAccuracy      = s->baseAccuracy * (aim < 0.05f ? 0.05f : aim);
+    self->m_fRunAnimRate = s->baseRunRate * (speed < 0.2f ? 0.2f : speed);
+}
+
+// down and staying down: he tries, and can't get up; out of the fight, nothing in his hands
+static void HR_Pin(Actor *self, hrState_t *s, const char *why)
+{
+    HR_DropWeapon(self);
+    int now = HR_Now();
+
+    s->pinned = 1;
+    if (!s->downedAt || s->upAt) {
+        s->downedAt     = now;
+        s->upAt         = 0;
+        s->getUpHold    = 0;
+        s->stunUntil    = 0;
+        s->staggerUntil = 0;
+        s->getUpYaw     = self->angles[YAW];
+        self->velocity  = vec_zero;
+    }
+    s->getUpAt = now + 600000;
+    HR_Debug(self, why);
+}
+
+/*
+===============
+HR_OrganShot
+
+g_organDamage: where the round went decides what it does to him, not only how much it took off.
+The brain or the spine in the neck: dead at once. The heart: dead within a second. An artery in
+the neck: he locks up and goes down, and dies of it within twenty seconds. The liver: down and
+bleeding, out of the fight, alive. Both lungs: down, fighting for air, out of the fight. One lung:
+he coughs blood (the client's) and fights on.
+===============
+*/
+static void HR_OrganShot(int num, int kinds)
+{
+    Entity    *e, *by;
+    Actor     *self;
+    hrState_t *s;
+    int        now = HR_Now();
+
+    if (!g_organDamage || !g_organDamage->integer || num <= 0 || num >= globals.num_entities
+        || !(e = G_GetEntity(num)) || !e->IsSubclassOfActor()) {
+        return;
+    }
+    self = (Actor *)e;
+    if (!HR_HeadTarget(self) || !hrShots[num].time || now < hrShots[num].time || now - hrShots[num].time > 1500) {
+        if (g_hitreact_debug->integer) {
+            gi.Printf("hitreact: %d organ hit %x not taken (target %d, shot %d ms ago)\n", num, kinds, HR_HeadTarget(self) ? 1 : 0, hrShots[num].time ? now - hrShots[num].time : -1);
+        }
+        return; // (only of a round the server knows of, a moment ago, from the other side)
+    }
+    by = G_GetEntity(hrShots[num].by);
+    if (!by || !by->IsSubclassOfSentient() || ((Sentient *)by)->m_Team == self->m_Team || !(s = HR_Slot(self))) {
+        return;
+    }
+    s->organs |= kinds;
+    s->dieBy  = hrShots[num].by;
+    s->dieMod = hrShots[num].mod;
+    if (kinds & (HR_ORG_BRAIN | HR_ORG_SPINE)) {
+        hrShots[num].time = 0;
+        HR_KillNow(self, by, hrShots[num].mod, kinds & HR_ORG_BRAIN ? HITLOC_HEAD : HITLOC_NECK,
+                   kinds & HR_ORG_BRAIN ? "shot through the brain" : "shot through the spine in his neck");
+        return;
+    }
+    if (kinds & HR_ORG_HEART) {
+        // a moment of shock on his feet, and he's dead
+        HR_DieIn(s, HR_Secs(g_organHeartMin, 0.5f), HR_Secs(g_organHeartMax, 1.5f));
+        HR_DropWeapon(self);
+        HR_Stun(self, s);
+        HR_Debug(self, "shot through the heart");
+        return;
+    }
+    if (kinds & HR_ORG_NECK) {
+        float t = HR_Secs(g_organNeckTime, 20);
+        HR_DieIn(s, t * 0.75f, t);
+        HR_Pin(self, s, "an artery in his neck: locks up, dies of it");
+        return;
+    }
+    if ((s->organs & (HR_ORG_LUNG_L | HR_ORG_LUNG_R)) == (HR_ORG_LUNG_L | HR_ORG_LUNG_R)) {
+        float t = HR_Secs(g_organLungsTime, 45);
+        HR_DieIn(s, t * 0.8f, t);
+        HR_Pin(self, s, "both lungs: down, can't breathe");
+    } else if (kinds & HR_ORG_LIVER) {
+        float t = HR_Secs(g_organLiverTime, 75);
+        HR_DieIn(s, t * 0.8f, t);
+        HR_Pin(self, s, "the liver: down, bleeding out");
+    } else if ((kinds & (HR_ORG_LUNG_L | HR_ORG_LUNG_R)) && !s->lungAt) {
+        // impaired: fights on, slower and worse, coughing blood (the client's), tiring
+        s->lungAt       = now ? now : 1;
+        s->baseAccuracy = self->mAccuracy;
+        s->baseRunRate  = self->m_fRunAnimRate;
+        HR_Lung(self, s);
+        HR_Debug(self, "one lung: fights on, coughing blood");
+    }
 }
 
 bool G_HitReact_LooseItem(Entity *ent)
@@ -452,6 +624,25 @@ void G_HitReact_Think(Actor *self)
         return;
     }
 
+    if (s->dieAt && now >= s->dieAt) {
+        Entity *by = G_GetEntity(s->dieBy);
+        s->dieAt   = 0;
+        if (by && by->IsSubclassOfSentient()) {
+            HR_KillNow(self, by, s->dieMod, s->organs & HR_ORG_NECK ? HITLOC_NECK : HITLOC_TORSO_UPPER, "dies of his wound");
+            return;
+        }
+    }
+    if (s->lungAt && !s->pinned && (now - s->lungAt) % 1000 < 60) {
+        HR_Lung(self, s); // (tiring)
+    }
+    if (s->pinned) {
+        // out of the fight: he stays down (he tries, the client shows it)
+        if (!s->downedAt || s->upAt) {
+            s->downedAt = now;
+            s->upAt     = 0;
+        }
+        s->getUpAt = now + 600000;
+    }
     // time to get up: the client stands him up (HitReact's get-up), still held meanwhile
     if (s->downedAt && !s->upAt && now >= s->getUpAt) {
         s->upAt      = now;
@@ -654,6 +845,25 @@ qboolean G_HitReact_ClientCommand(gentity_t *ent, const char *cmd)
     }
     if (!Q_stricmp(cmd, "hrhead")) {
         HR_HeadShot(gi.Argc() >= 2 ? atoi(gi.Argv(1)) : 0);
+        return qtrue;
+    }
+    if (!Q_stricmp(cmd, "hrorgantest")) {
+        // (g_hitreact_debug only: as if the player had just shot him through those organs)
+        int n = gi.Argc() >= 3 ? atoi(gi.Argv(1)) : 0;
+        if (g_hitreact_debug->integer && ent && ent->entity && n > 0 && n < MAX_GENTITIES) {
+            Entity *t = n < globals.num_entities ? G_GetEntity(n) : NULL;
+            gi.Printf("hitreact: organ test on %d (%s)\n", n, t ? t->getClassname() : "nothing");
+            hrShots[n].time = HR_Now();
+            hrShots[n].by   = ent->entity->entnum;
+            hrShots[n].mod  = MOD_BULLET;
+            HR_OrganShot(n, atoi(gi.Argv(2)));
+        }
+        return qtrue;
+    }
+    if (!Q_stricmp(cmd, "hrorgan")) {
+        if (gi.Argc() >= 3) {
+            HR_OrganShot(atoi(gi.Argv(1)), atoi(gi.Argv(2)));
+        }
         return qtrue;
     }
     if (!Q_stricmp(cmd, "hritem")) {

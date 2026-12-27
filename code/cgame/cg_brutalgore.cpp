@@ -1278,6 +1278,70 @@ static float BG_SegSeg(const vec3_t p0, const vec3_t p1, const vec3_t q0, const 
 
 static qboolean BG_ThroughHead(const bgEnt_t *e, const bgModel_t *m, const goreShot_t *r);
 
+/*
+=================
+BG_Organs
+
+g_organDamage: which of his organs the round went through as he's drawn (the voxel body's
+organs, organs.obj), and his neck: the server decides what that does to him (g_hitreact.cpp
+HR_OrganShot), the ragdolls show it (CG_Ragdoll_Organ).
+=================
+*/
+#define BG_ORG_BRAIN  1
+#define BG_ORG_HEART  2
+#define BG_ORG_LUNG_L 4
+#define BG_ORG_LUNG_R 8
+#define BG_ORG_LIVER  16
+#define BG_ORG_NECK   32
+#define BG_ORG_SPINE  64
+static void BG_Organs(int entityNum, bgEnt_t *e, bgModel_t *m, const goreShot_t *r, int location)
+{
+    static cvar_t *g_organDamage;
+    int            mask, kinds = 0, bone;
+    qboolean       neck;
+
+    if (!g_organDamage) {
+        g_organDamage = cgi.Cvar_Get("g_organDamage", "1", CVAR_ARCHIVE);
+    }
+    if (!g_organDamage->integer) {
+        return;
+    }
+    mask = Gore_OrgansOnPath(e->body, e->pose, r->entry, r->exit);
+    for (int n = 1; n <= 30; n++) {
+        const char *nm = Gore_OrganName(n);
+        if (!nm || !(mask & (1 << (n - 1)))) {
+            continue;
+        }
+        if (!Q_stricmp(nm, "brain")) {
+            kinds |= BG_ORG_BRAIN;
+        } else if (!Q_stricmp(nm, "heart")) {
+            kinds |= BG_ORG_HEART;
+        } else if (!Q_stricmp(nm, "lung_l")) {
+            kinds |= BG_ORG_LUNG_L;
+        } else if (!Q_stricmp(nm, "lung_r")) {
+            kinds |= BG_ORG_LUNG_R;
+        } else if (!Q_stricmp(nm, "liver")) {
+            kinds |= BG_ORG_LIVER;
+        }
+    }
+    // the neck: through its bone (the spine) or beside it (an artery)
+    bone = Gore_NearBone(e->body, e->pose, r->entry);
+    neck = location == HITLOC_NECK || (bone >= 0 && bone < m->numBones && Q_stristr(m->names[bone], "Neck"));
+    if (neck && !(kinds & BG_ORG_BRAIN)) {
+        kinds |= r->boneCells > 0 ? BG_ORG_SPINE : BG_ORG_NECK;
+    }
+    if (cg_goreDebug->integer) {
+        cgi.Printf("brutal gore: %d's organs hit: %s%s%s%s%s%s%s(organ bits %x)\n", entityNum,
+            kinds & BG_ORG_BRAIN ? "brain " : "", kinds & BG_ORG_HEART ? "heart " : "", kinds & BG_ORG_LUNG_L ? "left lung " : "",
+            kinds & BG_ORG_LUNG_R ? "right lung " : "", kinds & BG_ORG_LIVER ? "liver " : "", kinds & BG_ORG_NECK ? "neck artery " : "",
+            kinds & BG_ORG_SPINE ? "neck spine " : "", mask);
+    }
+    if (kinds) {
+        cgi.SendClientCommand(va("hrorgan %d %d", entityNum, kinds));
+        CG_Ragdoll_Organ(entityNum, kinds);
+    }
+}
+
 static void BG_Shot(int entityNum, const vec3_t where, const vec3_t dir, int damage, int location, int calibre)
 {
     vec3_t     point;
@@ -1386,6 +1450,9 @@ static void BG_Shot(int entityNum, const vec3_t where, const vec3_t dir, int dam
     }
     if (!e->dead && !BG_IsPlayer(entityNum) && BG_ThroughHead(e, m, &r)) {
         cgi.SendClientCommand(va("hrhead %d", entityNum));
+    }
+    if (!e->dead && !BG_IsPlayer(entityNum)) {
+        BG_Organs(entityNum, e, m, &r, location);
     }
     {
         // the wound keeps bleeding (a jet out of an artery, or where the round came out)

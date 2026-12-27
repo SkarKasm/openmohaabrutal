@@ -35,6 +35,15 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 // Cvars:
 //   g_hitreact        0 off, 1 stun only, 2 stun and knockdown (default 2)
 //   g_headshotKills   1 a round into an enemy's head kills him (0: four times the damage)
+//   g_organDamage     1 where a round goes decides what it does (HR_OrganShot): brain, heart,
+//                     lungs, liver, the neck's artery or spine (single player, enemies). 0: off
+//   g_organHeartMin/Max  seconds from a heart shot to death (0.5 to 1.5)
+//   g_organNeckTime   the neck's artery: dead within this many seconds (20; three quarters at the soonest)
+//   g_organLiverTime  the liver: down, bleeding out within this many seconds (75)
+//   g_organLungsTime  both lungs: down, dead within this many seconds (45)
+//   g_organLungAim    one lung: his aim times this (0.5), worse as he tires
+//   g_organLungSpeed  one lung: his pace times this (0.75), slower as he tires
+//   g_organLungTire   one lung: seconds till he's as tired as he gets (60)
 //   cg_itemPhysics    1 what the dead drop is loose in the client's physics
 //   g_hitreact_debug  1 prints each stun, knockdown and get-up
 

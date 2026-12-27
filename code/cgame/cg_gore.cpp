@@ -1930,6 +1930,7 @@ struct SkelPiece {
 	std::vector<int> tri;
 };
 std::vector<SkelPiece> skelPieces;
+std::vector<std::string> organNames;  // by organ number - 1 (organs.obj's order)
 std::vector<std::pair<std::string, V3>> skelJoints;
 
 const V3 *SkelJoint( const std::string &name ) {
@@ -2446,6 +2447,13 @@ static int ReadPieces( const char *text, int size ) {
 				cur.to = line.substr( b1 + 1, b2 - b1 - 1 );
 				cur.shell = line.compare( b2 + 1, std::string::npos, "shell" ) == 0;
 				cur.organ = line.compare( b2 + 1, 5, "organ" ) == 0 ? (int)std::min( (size_t)255, skelPieces.size() - had + 1 ) : 0;
+				if ( cur.organ ) {
+					std::string nm = line.size() > b2 + 7 ? line.substr( b2 + 7 ) : std::string();
+					if ( (int)organNames.size() < cur.organ ) {
+						organNames.resize( cur.organ );
+					}
+					organNames[cur.organ - 1] = nm;
+				}
 				cur.room = !cur.organ || line.find( "brain" ) != std::string::npos ? 0 :
 						   line.find( "intestine" ) != std::string::npos || line.find( "stomach" ) != std::string::npos ? 1 : 2;
 				have = true;
@@ -2480,6 +2488,7 @@ static int ReadPieces( const char *text, int size ) {
 
 int Gore_SetSkeleton( const char *text, int size ) {
 	skelPieces.clear();
+	organNames.clear();
 	skelJoints.clear();
 	return text && size > 0 ? ReadPieces( text, size ) : 0;
 }
@@ -3640,6 +3649,44 @@ static bool NearBone( Model *m, const float *pose, V3 p, int &bone, int &child )
 		}
 	}
 	return bone >= 0;
+}
+
+// which organs a path through the body as posed crosses (bit n-1 for organ n: Gore_OrganName)
+int Gore_OrgansOnPath( int body, const float *pose, const float from[3], const float to[3] ) {
+	Body *b = GetBody( body );
+	Model *m = b ? GetModel( b->model ) : nullptr;
+	int mask = 0;
+	if ( !m || !pose || b->piece || m->numBones <= 1 || !b->vb.organ ) {
+		return 0;
+	}
+	const gore::VoxelBody &vb = b->vb;
+	const V3 a = ToV3( from ), c = ToV3( to );
+	const float L = gore::len( c - a );
+	const int steps = std::max( 2, std::min( 64, (int)( L * METRES / ( vb.cell * 0.5f ) ) + 1 ) );
+	for ( int k = 0; k <= steps; k++ ) {
+		V3 p = a + ( c - a ) * ( (float)k / steps );
+		int bone, child;
+		if ( !NearBone( m, pose, p, bone, child ) ) {
+			continue;
+		}
+		Xf toRest = Mul( m->rest[bone], Inverse( PoseBone( pose, bone ) ) );
+		V3 q = Point( toRest, p ) * METRES;
+		int x = (int)floorf( ( q.x - vb.origin.x ) / vb.cell ), y = (int)floorf( ( q.y - vb.origin.y ) / vb.cell ),
+			z = (int)floorf( ( q.z - vb.origin.z ) / vb.cell );
+		if ( !vb.in( x, y, z ) ) {
+			continue;
+		}
+		int o = ( *vb.organ )[vb.id( x, y, z )];
+		if ( o > 0 && o <= 30 ) {
+			mask |= 1 << ( o - 1 );
+		}
+	}
+	return mask;
+}
+
+// organ n's name in organs.obj ("lung_l", "heart", "brain"...), NULL if there's none
+const char *Gore_OrganName( int n ) {
+	return n >= 1 && n <= (int)organNames.size() && !organNames[n - 1].empty() ? organNames[n - 1].c_str() : nullptr;
 }
 
 int Gore_NearBone( int body, const float *pose, const float point[3] ) {
