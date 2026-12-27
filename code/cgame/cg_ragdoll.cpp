@@ -1643,7 +1643,7 @@ static void RD_OrganFrame(void)
             ragdoll_t *rd = RD_Find(n);
             if (rd && rd->living && !rd->neckLock && !(o->kinds & RD_ORG_NECK) && rd->hb.downed && cg.time >= o->nextTry
                 && rd->hb.hasPoint[HR_P_CHEST]) {
-                vec3_t v = {crandom() * RD_In(15), crandom() * RD_In(15), RD_In(70)};
+                vec3_t v = {(float)(crandom() * RD_In(15)), (float)(crandom() * RD_In(15)), (float)RD_In(70)};
                 HR_GetPoint(&rd->hb, HR_P_CHEST, at);
                 HR_BodyShot(&rd->hb, at, v);
                 o->nextTry = cg.time + 1800 + rand() % 2500;
