@@ -2453,7 +2453,26 @@ void HR_BodyBlast( hrBody_t *rd, const float *originHost, float radius, float st
 		if ( w <= 0 ) {
 			continue;
 		}
-		dir[2] += 0.6f;         // thrown up and away
+		// thrown away from it, and up a little: a blast at his feet would aim every part of him
+		// straight up, and sent men up like rockets (only the way along the ground counts)
+		{
+			float flat = sqrtf( dir[0] * dir[0] + dir[1] * dir[1] );
+			if ( flat < 0.2f ) {
+				// (right under him: away from it as his hips are from it, or any way)
+				vec3_t h;
+				VectorSubtract( rd->p[HR_P_PELVIS], origin, h );
+				h[2] = 0;
+				if ( VectorNormalize( h ) < 0.001f ) {
+					h[0] = 1;
+					h[1] = h[2] = 0;
+				}
+				VectorCopy( h, dir );
+			} else {
+				dir[0] /= flat;
+				dir[1] /= flat;
+			}
+			dir[2] = 0.35f;
+		}
 		VectorNormalize( dir );
 		VectorScale( dir, w * strength, v );
 		HRP_RagdollAddVelocity( rd->phys, k, v );

@@ -101,6 +101,15 @@ The server and client messages changed: both sides must be this version.
 - **Movers.** Lifts, doors and the collision models trucks drive about with are in the ragdolls' physics (`cg_physworld.cpp`, `PW_Movers`): bodies lie on them and go with them. A truck that is only a model, with no brush model to collide with, still has nothing to lie on.
 - **In nobody's way.** A dying man's game body stops being solid as he dies, not when the stock death animation ends, and the client no longer takes a box only bullets hit (a soldier lying down) for one that stops the player.
 - **Head shots kill** (`g_headshotKills` 1; single player, the other side only, not those the level keeps alive). The server scores the head and the helmet; the client also tells it when a round went through the head as drawn (`hrhead`), which on a reeling man isn't where the server's copy of him has it.
+- **Organs decide the wound** (`g_organDamage` 1; 0 turns it all off; single player, the other side only). The round's path through the voxel body as drawn is checked against the organs in it (organs.obj) and the neck; the client tells the server what it went through (`hrorgan`) and the server decides (g_hitreact.cpp `HR_OrganShot`):
+  - brain, or the spine in the neck: dead at once;
+  - heart: a moment of shock, the weapon dropped, dead in `g_organHeartMin` to `g_organHeartMax` seconds (0.5 to 1.5);
+  - an artery in the neck (the spine missed): the weapon dropped, he locks up, head thrown back, twitches, goes over stiff, then limp; it pumps out of his neck with each beat, and he dies within `g_organNeckTime` (20) seconds;
+  - both lungs: down for good, the weapon dropped, fighting for air, trying to get up and failing; dead within `g_organLungsTime` (45);
+  - the liver: down for good, the weapon dropped, bleeding out within `g_organLiverTime` (75);
+  - one lung: fights on, coughing blood, his aim times `g_organLungAim` (0.5) and his pace times `g_organLungSpeed` (0.75), worse as he tires over `g_organLungTire` (60) seconds.
+  A man down for good is out of the fight and can still be finished off; he dies of his wound in the end, so a level waiting for him to die carries on. A round that misses every organ does what it always did. `organtest <entity|a<n>> <bits>` (with `g_hitreact_debug 1`) acts as if a round had just gone through those organs: 1 brain, 2 heart, 4 left lung, 8 right lung, 16 liver, 32 neck artery, 64 neck spine.
+- **Blasts throw bodies less high** (`cg_ragdollBlastThrow` 0.4 of the old throw, 1 as before), and away along the ground more than up: a grenade at his feet no longer sends him straight up.
 - **What the dead drop is loose** (`cg_itemPhysics` 1, `cg_physitem.cpp`): weapons, items and helmets are rigid boxes in the ragdolls' physics, marked by the server with `EF_LOOSE_ITEM`. The client tells the server where they lie (`hritem`), so they are picked up there.
 
 ## Files read ahead (`fs_readAhead`, 1)
