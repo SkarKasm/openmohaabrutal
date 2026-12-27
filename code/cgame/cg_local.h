@@ -892,6 +892,13 @@ extern "C" {
     void CG_BrutalGore_ParsePath(void);
     void CG_BrutalGore_ParseBlast(void);
 
+    // cg_ads.cpp: aiming down the sights
+    void  CG_Ads_Init(void);
+    void  CG_Ads_Update(void);
+    float CG_Ads_Fraction(void);
+    float CG_Ads_Fov(float fov);
+    void  CG_Ads_PlaceArms(refEntity_t *arms);
+
     // cg_playerbody.cpp: the player's own body, seen when he looks down
     void CG_PlayerBody_Init(void);
     void CG_PlayerBody_Add(centity_t *cent, const refEntity_t *worldModel, qboolean armsShown);

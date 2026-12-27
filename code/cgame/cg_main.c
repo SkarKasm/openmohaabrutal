@@ -664,6 +664,7 @@ void CG_GameStateReceived(void)
 
     CG_BrutalGore_Init();
     CG_PlayerBody_Init();
+    CG_Ads_Init();
 
     CG_RegisterSounds();
 

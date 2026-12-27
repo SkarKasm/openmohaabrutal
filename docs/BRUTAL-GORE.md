@@ -118,3 +118,16 @@ files opened, the time spent waiting for them and the slowest.
 - A blast that kills from close by breaks ribs away where it caught his chest, never the backbone: `cg_goreBlastRibs 0`
   turns that off. Other bones still hold against blasts.
 - It needs the organs (`cg_goreOrgans`), so there is none of it where they are off (Quest).
+
+## Aiming, leaning and keys (flat screen, single player)
+
+- **Aiming down the sights.** Hold the secondary attack button (right mouse). `cg_ads.cpp` moves the arms and the gun until the
+  gun's rear and front sight line up with the eye: the game has no animations for it, so the sights of 22 guns were measured on
+  their meshes (`adsGuns`). The view narrows (`cg_adsZoom`, 0.25), the crosshair goes, shots spread to 35% (a shotgun's pellets
+  80%) and he walks at 60% (`Player::UpdateAds`). Reloading and changing guns bring it down. Guns with a scope keep the scope.
+  `g_ads 0` turns it off.
+- **No bashing.** That button used to bash with the pistols (and in the expansions with most guns). `g_gunbash 1` brings it back.
+  Grenades still use it for the short throw.
+- **Leaning**, as multiplayer has it, on the move too. `g_lean 0` turns it off.
+- **Keys.** F uses, Q and E lean, X holsters (`brutal_keys` in `cl_keys.cpp`): set after `default.cfg`, and once over an existing
+  config, only where the keys still have the game's defaults. Z and C still lean.
