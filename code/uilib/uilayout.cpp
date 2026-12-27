@@ -213,12 +213,58 @@ void UILayout::ProcessCommands(bool bFullLoad)
     }
 }
 
+// MoH Brutal Assault: the mission's end screen gets a War Crimes row (cgame's cg_warCrimes,
+// ui_WarCrimes), added under the kills as the game's own menu is read (its file is left as it is)
+static bool UILayout_LoadStats(Script *script, const char *filename)
+{
+    static const char *row =
+        "resource\nLabel\n{\ntitle \"War Crimes:\"\nname \"Default\"\nrect 16 240 176 24\n"
+        "fgcolor 0.85 0.15 0.12 1.00\nbgcolor 0.50 0.50 0.50 0.00\nborderstyle \"NONE\"\n"
+        "font \"facfont-20\"\ntextalign left\n}\n"
+        "resource\nLabel\n{\ntitle \"crimes\"\nname \"WarCrimes\"\nrect 192 240 144 24\n"
+        "fgcolor 0.85 0.15 0.12 1.00\nbgcolor 0.50 0.50 0.50 0.00\nborderstyle \"NONE\"\n"
+        "linkcvar \"ui_WarCrimes\"\nfont \"facfont-20\"\ntextalign left\n}\n";
+    char       *data, *out, *end;
+    int         len, rowLen, head;
+
+    if (!filename || (Q_stricmp(filename, "ui/statsscreen_success.urc") && Q_stricmp(filename, "ui/statsscreen_failed.urc"))) {
+        return false;
+    }
+    len = FS_ReadFile(filename, (void **)&data);
+    if (len <= 0 || !data) {
+        return false;
+    }
+    // (in before its last line, "end.")
+    end = NULL;
+    for (char *c = data; c + 4 <= data + len; c++) {
+        if (!Q_strncmp(c, "end.", 4)) {
+            end = c;
+        }
+    }
+    if (!end) {
+        FS_FreeFile(data);
+        return false;
+    }
+    rowLen = strlen(row);
+    head   = end - data;
+    out    = (char *)Z_Malloc(len + rowLen + 1);
+    memcpy(out, data, head);
+    memcpy(out + head, row, rowLen);
+    memcpy(out + head + rowLen, end, len - head);
+    script->LoadFile(filename, len + rowLen, out);
+    Z_Free(out);
+    FS_FreeFile(data);
+    return true;
+}
+
 void UILayout::Load(const char *filename, bool bFullLoad)
 {
     m_bLoaded = true;
 
     m_script = new Script;
-    m_script->LoadFile(filename);
+    if (!UILayout_LoadStats(m_script, filename)) {
+        m_script->LoadFile(filename);
+    }
 
     ProcessCommands(bFullLoad);
 

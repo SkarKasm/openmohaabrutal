@@ -255,6 +255,7 @@ static void CG_ParseStats()
     cgi.Cvar_Set("ui_gotmedal", cgi.Argv(18));
     cgi.Cvar_Set("ui_success", cgi.Argv(19));
     cgi.Cvar_Set("ui_failed", cgi.Argv(20));
+    cgi.Cvar_Set("ui_WarCrimes", cgi.Cvar_Get("cg_warCrimeCount", "0", 0)->string);
 }
 
 /*

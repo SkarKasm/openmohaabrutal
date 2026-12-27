@@ -112,6 +112,7 @@ typedef struct {
     int         body;               // cg_gore.cpp body once it has a wound, 0 before
     qboolean    dead;
     int         deadAt;             // cg.time he was first seen dead (0: alive)
+    qboolean    warCrime;           // the player has been charged for shooting him once already
     int         poolSteps, nextPool; // the pool under him: marks laid, when the next one grows it
     qboolean    severed;            // what was shot through has fallen off (once, after he died)
     qboolean    severDue;           // shot this frame: look once for what fell off (BG_SeverDue)
@@ -2070,6 +2071,8 @@ void CG_BrutalGore_ParseBlast(void)
     }
 }
 
+static void BG_WarCrime(bgEnt_t *e, const vec3_t start);
+
 void CG_BrutalGore_ParseHit(void)
 {
     vec3_t point, dir;
@@ -2088,6 +2091,16 @@ void CG_BrutalGore_ParseHit(void)
 
     if (cg_goreDebug && cg_goreDebug->integer) {
         cgi.Printf("brutal gore: hit message: %d, %d damage, location %d\n", entityNum, damage, location);
+    }
+    {
+        // a round of the player's (its line runs back to his eyes) into a man down and dying
+        vec3_t back;
+        float  along;
+        VectorSubtract(point, cg.refdef.vieworg, back);
+        along = VectorNormalize(back);
+        if (along > 1 && DotProduct(back, dir) > 0.995f) {
+            BG_WarCrime(BG_Ent(entityNum), cg.refdef.vieworg);
+        }
     }
     if (calibre & BG_CALIBRE_SPARED) {
         BG_Hold(entityNum, point, dir, damage, location, calibre & ~BG_CALIBRE_SPARED);
@@ -2158,6 +2171,54 @@ void CG_BrutalGore_ParsePath(void)
     damage   = cgi.MSG_ReadShort();
     calibre  = cgi.MSG_ReadByte();
     BG_Path(start, end, damage, calibre);
+}
+
+
+/*
+=================
+BG_WarCrime
+
+cg_warCrimes: the player's round into an enemy who is dead, or down and dying (once for each body,
+not before cg_warCrimeGrace seconds since he went down: the rest of the burst that killed him isn't one)
+=================
+*/
+static void BG_WarCrime(bgEnt_t *e, const vec3_t start)
+{
+    static cvar_t *on, *grace;
+    int            since, down;
+
+    if (!on) {
+        on    = cgi.Cvar_Get("cg_warCrimes", "1", CVAR_ARCHIVE);
+        grace = cgi.Cvar_Get("cg_warCrimeGrace", "2", CVAR_ARCHIVE);
+    }
+    if (!on->integer || !e || e->warCrime || BG_IsPlayer(e->entityNum) || !e->tiki || !cg.snap) {
+        if (cg_goreDebug->integer && e && !e->warCrime) {
+            cgi.Printf("brutal gore: war crimes: %d not looked at (on %d, tiki %d)\n", e->entityNum, on->integer, e->tiki ? 1 : 0);
+        }
+        return;
+    }
+    // (an enemy: the other side's men)
+    if (!Q_stristr(e->tiki->name, "german") && !Q_stristr(e->tiki->name, "italian") && !Q_stristr(e->tiki->name, "axis")) {
+        return;
+    }
+    // (the player's round: it starts at his eyes)
+    if (Distance(start, cg.refdef.vieworg) > 96) {
+        return;
+    }
+    down  = CG_Ragdoll_DownedSince(e->entityNum);
+    since = e->dead && e->deadAt ? cg.time - e->deadAt : (down ? cg.time - down : -1);
+    if (down && e->dead) {
+        since = cg.time - down; // (counted from when he went down, not when the game let him die)
+    }
+    if (cg_goreDebug->integer) {
+        cgi.Printf("brutal gore: %d shot by the player %d ms after he went down%s\n", e->entityNum, since,
+                   since >= (int)(grace->value * 1000) ? ": a war crime" : " (too soon to count)");
+    }
+    if (since < 0 || since < (int)(grace->value * 1000)) {
+        return;
+    }
+    e->warCrime = qtrue;
+    CG_WarCrime_Add(e->dead && !down ? "shooting a dead enemy" : "shooting a dying enemy");
 }
 
 static void BG_Path(const vec3_t start, const vec3_t end, int damage, int calibre)
@@ -2259,6 +2320,7 @@ static void BG_Path(const vec3_t start, const vec3_t end, int damage, int calibr
         if (cg_goreDebug->integer) {
             cgi.Printf("brutal gore: bullet path through corpse %d\n", found[i].ent);
         }
+        BG_WarCrime(BG_Ent(found[i].ent), start);
         BG_QueueShot(found[i].ent, found[i].at, dir, damage, found[i].location, calibre);
         CG_Ragdoll_BulletHit(found[i].ent, found[i].at, dir, damage);
     }

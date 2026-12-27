@@ -216,8 +216,12 @@ typedef struct {
     int nextCough; // a lung: coughs blood again then
     int nextPump;  // the neck: the next beat of the artery
     int nextTry;   // down for good: tries to get up again then
+    int downAt;    // down for good since then (0: not)
+    int until;     // his wounds show till then, dead or alive (the bleed-out: g_organ*Time)
+    int nextSound; // the next groan, gasp or cry
 } rdOrgan_t;
 static rdOrgan_t rdOrgan[MAX_GENTITIES];
+static void RD_NeckLock(ragdoll_t *rd);
 #define RD_BLAST_MS 1000
 static rdTrack_t   rdTrack[MAX_GENTITIES];
 static float       rdBones[RD_MAX_BONES * 12]; // scratch: the engine's bones, and ours for it
@@ -1198,7 +1202,11 @@ static bool RD_Build(ragdoll_t *rd, centity_t *cent, refEntity_t *model, bool fr
         if (shot) {
             part = HR_BodyShot(&rd->hb, shot->point, shot->vel);
         }
-        if (RD_DeathAnimOn()) {
+        if (rdOrgan[num].time && rdOrgan[num].neckAt && cg.time - rdOrgan[num].neckAt < 2000) {
+            // shot through the neck: the game counts him dead, his body locks up and folds
+            HR_DieAnimated(&rd->hb);
+            RD_NeckLock(rd);
+        } else if (RD_DeathAnimOn()) {
             // his own death animation, acted out (a headshot gives out sooner)
             float secs = cg_ragdollDeathTime->value;
             int seg = part >= 0 ? rd->hb.partSeg[part] : HR_S_CHEST;
@@ -1544,6 +1552,20 @@ void CG_Ragdoll_OrganTest_f(void)
     cgi.SendClientCommand(va("hrorgantest %d %d", n, kinds));
 }
 
+// when he went down for good of an organ wound (liver, both lungs, the neck's artery, the heart), 0 if not
+int CG_Ragdoll_DownedSince(int entityNum)
+{
+    const rdOrgan_t *o;
+    if (entityNum < 0 || entityNum >= MAX_GENTITIES) {
+        return 0;
+    }
+    o = &rdOrgan[entityNum];
+    if (!o->time || !o->downAt) {
+        return 0;
+    }
+    return o->downAt;
+}
+
 void CG_Ragdoll_Organ(int entityNum, int kinds)
 {
     rdOrgan_t *o;
@@ -1558,6 +1580,35 @@ void CG_Ragdoll_Organ(int entityNum, int kinds)
     }
     o->time = cg.time ? cg.time : 1;
     o->kinds |= kinds;
+    {
+        // down for good (as the server has it, g_hitreact.cpp HR_OrganShot): till when his wounds
+        // show, dead or alive
+        static cvar_t *neckT, *liverT, *lungsT;
+        float          t   = 0;
+        bool           both = (o->kinds & (RD_ORG_LUNG_L | RD_ORG_LUNG_R)) == (RD_ORG_LUNG_L | RD_ORG_LUNG_R);
+        if (!neckT) {
+            neckT  = cgi.Cvar_Get("g_organNeckTime", "20", CVAR_ARCHIVE);
+            liverT = cgi.Cvar_Get("g_organLiverTime", "75", CVAR_ARCHIVE);
+            lungsT = cgi.Cvar_Get("g_organLungsTime", "45", CVAR_ARCHIVE);
+        }
+        if (kinds & RD_ORG_NECK) {
+            t = neckT->value;
+        } else if (kinds & RD_ORG_HEART) {
+            t = 1.5f;
+        } else if (both) {
+            t = lungsT->value;
+        } else if (kinds & RD_ORG_LIVER) {
+            t = liverT->value;
+        }
+        if (t > 0) {
+            if (!o->downAt) {
+                o->downAt    = o->time;
+                o->nextSound = cg.time + 300 + rand() % 500;
+            }
+            int until = o->time + (int)(t * 1000);
+            o->until  = o->until > until ? o->until : until;
+        }
+    }
     if (kinds & (RD_ORG_LUNG_L | RD_ORG_LUNG_R)) {
         o->nextCough = cg.time + 600 + rand() % 900;
     }
@@ -1597,6 +1648,90 @@ static bool RD_Mouth(int num, vec3_t at, vec3_t fwd)
     return true;
 }
 
+// the game's own German voices (main/sound/dialogue/generic/g): drawn-out groans, short gasps and
+// cries of pain, long dying cries, frightened shouts (measured: misc/deathanims has no part in it)
+static const char *rdGroans[] = {"pain/Hit_001g.WAV", "pain/Hit_003g.WAV", "pain/Hit_006g.WAV", "pain/Hit_009d.WAV",
+    "pain/Hit_014g.WAV", "pain/Hit_015d.WAV", "pain/Hit_G_001a.WAV", "pain/Hit_G_003h.WAV", "pain/Hit_G_005a.WAV",
+    "pain/Hit_G_008h.WAV", "pain/Hit_G_018a06.wav", "pain/den_damage_27.wav"};
+static const char *rdGasps[] = {"pain/Hit_G_006h.WAV", "pain/Hit_G_018a01.wav", "pain/Hit_G_018a03.wav",
+    "pain/Hit_G_018a11.wav", "pain/Hit_G_018b02.wav", "pain/Hit_G_018b03.wav", "pain/Hit_G_018b05.wav",
+    "pain/Hit_G_018b06.wav", "pain/Hit_G_018b07.wav", "pain/Hit_G_018b09.wav", "pain/Hit_G_018b15.wav",
+    "pain/Hit_G_018b16.wav"};
+static const char *rdDying[] = {"death/Dth_001c13.wav", "death/Dth_001c31.wav", "death/Dth_001d04.wav",
+    "death/Dth_001d13.wav", "death/Dth_001d14.wav", "death/Dth_001d17.wav", "death/Dth_001d20.wav",
+    "death/Dth_001d21.wav", "death/Dth_001d25.wav", "death/Dth_001d30.wav", "death/den_death_27.WAV",
+    "death/den_death_31.WAV"};
+static const char *rdPanic[] = {"fear/Fer_003b.wav", "fear/Fer_001f.wav", "fear/Fer_005f.wav", "fear/Fer_002b.wav",
+    "fear/Fer_006f.wav", "fear/Fer_002a.wav", "fear/Fer_008a.wav", "fear/Fer_006a.wav"};
+
+static void RD_Voice(int num, const char *const *list, int count, float volume)
+{
+    static cvar_t *on;
+    centity_t     *cent = &cg_entities[num];
+    vec3_t         at, fwd;
+    sfxHandle_t    h;
+
+    if (!on) {
+        on = cgi.Cvar_Get("cg_organVoices", "1", CVAR_ARCHIVE);
+    }
+    if (!on->integer || !RD_Mouth(num, at, fwd)) {
+        return;
+    }
+    // (only the other side speaks German)
+    {
+        dtiki_t *t = cent->currentValid ? cgi.R_Model_GetHandle(cgs.model_draw[cent->currentState.modelindex]) : NULL;
+        if (!t || (!Q_stristr(t->name, "german") && !Q_stristr(t->name, "axis"))) {
+            return;
+        }
+    }
+    h = cgi.S_RegisterSound(va("sound/dialogue/generic/g/%s", list[rand() % count]), qfalse);
+    if (h) {
+        cgi.S_StartSound(at, num, CHAN_VOICE, h, volume, 160, 0.94f + random() * 0.1f, 1800, qfalse);
+    }
+    if (cg_ragdollDebug->integer) {
+        cgi.Printf("ragdolls: body %d voice %s (%s)\n", num, h ? "plays" : "missing", (cent->currentState.eFlags & EF_DEAD) ? "dead" : "alive");
+    }
+}
+
+// down for good of his wound, alive or not as the game counts it: what he sounds like
+static void RD_OrganSound(int n, rdOrgan_t *o)
+{
+    bool both = (o->kinds & (RD_ORG_LUNG_L | RD_ORG_LUNG_R)) == (RD_ORG_LUNG_L | RD_ORG_LUNG_R);
+    float left = o->until ? (o->until - cg.time) / 1000.0f : 30.0f;
+    int   gap;
+
+    if (o->kinds & RD_ORG_NECK) {
+        // the neck: a cry as it locks him up, then only wet, choked gasps, weaker and further apart
+        if (cg.time - o->downAt < 1200) {
+            RD_Voice(n, rdDying, sizeof(rdDying) / sizeof(rdDying[0]), 1.0f);
+        } else {
+            RD_Voice(n, rdGasps, sizeof(rdGasps) / sizeof(rdGasps[0]), 0.55f);
+        }
+        gap = 2500 + rand() % 2500 + (int)(cg.time - o->downAt) / 4;
+    } else if (both) {
+        // both lungs: gasping for air, fast and short
+        RD_Voice(n, rdGasps, sizeof(rdGasps) / sizeof(rdGasps[0]), 0.8f);
+        gap = 900 + rand() % 900;
+    } else if (o->kinds & RD_ORG_LIVER) {
+        // the liver: groaning, now and then crying out in fear; quieter as he bleeds out
+        if (rand() % 4 == 0) {
+            RD_Voice(n, rdPanic, sizeof(rdPanic) / sizeof(rdPanic[0]), 0.9f);
+        } else {
+            RD_Voice(n, rdGroans, sizeof(rdGroans) / sizeof(rdGroans[0]), left < 15 ? 0.5f : 0.85f);
+        }
+        gap = 3000 + rand() % 4000;
+    } else {
+        RD_Voice(n, rdDying, sizeof(rdDying) / sizeof(rdDying[0]), 1.0f); // (the heart: one last cry)
+        gap = 600000;
+    }
+    if (o->until && left < 2.0f) {
+        // the end: a last dying sound, then quiet
+        RD_Voice(n, rdDying, sizeof(rdDying) / sizeof(rdDying[0]), 0.6f);
+        gap = 600000;
+    }
+    o->nextSound = cg.time + gap;
+}
+
 // once a frame: what his wounds do to him while he lives (blood out of his mouth or his neck,
 // trying to get up and failing)
 static void RD_OrganFrame(void)
@@ -1610,9 +1745,14 @@ static void RD_OrganFrame(void)
             continue;
         }
         cent = &cg_entities[n];
-        if (!cent->currentValid || (cent->currentState.eFlags & EF_DEAD) || cg.time < o->time || cg.time - o->time > 120000) {
+        // (alive, or dead of it as the game counts it while his wounds still show: g_organKillDowned)
+        if (!cent->currentValid || cg.time < o->time || cg.time - o->time > 180000
+            || ((cent->currentState.eFlags & EF_DEAD) && (!o->until || cg.time > o->until))) {
             o->time = 0;
             continue;
+        }
+        if (o->downAt && cg.time >= o->nextSound) {
+            RD_OrganSound(n, o);
         }
         if ((o->kinds & (RD_ORG_LUNG_L | RD_ORG_LUNG_R)) && cg.time >= o->nextCough && RD_Mouth(n, at, fwd)) {
             // a lung: he coughs it up
@@ -1641,8 +1781,8 @@ static void RD_OrganFrame(void)
         if ((o->kinds & (RD_ORG_LIVER | RD_ORG_NECK)) || (o->kinds & (RD_ORG_LUNG_L | RD_ORG_LUNG_R)) == (RD_ORG_LUNG_L | RD_ORG_LUNG_R)) {
             // down for good: he tries to push himself up, and can't (not with the neck: locked)
             ragdoll_t *rd = RD_Find(n);
-            if (rd && rd->living && !rd->neckLock && !(o->kinds & RD_ORG_NECK) && rd->hb.downed && cg.time >= o->nextTry
-                && rd->hb.hasPoint[HR_P_CHEST]) {
+            if (rd && !rd->neckLock && !(o->kinds & RD_ORG_NECK) && (rd->hb.downed || !rd->living) && cg.time >= o->nextTry
+                && rd->hb.hasPoint[HR_P_CHEST] && (!o->until || cg.time < o->until - 3000)) {
                 vec3_t v = {(float)(crandom() * RD_In(15)), (float)(crandom() * RD_In(15)), (float)RD_In(70)};
                 HR_GetPoint(&rd->hb, HR_P_CHEST, at);
                 HR_BodyShot(&rd->hb, at, v);
@@ -1738,6 +1878,9 @@ void CG_Ragdoll_Think(void)
             for (int k = 0; k < 3; k++) {
                 rd->hb.anchorOffset[k] = rd->hb.p[HR_P_PELVIS][k] - from[k];
             }
+        }
+        if (rd->neckLock && !rd->living) {
+            RD_NeckDrive(rd);
         }
         if (rd->animDeath && !rd->living) {
             RD_DeathAnimDrive(rd);
@@ -1986,7 +2129,9 @@ qboolean CG_Ragdoll_Apply(centity_t *cent, refEntity_t *model)
         // killed while in the physics, before CG_Ragdoll_Think saw it: the same body, now dying
         rd->living = false;
         rd->flinch = false;
-        if (RD_DeathAnimOn() && !(rd->hb.downed)) {
+        if (rd->neckLock) {
+            // (locked up by his neck wound: he just dies)
+        } else if (RD_DeathAnimOn() && !(rd->hb.downed)) {
             RD_DeathAnimStartShot(rd, cg_ragdollDeathTime->value);
         } else {
             HR_Killed(&rd->hb);
