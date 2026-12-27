@@ -179,6 +179,8 @@ private:
     float    selectedfov;
     qboolean m_iInZoomMode;
 
+    float m_fAdsStart; // when he began to aim down the sights, -1: he doesn't (not saved)
+
     // aiming direction
     Vector v_angle;
 
@@ -739,6 +741,11 @@ public:
     void     ZoomOff(void);
     void     ZoomOffEvent(Event *ev);
     qboolean IsZoomed(void);
+
+    // Brutally MoHAA: aiming down the sights (cgame's cg_ads.cpp shows it)
+    void UpdateAds(void);
+    bool IsAimingSights(void) const; // the gun is on its way up, or up
+    bool IsAimSteady(void) const;    // up long enough to shoot better
     void     SafeZoomed(Event *ev);
     void     DumpState(Event *ev);
     void     ForceLegsState(Event *ev);

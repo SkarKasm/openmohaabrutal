@@ -508,6 +508,9 @@ void CG_PredictPlayerState(void)
     if (cg_protocol >= PROTOCOL_MOHTA_MIN) {
         // Leaning while moving is allowed in mohta and mohtt only with a specific dm flag bit set
         cg_pmove.alwaysAllowLean = (cgs.dmflags & DF_ALLOW_LEAN_MOVEMENT) ? qtrue : qfalse;
+        if (cgs.gametype == GT_SINGLE_PLAYER) {
+            cg_pmove.alwaysAllowLean = cgi.Cvar_Get("g_lean", "1", CVAR_ARCHIVE)->integer ? qtrue : qfalse;
+        }
 
         cg_pmove.leanMax = 45.f;
         cg_pmove.leanAdd = 6.f;
@@ -518,8 +521,8 @@ void CG_PredictPlayerState(void)
         if (cgs.gametype != GT_SINGLE_PLAYER) {
             cg_pmove.leanMax = 40.f;
         } else {
-            // Don't allow lean in single-player, like in the original game
-            cg_pmove.leanMax = 0;
+            // the original game doesn't allow lean in single-player: Brutally MoHAA does (g_lean 0: as it was)
+            cg_pmove.leanMax = cgi.Cvar_Get("g_lean", "1", CVAR_ARCHIVE)->integer ? 40.f : 0;
         }
 
         cg_pmove.leanAdd = 10.f;

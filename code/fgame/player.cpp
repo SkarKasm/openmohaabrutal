@@ -2156,6 +2156,7 @@ Player::Player()
     SetFov(selectedfov);
 
     m_iInZoomMode       = 0;
+    m_fAdsStart         = -1;
     m_iNumShotsFired    = 0;
     m_iNumHits          = 0;
     m_iNumGroinShots    = 0;
@@ -3722,7 +3723,8 @@ void Player::SetMoveInfo(pmove_t *pm, usercmd_t *ucmd)
                 pm->alwaysAllowLean = qfalse;
             }
         } else {
-            pm->alwaysAllowLean = qfalse;
+            // the original game leans standing still only: Brutally MoHAA on the move too (g_lean 0: as it was)
+            pm->alwaysAllowLean = g_lean->integer ? qtrue : qfalse;
         }
 
         pm->leanMax          = 45.f;
@@ -3734,8 +3736,8 @@ void Player::SetMoveInfo(pmove_t *pm, usercmd_t *ucmd)
         if (g_gametype->integer != GT_SINGLE_PLAYER) {
             pm->leanMax = 40.f;
         } else {
-            // Don't allow lean in single-player, like in the original game
-            pm->leanMax = 0;
+            // the original game doesn't allow lean in single-player: Brutally MoHAA does (g_lean 0: as it was)
+            pm->leanMax = g_lean->integer ? 40.f : 0;
         }
 
         pm->leanAdd          = 10.f;
@@ -4092,6 +4094,9 @@ void Player::ClientMove(usercmd_t *ucmd)
             //
             if (!IsZoomed()) {
                 client->ps.speed = (float)client->ps.speed * pWeap->GetMovementSpeed();
+                if (IsAimingSights()) {
+                    client->ps.speed = (float)client->ps.speed * 0.6f;
+                }
             } else {
                 client->ps.speed = (float)client->ps.speed * pWeap->GetZoomMovement();
             }
@@ -4580,6 +4585,8 @@ void Player::ClientThink(void)
         if (new_buttons & BUTTON_USE) {
             DoUse(NULL);
         }
+
+        UpdateAds();
 
         moveresult = MOVERESULT_NONE;
 
@@ -8565,6 +8572,46 @@ void Player::ToggleZoom(int iZoom)
         SetFov(iZoom);
         m_iInZoomMode = -1;
     }
+}
+
+/*
+===============
+Player::UpdateAds
+
+Brutally MoHAA: he aims down the sights while the secondary attack button is held,
+with any gun that has no scope and isn't being reloaded or changed
+===============
+*/
+void Player::UpdateAds(void)
+{
+    Weapon       *weapon;
+    weaponstate_t state;
+
+    if (g_gametype->integer == GT_SINGLE_PLAYER && g_ads->integer && (buttons & BUTTON_ATTACKRIGHT) && !deadflag
+        && !m_pTurret && !m_pVehicle && !camera && !(client->ps.pm_flags & PMF_FROZEN)) {
+        weapon = GetActiveWeapon(WEAPON_MAIN);
+        if (weapon && !weapon->GetZoom() && weapon->GetFireType(FIRE_PRIMARY) == FT_BULLET) {
+            state = weapon->GetState();
+            if (state == WEAPON_READY || state == WEAPON_FIRING) {
+                if (m_fAdsStart < 0 || m_fAdsStart > level.time) {
+                    m_fAdsStart = level.time;
+                }
+                return;
+            }
+        }
+    }
+
+    m_fAdsStart = -1;
+}
+
+bool Player::IsAimingSights(void) const
+{
+    return m_fAdsStart >= 0;
+}
+
+bool Player::IsAimSteady(void) const
+{
+    return m_fAdsStart >= 0 && level.time - m_fAdsStart >= 0.15f;
 }
 
 void Player::ZoomOff(void)

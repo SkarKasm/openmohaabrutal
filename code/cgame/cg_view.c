@@ -492,12 +492,16 @@ static int CG_CalcFov(void)
     float fov_x, fov_y;
     int   inwater;
     float fov_ratio;
+    float camera_fov;
+
+    // Brutally MoHAA: a little narrower while he aims down the sights
+    camera_fov = CG_Ads_Fov(cg.camera_fov);
 
     fov_ratio = (float)cg.refdef.width / (float)cg.refdef.height * (3.0 / 4.0);
     if (fov_ratio == 1) {
-        fov_x = cg.camera_fov;
+        fov_x = camera_fov;
     } else {
-        fov_x = RAD2DEG(atan(tan(DEG2RAD(cg.camera_fov / 2.0)) * fov_ratio)) * 2.0;
+        fov_x = RAD2DEG(atan(tan(DEG2RAD(camera_fov / 2.0)) * fov_ratio)) * 2.0;
     }
 
     x = cg.refdef.width / tan(fov_x / 360 * M_PI);
@@ -740,6 +744,8 @@ static int CG_CalcViewValues(void)
     if (cg.hyperspace) {
         cg.refdef.rdflags |= RDF_NOWORLDMODEL | RDF_HYPERSPACE;
     }
+
+    CG_Ads_Update();
 
     // field of view
     return CG_CalcFov();

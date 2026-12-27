@@ -1856,6 +1856,10 @@ void Com_Init( char *commandLine ) {
 	}
 
 	Cbuf_AddText( "exec localized.cfg\n" );
+#ifndef DEDICATED
+	// Brutally MoHAA: once, the keys of a config from before our keys
+	Cbuf_AddText( "brutal_keys\n" );
+#endif
 	Cbuf_AddText( "exec autoexec.cfg\n" );
 	Cbuf_Execute( 0 );
 	Com_StartupVariable( NULL );

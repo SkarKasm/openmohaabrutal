@@ -1744,6 +1744,11 @@ void Weapon::Shoot(Event *ev)
                                 vSpread *= 1.0f + fSpreadFactor * (m_fZoomSpreadMult - 1.0f);
                             }
                         }
+
+                        if (player->IsSubclassOfPlayer() && player->IsAimSteady() && player->GetActiveWeapon(WEAPON_MAIN) == this) {
+                            // Brutally MoHAA: down the sights he shoots straighter, a shotgun's pellets only a little
+                            vSpread *= bulletcount[mode] > 1.0f ? 0.8f : 0.35f;
+                        }
                     }
                 } else {
                     vSpread = (bulletspreadmax[mode] + bulletspread[mode]) * 0.5f;

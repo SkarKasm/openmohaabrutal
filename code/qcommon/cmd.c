@@ -304,6 +304,12 @@ void Cmd_Exec_f( void ) {
 	if (!quiet)
 		Com_Printf ("execing %s\n", filename);
 	
+#ifndef DEDICATED
+	if (!Q_stricmp(filename, "default.cfg")) {
+		// Brutally MoHAA: our keys over the game's own (this comes after the file, which is put before it)
+		Cbuf_InsertText ("brutal_keys default\n");
+	}
+#endif
 	Cbuf_InsertText (f.c);
 
 	FS_FreeFile (f.v);

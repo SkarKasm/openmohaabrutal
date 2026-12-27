@@ -1438,6 +1438,11 @@ void CG_DrawCrosshair()
         return;
     }
 
+    if (CG_Ads_Fraction() > 0.3f) {
+        // Brutally MoHAA: he has the sights to aim with
+        return;
+    }
+
     // Fixed in OPM: R_RegisterShaderNoMip
     //  Use R_RegisterShaderNoMip, as it's UI stuff
 
