@@ -937,6 +937,8 @@ extern "C" {
     void CG_BrutalGore_Test_f(void);
     void CG_Ragdoll_DumpDeathAnims_f(void);
     void CG_Ragdoll_OrganTest_f(void);
+    void CG_WarCrime_Add(const char *what);
+    void CG_WarCrime_NewLevel(const char *mapname);
 
     //
     // cg_beam.cpp

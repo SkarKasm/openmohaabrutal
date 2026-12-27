@@ -68,7 +68,7 @@ static cvar_t   *g_headshotKills;
 static cvar_t   *g_organDamage;
 // the organs' timings and penalties, all of them here (g_hitreact.h lists them)
 static cvar_t   *g_organHeartMin, *g_organHeartMax, *g_organNeckTime, *g_organLiverTime, *g_organLungsTime;
-static cvar_t   *g_organLungAim, *g_organLungSpeed, *g_organLungTire;
+static cvar_t   *g_organLungAim, *g_organLungSpeed, *g_organLungTire, *g_organKillDowned;
 
 // the last round into each: who fired it (HR_HeadShot)
 static struct {
@@ -132,6 +132,10 @@ void G_HitReact_Init(void)
     g_organLungAim   = gi.Cvar_Get("g_organLungAim", "0.5", CVAR_ARCHIVE);
     g_organLungSpeed = gi.Cvar_Get("g_organLungSpeed", "0.75", CVAR_ARCHIVE);
     g_organLungTire  = gi.Cvar_Get("g_organLungTire", "60", CVAR_ARCHIVE);
+    // a man down for good (neck artery, liver, both lungs) is dead as the game counts it, at once: the
+    // mission scripts, kill counts and death triggers go on; his body keeps bleeding, gasping and
+    // fighting to rise (the client's) till his wound would have killed him. 0: alive till then
+    g_organKillDowned = gi.Cvar_Get("g_organKillDowned", "1", CVAR_ARCHIVE);
     memset(hrState, 0, sizeof(hrState));
     memset(hrShots, 0, sizeof(hrShots));
 }
@@ -266,6 +270,16 @@ static void HR_Lung(Actor *self, hrState_t *s)
 // down and staying down: he tries, and can't get up; out of the fight, nothing in his hands
 static void HR_Pin(Actor *self, hrState_t *s, const char *why)
 {
+    if (g_organKillDowned && g_organKillDowned->integer) {
+        Entity *by = G_GetEntity(s->dieBy);
+        HR_DropWeapon(self);
+        if (by) {
+            hrShots[self->entnum].time = 0;
+            s->dieAt                   = 0;
+            HR_KillNow(self, by, s->dieMod, HITLOC_TORSO_MID, va("%s (counted dead now: g_organKillDowned)", why));
+            return;
+        }
+    }
     HR_DropWeapon(self);
     int now = HR_Now();
 

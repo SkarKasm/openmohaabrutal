@@ -663,6 +663,7 @@ void CG_GameStateReceived(void)
     CG_HitReact_Clear();
 
     CG_BrutalGore_Init();
+    CG_WarCrime_NewLevel(cgs.mapname);
     CG_PlayerBody_Init();
     CG_Ads_Init();
 

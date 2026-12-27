@@ -71,6 +71,7 @@ extern "C" {
     // g_organDamage: what a round went through (cg_brutalgore.cpp BG_Organs, bits as there): his
     // body shows it (a neck that locks up, a lung coughing blood, a man who can't get up)
     void CG_Ragdoll_Organ(int entityNum, int kinds);
+    int  CG_Ragdoll_DownedSince(int entityNum); // down for good of an organ wound since then (0: not)
 
     // An explosion throws every ragdoll within radius (strength: the speed at its centre)
     void CG_Ragdoll_Explosion(const vec3_t origin, float radius, float strength);
