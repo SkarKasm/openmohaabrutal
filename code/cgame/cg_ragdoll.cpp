@@ -209,6 +209,9 @@ static rdBlast_t   rdBlasts[MAX_GENTITIES];
 #define RD_ORG_LUNG_R 8
 #define RD_ORG_LIVER  16
 #define RD_ORG_NECK   32
+#define RD_ORG_KIDNEY_L 128
+#define RD_ORG_KIDNEY_R 256
+#define RD_ORG_SPLEEN 512
 typedef struct {
     int time;      // last shot through something (0: nothing)
     int kinds;     // all of it so far
@@ -222,6 +225,8 @@ typedef struct {
 } rdOrgan_t;
 static rdOrgan_t rdOrgan[MAX_GENTITIES];
 static void RD_NeckLock(ragdoll_t *rd);
+static void RD_ClearPoses(void);
+static int  RD_DumpFind(const char *names, int n, const char *want);
 #define RD_BLAST_MS 1000
 static rdTrack_t   rdTrack[MAX_GENTITIES];
 static float       rdBones[RD_MAX_BONES * 12]; // scratch: the engine's bones, and ours for it
@@ -1353,6 +1358,7 @@ void CG_Ragdoll_Init(void)
     RD_Options();
     memset(rdBlasts, 0, sizeof(rdBlasts));
     memset(rdOrgan, 0, sizeof(rdOrgan));
+    RD_ClearPoses();
     rdNumNotHuman = 0;
 }
 
@@ -1366,6 +1372,7 @@ void CG_Ragdoll_FreeAll(void)
     }
     memset(rdBlasts, 0, sizeof(rdBlasts));
     memset(rdOrgan, 0, sizeof(rdOrgan));
+    RD_ClearPoses();
     rdNumNotHuman = 0;
     CG_PhysItem_FreeAll();
 }
@@ -1519,7 +1526,13 @@ static void RD_NeckDrive(ragdoll_t *rd)
     }
 }
 
-// organtest <entity> <organ bits>: as if a round had just gone through those (g_hitreact_debug)
+// handtest <entity> <hands: 1 right, 2 left, 3 both> (g_hitreact_debug)
+void CG_Ragdoll_HandTest_f(void)
+{
+    cgi.SendClientCommand(va("hrhandtest %d %d", atoi(cgi.Argv(1)), atoi(cgi.Argv(2))));
+}
+
+// organtest <entity> <organ bits> [1 rifle, 0 pistol round]: as if a round had just gone through those (g_hitreact_debug)
 void CG_Ragdoll_OrganTest_f(void)
 {
     int n = atoi(cgi.Argv(1)), kinds = atoi(cgi.Argv(2));
@@ -1549,7 +1562,31 @@ void CG_Ragdoll_OrganTest_f(void)
         return;
     }
     CG_Ragdoll_Organ(n, kinds);
-    cgi.SendClientCommand(va("hrorgantest %d %d", n, kinds));
+    cgi.SendClientCommand(va("hrorgantest %d %d %d", n, kinds, cgi.Argc() > 3 ? atoi(cgi.Argv(3)) : 1));
+}
+
+
+// the server has him down for good of his wound (fgame HR_Pin, "hrdown"): his wounds show for secs
+void CG_Ragdoll_OrganDown(int entityNum, int kinds, float secs)
+{
+    rdOrgan_t *o;
+    if (entityNum <= 0 || entityNum >= MAX_GENTITIES) {
+        return;
+    }
+    o = &rdOrgan[entityNum];
+    if (!o->time) {
+        memset(o, 0, sizeof(*o));
+    }
+    o->time = cg.time ? cg.time : 1;
+    o->kinds |= kinds;
+    if (!o->downAt) {
+        o->downAt    = o->time;
+        o->nextSound = cg.time + 300 + rand() % 500;
+    }
+    o->until = cg.time + (int)(secs * 1000);
+    if (cg_ragdollDebug->integer) {
+        cgi.Printf("ragdolls: body %d down for good (organs %x), %.0f s to live\n", entityNum, kinds, secs);
+    }
 }
 
 // when he went down for good of an organ wound (liver, both lungs, the neck's artery, the heart), 0 if not
@@ -1591,14 +1628,14 @@ void CG_Ragdoll_Organ(int entityNum, int kinds)
             liverT = cgi.Cvar_Get("g_organLiverTime", "75", CVAR_ARCHIVE);
             lungsT = cgi.Cvar_Get("g_organLungsTime", "45", CVAR_ARCHIVE);
         }
+        // (the rest the server tells us once he's down for good: "hrdown", CG_Ragdoll_OrganDown)
+        (void)both;
+        (void)liverT;
+        (void)lungsT;
         if (kinds & RD_ORG_NECK) {
             t = neckT->value;
         } else if (kinds & RD_ORG_HEART) {
             t = 1.5f;
-        } else if (both) {
-            t = lungsT->value;
-        } else if (kinds & RD_ORG_LIVER) {
-            t = liverT->value;
         }
         if (t > 0) {
             if (!o->downAt) {
@@ -1712,8 +1749,8 @@ static void RD_OrganSound(int n, rdOrgan_t *o)
         // both lungs: gasping for air, fast and short
         RD_Voice(n, rdGasps, sizeof(rdGasps) / sizeof(rdGasps[0]), 0.8f);
         gap = 900 + rand() % 900;
-    } else if (o->kinds & RD_ORG_LIVER) {
-        // the liver: groaning, now and then crying out in fear; quieter as he bleeds out
+    } else if (o->kinds & (RD_ORG_LIVER | RD_ORG_KIDNEY_L | RD_ORG_KIDNEY_R | RD_ORG_SPLEEN)) {
+        // the liver (the kidneys, the spleen): groaning, now and then crying out in fear; quieter as he bleeds out
         if (rand() % 4 == 0) {
             RD_Voice(n, rdPanic, sizeof(rdPanic) / sizeof(rdPanic[0]), 0.9f);
         } else {
@@ -2030,6 +2067,342 @@ static qboolean RD_DrawLiving(ragdoll_t *rd, centity_t *cent, refEntity_t *model
 CG_Ragdoll_Apply
 =================
 */
+
+/*
+=================
+Hand wounds' poses (fgame g_hitreact.cpp tells us, "hrpose <entity> <pose>")
+
+1: shot through his shooting hand, he fights on with his pistol in the other: his whole animation
+   drawn mirrored, left for right (cg_handMirror)
+2: both hands shot: he surrenders, hands up, held in the scientist's surrender animation (the only
+   one the game has), turned onto his own skeleton (cg_surrenderPose)
+=================
+*/
+static struct {
+    int pose;    // 0 none, 1 mirrored, 2 surrender
+    int since;   // cg.time it began
+    int set;     // our pose is on his skeleton
+    int model;   // whose (a number is used again for another man)
+} rdPose[MAX_GENTITIES];
+
+static void RD_ClearPoses(void)
+{
+    memset(rdPose, 0, sizeof(rdPose));
+}
+
+void CG_Ragdoll_SetPose(int entityNum, int pose)
+{
+    if (entityNum <= 0 || entityNum >= MAX_GENTITIES) {
+        return;
+    }
+    if (rdPose[entityNum].pose != pose) {
+        rdPose[entityNum].pose  = pose;
+        rdPose[entityNum].since = cg.time ? cg.time : 1;
+        rdPose[entityNum].model = cg_entities[entityNum].currentValid ? cg_entities[entityNum].currentState.modelindex : 0;
+    }
+    if (cg_ragdollDebug->integer) {
+        cgi.Printf("ragdolls: body %d pose %s\n", entityNum, pose == 1 ? "mirrored (pistol in his other hand)" : pose == 2 ? "surrendering" : "his own");
+    }
+}
+
+// rows times rows: a[3x3] * b[3x3] (both as axis rows)
+static void RD_M3Mul(const float *a, const float *b, float *o)
+{
+    float t[9];
+    for (int r = 0; r < 3; r++) {
+        for (int c = 0; c < 3; c++) {
+            t[r * 3 + c] = a[r * 3 + 0] * b[0 * 3 + c] + a[r * 3 + 1] * b[1 * 3 + c] + a[r * 3 + 2] * b[2 * 3 + c];
+        }
+    }
+    memcpy(o, t, sizeof(t));
+}
+
+static void RD_M3T(const float *a, float *o)
+{
+    float t[9];
+    for (int r = 0; r < 3; r++) {
+        for (int c = 0; c < 3; c++) {
+            t[r * 3 + c] = a[c * 3 + r];
+        }
+    }
+    memcpy(o, t, sizeof(t));
+}
+
+// row vector times rows
+static void RD_V3M(const float *v, const float *m, float *o)
+{
+    float t[3];
+    for (int c = 0; c < 3; c++) {
+        t[c] = v[0] * m[0 * 3 + c] + v[1] * m[1 * 3 + c] + v[2] * m[2 * 3 + c];
+    }
+    VectorCopy(t, o);
+}
+
+// the bone on his other side: L for R, left for right (itself in the middle)
+static int RD_PartnerBone(const char *names, int n, int b)
+{
+    char        want[RD_NAME_LEN];
+    const char *nm = names + b * RD_NAME_LEN;
+    if (!Q_stricmpn(nm, "tag_weapon", 10)) {
+        return b; // (the weapon goes where his hand goes: its own tag, mirrored, is in his other hand)
+    }
+    const char *swaps[][2] = {{" L ", " R "}, {" R ", " L "}, {"left", "right"}, {"right", "left"}, {"Left", "Right"},
+                              {"Right", "Left"}, {"_l", "_r"}, {"_r", "_l"}};
+    for (int k = 0; k < 8; k++) {
+        const char *at = strstr(nm, swaps[k][0]);
+        if (!at) {
+            continue;
+        }
+        if (k >= 6 && at[strlen(swaps[k][0])] != 0) {
+            continue; // (_l, _r only at the end)
+        }
+        size_t pre = at - nm;
+        Com_sprintf(want, sizeof(want), "%.*s%s%s", (int)pre, nm, swaps[k][1], at + strlen(swaps[k][0]));
+        for (int i = 0; i < n; i++) {
+            if (!Q_stricmp(names + i * RD_NAME_LEN, want)) {
+                return i;
+            }
+        }
+        break;
+    }
+    return b;
+}
+
+static struct {
+    dtiki_t *tiki;
+    int      n, mirrorAxis;
+    int      partner[RD_MAX_BONES];
+    float    fix[RD_MAX_BONES * 9]; // X_i = M_i0 R M_j0^T: keeps a mirrored bone a true turn
+} rdMirror;
+
+static float rdPoseAnim[RD_MAX_BONES * 12], rdPoseOut[RD_MAX_BONES * 12], rdPoseRef[RD_MAX_BONES * 12];
+static int   rdPoseParents[RD_MAX_BONES];
+static char  rdPoseNames[RD_MAX_BONES * RD_NAME_LEN];
+
+// his skeleton at rest (no animation), for the mirror's fixes
+static bool RD_MirrorSetup(dtiki_t *tiki)
+{
+    refEntity_t ent;
+    int         n, lt, rt;
+
+    if (rdMirror.tiki == tiki) {
+        return rdMirror.n > 0;
+    }
+    rdMirror.tiki = tiki;
+    rdMirror.n    = 0;
+    memset(&ent, 0, sizeof(ent));
+    ent.tiki         = tiki;
+    ent.entityNumber = ENTITYNUM_NONE;
+    ent.scale        = 1;
+    AxisClear(ent.axis);
+    cgi.TIKI_SetRagdollPose(tiki, ENTITYNUM_NONE, 1, NULL, 0);
+    cgi.ForceUpdatePose(&ent);
+    n = cgi.TIKI_GetSkeleton(tiki, ENTITYNUM_NONE, 1, RD_MAX_BONES, rdPoseParents, rdPoseNames, RD_NAME_LEN, rdPoseRef);
+    lt = RD_DumpFind(rdPoseNames, n, "L Thigh");
+    rt = RD_DumpFind(rdPoseNames, n, "R Thigh");
+    if (n <= 0 || lt < 0 || rt < 0) {
+        return false;
+    }
+    // (his left-right line: where his thighs differ most)
+    {
+        float d[3];
+        VectorSubtract(rdPoseRef + lt * 12 + 9, rdPoseRef + rt * 12 + 9, d);
+        rdMirror.mirrorAxis = fabs(d[0]) > fabs(d[1]) ? (fabs(d[0]) > fabs(d[2]) ? 0 : 2) : (fabs(d[1]) > fabs(d[2]) ? 1 : 2);
+    }
+    for (int i = 0; i < n; i++) {
+        float Rj[9], jt[9];
+        int   j            = RD_PartnerBone(rdPoseNames, n, i);
+        rdMirror.partner[i] = j;
+        // X_i = M_i0 * R * M_j0^T
+        memcpy(Rj, rdPoseRef + j * 12, sizeof(Rj));
+        for (int r = 0; r < 3; r++) {
+            Rj[r * 3 + rdMirror.mirrorAxis] = -Rj[r * 3 + rdMirror.mirrorAxis]; // M_j0 * R
+        }
+        RD_M3T(Rj, jt);
+        RD_M3Mul(rdPoseRef + i * 12, jt, rdMirror.fix + i * 9);
+    }
+    rdMirror.n = n;
+    if (cg_ragdollDebug->integer) {
+        float worst = 0;
+        for (int i = 0; i < n; i++) {
+            const float *a = rdPoseRef + i * 12 + 9, *b = rdPoseRef + rdMirror.partner[i] * 12 + 9;
+            float        e = 0;
+            for (int k = 0; k < 3; k++) {
+                float w = k == rdMirror.mirrorAxis ? -b[k] : b[k];
+                e += (a[k] - w) * (a[k] - w);
+            }
+            worst = sqrtf(e) > worst ? sqrtf(e) : worst;
+        }
+        cgi.Printf("ragdolls: mirror for %s: %d bones, side axis %d, worst mismatch %.2f\n", tiki->name, n, rdMirror.mirrorAxis, worst);
+        const char *show[] = {"Pelvis", "L Thigh", "R Thigh", "L Hand", "R Hand", "Head", "L Clavicle", "R Clavicle"};
+        for (int k = 0; k < 8; k++) {
+            int b = RD_DumpFind(rdPoseNames, n, show[k]);
+            if (b >= 0) {
+                const float *m = rdPoseRef + b * 12;
+                cgi.Printf("ragdolls: rest %s at %.1f %.1f %.1f axes %.2f %.2f %.2f / %.2f %.2f %.2f / %.2f %.2f %.2f\n", show[k], m[9], m[10], m[11],
+                           m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8]);
+            }
+        }
+    }
+    return true;
+}
+
+static void RD_PoseMirror(int n)
+{
+    // (his left-right line in this pose's space: the rest pose's space is the skeleton's own)
+    int ax = 1;
+    {
+        int lt = RD_DumpFind(rdPoseNames, n, "L Thigh"), rt = RD_DumpFind(rdPoseNames, n, "R Thigh");
+        if (lt >= 0 && rt >= 0) {
+            float d[3];
+            VectorSubtract(rdPoseAnim + lt * 12 + 9, rdPoseAnim + rt * 12 + 9, d);
+            ax = fabs(d[0]) > fabs(d[1]) ? (fabs(d[0]) > fabs(d[2]) ? 0 : 2) : (fabs(d[1]) > fabs(d[2]) ? 1 : 2);
+        }
+    }
+    for (int i = 0; i < n; i++) {
+        int    j = rdMirror.partner[i];
+        float  m[9];
+        float *o = rdPoseOut + i * 12;
+        memcpy(m, rdPoseAnim + j * 12, sizeof(m));
+        for (int r = 0; r < 3; r++) {
+            m[r * 3 + ax] = -m[r * 3 + ax];
+        }
+        RD_M3Mul(rdMirror.fix + i * 9, m, o);
+        for (int k = 0; k < 3; k++) {
+            o[9 + k] = rdPoseAnim[j * 12 + 9 + k] * (k == ax ? -1.0f : 1.0f);
+        }
+    }
+}
+
+// the scientist's surrender, on his bones: its turns, his own bone lengths
+static bool RD_PoseSurrender(dtiki_t *tiki, float scale, int n, float secs)
+{
+    static dtiki_t *sci;
+    static int      sciAnim = -2;
+    static float    sciBones[RD_MAX_BONES * 12];
+    static int      sciParents[RD_MAX_BONES];
+    static char     sciNames[RD_MAX_BONES * RD_NAME_LEN];
+    refEntity_t     ent;
+    int             sn;
+    float           len;
+
+    if (sciAnim == -2) {
+        qhandle_t h = cgi.R_RegisterModel("models/human/german_misc_scientist.tik");
+        sci         = h ? cgi.R_Model_GetHandle(h) : NULL;
+        sciAnim     = sci ? cgi.Anim_NumForName(sci, "scientist_surrender") : -1;
+        if (cg_ragdollDebug->integer) {
+            cgi.Printf("ragdolls: surrender animation %s\n", sciAnim >= 0 ? "found" : "missing");
+        }
+    }
+    if (!sci || sciAnim < 0) {
+        return false;
+    }
+    len = cgi.Anim_Time(sci, sciAnim);
+    memset(&ent, 0, sizeof(ent));
+    ent.tiki                = sci;
+    ent.entityNumber        = ENTITYNUM_NONE;
+    ent.scale               = 1;
+    ent.actionWeight        = 1;
+    ent.frameInfo[0].index  = sciAnim;
+    ent.frameInfo[0].time   = secs < len - 0.02f ? secs : len - 0.02f; // (then held, hands up)
+    ent.frameInfo[0].weight = 1;
+    AxisClear(ent.axis);
+    cgi.TIKI_SetRagdollPose(sci, ENTITYNUM_NONE, 1, NULL, 0);
+    cgi.ForceUpdatePose(&ent);
+    sn = cgi.TIKI_GetSkeleton(sci, ENTITYNUM_NONE, 1, RD_MAX_BONES, sciParents, sciNames, RD_NAME_LEN, sciBones);
+    if (sn <= 0) {
+        return false;
+    }
+    for (int i = 0; i < n; i++) {
+        const float *mine = rdPoseAnim + i * 12;
+        float       *o    = rdPoseOut + i * 12;
+        int          p    = rdPoseParents[i], si = -1;
+        for (int k = 0; k < sn; k++) {
+            if (!Q_stricmp(sciNames + k * RD_NAME_LEN, rdPoseNames + i * RD_NAME_LEN)) {
+                si = k;
+                break;
+            }
+        }
+        if (p < 0 || p >= i) {
+            // the root: where the scientist's is
+            if (si >= 0) {
+                memcpy(o, sciBones + si * 12, sizeof(float) * 12);
+                VectorScale(o + 9, scale, o + 9);
+            } else {
+                memcpy(o, mine, sizeof(float) * 12);
+            }
+            continue;
+        }
+        float lrot[9], pt[9], loff[3], d[3];
+        // his own offset from his parent (bone lengths stay his)
+        RD_M3T(rdPoseAnim + p * 12, pt);
+        VectorSubtract(mine + 9, rdPoseAnim + p * 12 + 9, d);
+        RD_V3M(d, pt, loff);
+        if (si >= 0 && sciParents[si] >= 0) {
+            float spt[9];
+            RD_M3T(sciBones + sciParents[si] * 12, spt);
+            RD_M3Mul(sciBones + si * 12, spt, lrot); // the scientist's turn from his parent
+        } else {
+            RD_M3Mul(mine, pt, lrot); // (his own: a tag, a piece of gear)
+        }
+        RD_M3Mul(lrot, rdPoseOut + p * 12, o);
+        RD_V3M(loff, rdPoseOut + p * 12, d);
+        VectorAdd(rdPoseOut + p * 12 + 9, d, o + 9);
+    }
+    return true;
+}
+
+// a living man with a hand wound's pose on him, or none (CG_Ragdoll_Apply, alive and not a ragdoll)
+static void RD_PoseOverride(centity_t *cent, refEntity_t *model, int num)
+{
+    static cvar_t *mirrorOn, *surrenderOn;
+    int            pose = rdPose[num].pose, n;
+
+    if (!mirrorOn) {
+        mirrorOn    = cgi.Cvar_Get("cg_handMirror", "1", CVAR_ARCHIVE);
+        surrenderOn = cgi.Cvar_Get("cg_surrenderPose", "1", CVAR_ARCHIVE);
+    }
+    if (pose && !rdPose[num].model) {
+        rdPose[num].model = cent->currentState.modelindex;
+    }
+    if (pose && ((cent->currentState.eFlags & EF_DEAD) || rdPose[num].model != cent->currentState.modelindex)) {
+        // (dead, or this number is someone else now: done with)
+        rdPose[num].pose  = 0;
+        rdPose[num].model = 0;
+        pose              = 0;
+    }
+    if ((pose == 1 && !mirrorOn->integer) || (pose == 2 && !surrenderOn->integer)) {
+        pose = 0;
+    }
+    if (!pose) {
+        if (rdPose[num].set) {
+            cgi.TIKI_SetRagdollPose(model->tiki, num, model->scale, NULL, 0);
+            rdPose[num].set = 0;
+        }
+        return;
+    }
+    cgi.TIKI_SetRagdollPose(model->tiki, num, model->scale, NULL, 0);
+    cgi.ForceUpdatePose(model);
+    n = cgi.TIKI_GetSkeleton(model->tiki, num, model->scale, RD_MAX_BONES, rdPoseParents, rdPoseNames, RD_NAME_LEN, rdPoseAnim);
+    if (n <= 0) {
+        return;
+    }
+    if (pose == 1) {
+        if (!RD_MirrorSetup(model->tiki) || rdMirror.n != n) {
+            return;
+        }
+        // (RD_MirrorSetup used the scratch names: his again)
+        cgi.TIKI_SetRagdollPose(model->tiki, num, model->scale, NULL, 0);
+        cgi.ForceUpdatePose(model);
+        n = cgi.TIKI_GetSkeleton(model->tiki, num, model->scale, RD_MAX_BONES, rdPoseParents, rdPoseNames, RD_NAME_LEN, rdPoseAnim);
+        RD_PoseMirror(n);
+    } else if (!RD_PoseSurrender(model->tiki, model->scale, n, (cg.time - rdPose[num].since) * 0.001f)) {
+        return;
+    }
+    cgi.TIKI_SetRagdollPose(model->tiki, num, model->scale, rdPoseOut, n);
+    rdPose[num].set = 1;
+}
+
 qboolean CG_Ragdoll_Apply(centity_t *cent, refEntity_t *model)
 {
     entityState_t *s1  = &cent->currentState;
@@ -2114,6 +2487,7 @@ qboolean CG_Ragdoll_Apply(centity_t *cent, refEntity_t *model)
         VectorCopy(cent->lerpOrigin, t->origin);
         t->time = cg.time;
         t->tiki = model->tiki;
+        RD_PoseOverride(cent, model, num);
         return qfalse;
     }
 

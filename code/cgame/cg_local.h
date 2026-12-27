@@ -958,8 +958,11 @@ extern "C" {
     void CG_BrutalGore_Test_f(void);
     void CG_Ragdoll_DumpDeathAnims_f(void);
     void CG_Ragdoll_OrganTest_f(void);
+    void CG_Ragdoll_HandTest_f(void);
     void CG_WarCrime_Add(const char *what);
     void CG_WarCrime_NewLevel(const char *mapname);
+    void CG_WarCrime_Charge(int entityNum, const char *what); // once for each man (BG_WarCrime's mark)
+    qboolean CG_BrutalGore_WarCrimeMark(int entityNum);      // true the first time
 
     //
     // cg_beam.cpp

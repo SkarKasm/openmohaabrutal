@@ -1686,6 +1686,19 @@ void CG_WarCrime_Add(const char *what)
     cgi.S_StartLocalSound("objective_text1", qfalse);
 }
 
+// the server's word: he was killed after he gave up ("hrcrime")
+void CG_WarCrime_Charge(int entityNum, const char *what)
+{
+    static cvar_t *on;
+    if (!on) {
+        on = cgi.Cvar_Get("cg_warCrimes", "1", CVAR_ARCHIVE);
+    }
+    if (!on->integer || !CG_BrutalGore_WarCrimeMark(entityNum)) {
+        return;
+    }
+    CG_WarCrime_Add(!Q_stricmp(what, "surrendered") ? "killing a man who surrendered" : "killing a disarmed man");
+}
+
 // a new mission (its first level): the tally starts again
 void CG_WarCrime_NewLevel(const char *mapname)
 {
