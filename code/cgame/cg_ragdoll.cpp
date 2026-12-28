@@ -167,6 +167,10 @@ typedef struct {
     int   neckLock;                       // cg.time it began (0: not)
     float neckTarget[HRP_MAX_PARTS * 9];  // the pose he locks in, head thrown back (library space)
     int   neckSpasm;                      // the next twitch
+    int   neckHand;                       // the hand that tries for his throat first (HR_S_LHAND or HR_S_RHAND, 0: none)
+    int   neckReach;                      // ...for this long (ms) before the lock
+    vec3_t neckWrist;                     // where that hand was the frame before (library space)
+    int    neckWristAt;
     float blastPeak;                      // cg_ragdollDebug: how high a blast threw him (hips over where he stood)
     int   blastShown;
 
@@ -213,11 +217,13 @@ typedef struct {
 static rdBlast_t   rdBlasts[MAX_GENTITIES];
 
 // g_organDamage: what rounds went through each (CG_Ragdoll_Organ), while he lives
+#define RD_ORG_BRAIN  1
 #define RD_ORG_HEART  2
 #define RD_ORG_LUNG_L 4
 #define RD_ORG_LUNG_R 8
 #define RD_ORG_LIVER  16
 #define RD_ORG_NECK   32
+#define RD_ORG_SPINE  64 // the spine in his neck
 #define RD_ORG_KIDNEY_L 128
 #define RD_ORG_KIDNEY_R 256
 #define RD_ORG_SPLEEN 512
@@ -259,6 +265,7 @@ static cvar_t *cg_ragdollDeathStiff;
 static cvar_t *cg_ragdollBlastThrow;
 static cvar_t *cg_ragdollFlinch;
 static cvar_t *cg_ragdollArmCalm;
+static cvar_t *cg_ragdollDyingFight;
 
 /*
 ==============================================================================
@@ -326,6 +333,7 @@ static void RD_Cvars(void)
     cg_ragdollBlastThrow    = cgi.Cvar_Get("cg_ragdollBlastThrow", "0.4", CVAR_ARCHIVE);
     cg_ragdollFlinch        = cgi.Cvar_Get("cg_ragdollFlinchHits", "0", CVAR_ARCHIVE);
     cg_ragdollArmCalm       = cgi.Cvar_Get("cg_ragdollArmCalm", "1", CVAR_ARCHIVE);
+    cg_ragdollDyingFight    = cgi.Cvar_Get("cg_ragdollDyingFight", "1", CVAR_ARCHIVE);
 }
 
 static void RD_HostPrint(const char *msg)
@@ -935,6 +943,9 @@ static bool RD_Build(ragdoll_t *rd, centity_t *cent, refEntity_t *model, bool fr
     rd->deathAnim = -1;
     rd->deathName = NULL;
     rd->neckLock  = 0;
+    rd->neckHand  = 0;
+    rd->neckReach = 0;
+    rd->neckWristAt = 0;
     rd->blastPeak = 0;
     rd->blastShown = 0;
     static int    parents[RD_MAX_BONES];
@@ -1463,6 +1474,8 @@ goes limp (RD_NeckDrive). He lives on a little, down, his heart pumping it out o
 (RD_OrganFrame), till the server has him die of it.
 =================
 */
+#define RD_NECK_LOCK_MS  650 // locked stiff where he stood...
+#define RD_NECK_FADE_MS  600 // ...then he folds: his legs give first, limp by the end of this
 static void RD_NeckLock(ragdoll_t *rd)
 {
     static float pos[HRP_MAX_PARTS * 3];
@@ -1488,28 +1501,112 @@ static void RD_NeckLock(ragdoll_t *rd)
         }
     }
     rd->neckLock  = cg.time ? cg.time : 1;
-    rd->neckSpasm = rd->neckLock + 150 + rand() % 200;
+    {
+        // the nearer hand goes up for his throat (RD_NeckDrive), and gets nowhere
+        vec3_t n, l, r;
+        HR_GetPoint(&rd->hb, HR_P_NECK, n);
+        HR_GetPoint(&rd->hb, HR_P_LWRIST, l);
+        HR_GetPoint(&rd->hb, HR_P_RWRIST, r);
+        // (his left as a rule: his right has the gun's grip, and its hand is at his cheek already when he aims)
+        rd->neckWristAt = 0;
+        rd->neckHand = Distance(n, l) > RD_In(4) || Distance(n, r) < RD_In(6) ? HR_S_LHAND : HR_S_RHAND;
+        if (!rd->hb.segValid[rd->neckHand]) {
+            rd->neckHand = 0;
+        }
+        {
+            static cvar_t *reach;
+            if (!reach) {
+                reach = cgi.Cvar_Get("cg_ragdollNeckReach", "380", CVAR_ARCHIVE); // (ms; 0: locked up at once)
+            }
+            rd->neckReach = rd->neckHand ? (reach->integer > 0 ? (reach->integer < 480 ? reach->integer : 480) : 0) : 0;
+            if (!rd->neckReach) {
+                rd->neckHand = 0;
+            }
+        }
+        rd->neckSpasm = rd->neckLock + rd->neckReach + 100 + rand() % 150;
+    }
     if (cg_ragdollDebug->integer) {
         cgi.Printf("ragdolls: body %d shot through the neck: locks up\n", rd->entityNum);
     }
 }
 
-#define RD_NECK_LOCK_MS 650  // locked stiff where he stood...
-#define RD_NECK_FADE_MS 600  // ...then he folds: his legs give first, limp by the end of this
 static void RD_NeckDrive(ragdoll_t *rd)
 {
     float strength[HRP_MAX_PARTS], hz[HRP_MAX_PARTS], tq[HRP_MAX_PARTS], k;
-    int   t = cg.time - rd->neckLock;
+    int   t = cg.time - rd->neckLock - rd->neckReach; // (from the lock, after the reach)
 
-    if (!rd->hb.phys || t < 0) {
+    if (!rd->hb.phys || cg.time < rd->neckLock) {
         return;
     }
     if (t >= RD_NECK_LOCK_MS + RD_NECK_FADE_MS) {
         if (t < RD_NECK_LOCK_MS + RD_NECK_FADE_MS + 200) {
+            HRP_RagdollSupport(rd->hb.phys, 0, 0, 0, NULL);
             HRP_RagdollTone(rd->hb.phys, NULL, NULL);
             HRP_RagdollDrive(rd->hb.phys, NULL, NULL, 0);
         }
         return; // limp
+    }
+    if (rd->neckHand) {
+        int   hand  = rd->neckHand;
+        int   fore  = hand == HR_S_LHAND ? HR_S_LFORE : HR_S_RFORE;
+        int   upper = hand == HR_S_LHAND ? HR_S_LUPPER : HR_S_RUPPER;
+        int   wrist = hand == HR_S_LHAND ? HR_P_LWRIST : HR_P_RWRIST;
+        if (t < 0) {
+            // his hand up for his throat, the rest of him already stiffening: the arm goes slack to the drive
+            // and is drawn to the wound, too slowly to do him any good
+            vec3_t n, w, v;
+            float  dt = cg.frametime > 0 ? cg.frametime * 0.001f : 0.016f, dist;
+            int    part = rd->hb.segPart[hand];
+            HR_GetPoint(&rd->hb, HR_P_NECK, n);
+            HR_GetPoint(&rd->hb, wrist, w);
+            VectorSubtract(n, w, v);
+            dist = VectorNormalize(v);
+            if (cg_ragdollDebug->integer > 1) {
+                cgi.Printf("ragdolls: body %d reaching for his throat with his %s hand: %.1f in off, %d ms\n", rd->entityNum,
+                    hand == HR_S_LHAND ? "left" : "right", dist / RD_In(1), cg.time - rd->neckLock);
+            }
+            if (part >= 0 && part < rd->hb.numParts) {
+                // steered: as fast as a man's hand goes up (some 90 inches a second), slowing as it gets there
+                vec3_t want, now = {0, 0, 0}, add;
+                float  speed = dist > RD_In(2) ? dist / 0.15f : 0;
+                if (speed > RD_In(90)) {
+                    speed = RD_In(90);
+                }
+                VectorScale(v, speed, want);
+                if (rd->neckWristAt && cg.time > rd->neckWristAt) {
+                    VectorSubtract(w, rd->neckWrist, now);
+                    VectorScale(now, 1000.0f / (cg.time - rd->neckWristAt), now);
+                }
+                VectorSubtract(want, now, add);
+                VectorScale(add, 0.8f, add);
+                HRP_RagdollAddVelocity(rd->hb.phys, part, add);
+            }
+            VectorCopy(w, rd->neckWrist);
+            rd->neckWristAt = cg.time;
+            (void)dt;
+            for (int i = 0; i < rd->hb.numParts; i++) {
+                int seg     = rd->hb.partSeg[i];
+                strength[i] = seg == hand || seg == fore || seg == upper ? 0.08f : 0.9f;
+                hz[i]       = 2.0f + 14.0f * strength[i];
+                tq[i]       = 1.0f + 4.0f * strength[i];
+            }
+            HRP_RagdollTone(rd->hb.phys, hz, tq);
+            HRP_RagdollDrive(rd->hb.phys, rd->neckTarget, strength, 1.0f);
+            HRP_RagdollSupport(rd->hb.phys, 2.0f, 0.3f, 20.0f, NULL); // (still on his feet while he tries)
+            return;
+        }
+        {
+            // ...and locked where it got to
+            static float pos[HRP_MAX_PARTS * 3], now[HRP_MAX_PARTS * 9];
+            HRP_RagdollPose(rd->hb.phys, pos, now);
+            for (int i = 0; i < rd->hb.numParts; i++) {
+                int seg = rd->hb.partSeg[i];
+                if (seg == hand || seg == fore || seg == upper) {
+                    memcpy(rd->neckTarget + i * 9, now + i * 9, sizeof(float) * 9);
+                }
+            }
+            rd->neckHand = 0;
+        }
     }
     k = t < RD_NECK_LOCK_MS ? 0.9f : 0.9f * (1.0f - (float)(t - RD_NECK_LOCK_MS) / RD_NECK_FADE_MS);
     k = k < 0.05f ? 0.05f : k;
@@ -1530,6 +1627,8 @@ static void RD_NeckDrive(ragdoll_t *rd)
     }
     HRP_RagdollTone(rd->hb.phys, hz, tq);
     HRP_RagdollDrive(rd->hb.phys, rd->neckTarget, strength, 1.0f);
+    // locked stiff on his feet, then the legs go: held up less and less as he folds
+    HRP_RagdollSupport(rd->hb.phys, t < RD_NECK_LOCK_MS ? 1.8f : 1.8f * k * k, t < RD_NECK_LOCK_MS ? 0.2f : 0, 20.0f, NULL);
     if (cg.time >= rd->neckSpasm && t < RD_NECK_LOCK_MS + RD_NECK_FADE_MS) {
         // a twitch he can't help: an arm or a leg jerks
         static const int limbs[] = {HR_P_LELBOW, HR_P_RELBOW, HR_P_LWRIST, HR_P_RWRIST, HR_P_LKNEE, HR_P_RKNEE};
@@ -1607,6 +1706,11 @@ void CG_Ragdoll_OrganDown(int entityNum, int kinds, float secs)
     if (!o->time) {
         memset(o, 0, sizeof(*o));
     }
+    if ((o->kinds & (RD_ORG_BRAIN | RD_ORG_SPINE)) && cg.time - o->time < 3000) {
+        // (this client found the round went through his spine or his brain: dead there and then, whatever the
+        // server's hit test made of it a moment before it heard)
+        return;
+    }
     o->time = cg.time ? cg.time : 1;
     o->kinds |= kinds;
     if (!o->downAt) {
@@ -1614,6 +1718,10 @@ void CG_Ragdoll_OrganDown(int entityNum, int kinds, float secs)
         o->nextSound = cg.time + RD_FirstSound(o->kinds);
     }
     o->until = cg.time + (int)(secs * 1000);
+    if ((kinds & RD_ORG_NECK) && !o->neckAt) {
+        // (the server found his throat before this client did: the lock-up and the pumping all the same)
+        CG_Ragdoll_Organ(entityNum, RD_ORG_NECK);
+    }
     if (cg_ragdollDebug->integer) {
         cgi.Printf("ragdolls: body %d down for good (organs %x), %.0f s to live\n", entityNum, kinds, secs);
     }
@@ -1631,6 +1739,20 @@ int CG_Ragdoll_DownedSince(int entityNum)
         return 0;
     }
     return o->downAt;
+}
+
+// down for good of an organ wound, and his wound hasn't killed him yet, though the game counts him dead
+// already (g_organKillDowned): his body goes on as a man down and dying, fighting to rise, till the last
+// moment of it (made limp the moment the game called him dead, the dying barely moved)
+static bool RD_StillDying(int entityNum)
+{
+    const rdOrgan_t *o;
+    if (entityNum <= 0 || entityNum >= MAX_GENTITIES || !cg_ragdollDyingFight || !cg_ragdollDyingFight->integer) {
+        return false;
+    }
+    o = &rdOrgan[entityNum];
+    return o->time && o->downAt && o->until && cg.time < o->until - 1000
+        && !(o->kinds & (RD_ORG_NECK | RD_ORG_BRAIN | RD_ORG_SPINE)); // (no fight in a man shot through the brain or the spine)
 }
 
 void CG_Ragdoll_Organ(int entityNum, int kinds)
@@ -1940,7 +2062,10 @@ void CG_Ragdoll_Think(void)
             centity_t *cent = &cg_entities[rd->entityNum];
             int        st   = CG_HitReact_State(cent);
 
-            if (cent->currentValid && (cent->currentState.eFlags & EF_DEAD)) {
+            if (cent->currentValid && (cent->currentState.eFlags & EF_DEAD) && RD_StillDying(rd->entityNum)) {
+                // counted dead, still dying of his wound: down, and fighting to rise, as he was
+                HR_Living(&rd->hb, 0, 1);
+            } else if (cent->currentValid && (cent->currentState.eFlags & EF_DEAD)) {
                 // killed while knocked about, down or getting up: the same body, now dying (no pop)
                 rd->living = false;
                 rd->flinch = false;
@@ -3139,7 +3264,9 @@ qboolean CG_Ragdoll_Apply(centity_t *cent, refEntity_t *model)
     }
 
     rd = RD_Find(num);
-    if (rd && rd->living) {
+    if (rd && rd->living && RD_StillDying(num)) {
+        // (counted dead, still dying of his wound: CG_Ragdoll_Think keeps him at it)
+    } else if (rd && rd->living) {
         // killed while in the physics, before CG_Ragdoll_Think saw it: the same body, now dying
         rd->living = false;
         rd->flinch = false;
@@ -3169,7 +3296,8 @@ qboolean CG_Ragdoll_Apply(centity_t *cent, refEntity_t *model)
         }
         fresh = t->time && t->tiki == model->tiki && cg.time >= t->time && cg.time - t->time < RD_FRESH_MS;
         rd    = RD_Alloc();
-        if (!rd || !RD_Build(rd, cent, model, fresh, CG_HR_NONE)) {
+        // (counted dead the moment he went down for good: down and dying, not limp)
+        if (!rd || !RD_Build(rd, cent, model, fresh, RD_StillDying(num) ? CG_HR_DOWNED : CG_HR_NONE)) {
             if (rd) {
                 rd->inUse = false;
             }

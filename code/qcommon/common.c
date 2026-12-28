@@ -1929,7 +1929,8 @@ void Com_Init( char *commandLine ) {
 	com_showtrace = Cvar_Get( "com_showtrace", "0", CVAR_CHEAT );
 	com_dropsim = Cvar_Get( "com_dropsim", "0", CVAR_CHEAT );
 	com_viewlog = Cvar_Get( "viewlog", "0", CVAR_CHEAT );
-	com_logfile = Cvar_Get("logfile", "0", CVAR_TEMP);
+	// (on from the start: every run leaves its qconsole.log, written as it goes so a crash keeps it)
+	com_logfile = Cvar_Get("logfile", "2", CVAR_TEMP);
 	com_logfile_timestamps = Cvar_Get("logfile_timestamps", "1", CVAR_TEMP);
 	com_speeds = Cvar_Get( "com_speeds", "0", 0 );
 	com_timedemo = Cvar_Get( "timedemo", "0", CVAR_CHEAT );

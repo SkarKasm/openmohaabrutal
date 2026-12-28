@@ -41,7 +41,7 @@ static const adsGun_t adsGuns[] = {
     {"Colt 45", {1.0f, -1.35f, -6.35f}, {20.1f, -1.39f, -6.6f}, 16.0f, -3.0f},
     {"DeLisle", {24.2f, -2.39f, -10.85f}, {56.0f, -2.39f, -10.5f}, 14.0f, 0.0f},
     {"Hi-Standard Silenced", {1.1f, -0.88f, -6.55f}, {44.6f, -0.88f, -6.3f}, 16.0f, 0.0f},
-    {"Lee-Enfield", {3.5f, -1.94f, -10.75f}, {77.0f, -2.06f, -9.7f}, 10.0f, 0.0f},
+    {"Lee-Enfield", {3.5f, -1.94f, -10.01f}, {77.0f, -2.06f, -9.7f}, 10.0f, 0.0f},
     {"M1 Garand", {6.9f, -1.72f, -10.8f}, {78.2f, -1.67f, -10.4f}, 9.0f, 0.0f},
     {"MP40", {13.4f, -1.7f, -11.2f}, {54.7f, -1.71f, -12.2f}, 12.0f, 0.0f},
     {"Mauser KAR 98K", {20.0f, -1.51f, -10.3f}, {84.0f, -1.43f, -11.4f}, 14.0f, 0.0f},
@@ -109,6 +109,9 @@ static qboolean Ads_Wanted(void)
         return qfalse;
     }
 
+    if (cgi.Cvar_Get("cg_adsDebug", "0", 0)->integer > 1) {
+        cgi.Printf("ads: %s, view anim %d\n", adsGun ? adsGun->name : "?", ps->iViewModelAnim);
+    }
     switch (ps->iViewModelAnim) {
     case VM_ANIM_DISABLED:
     case VM_ANIM_CHARGE:
@@ -123,6 +126,9 @@ static qboolean Ads_Wanted(void)
     }
 
     cgi.GetUserCmd(cgi.GetCurrentCmdNumber(), &cmd);
+    if ((cmd.buttons & BUTTON_ATTACKRIGHT) && cgi.Cvar_Get("cg_adsDebug", "0", 0)->integer) {
+        cgi.Printf("ads: %s up, view anim %d\n", adsGun ? adsGun->name : "?", ps->iViewModelAnim);
+    }
     return (cmd.buttons & BUTTON_ATTACKRIGHT) ? qtrue : qfalse;
 }
 
@@ -380,6 +386,21 @@ void CG_Ads_PlaceArms(refEntity_t *arms)
     // so that the gun comes out exactly in its place
     tag = cgi.TIKI_Orientation(arms, iTag);
 
+    {
+        // cg_adsNudge "y z [rear z] [distance]": a gun's sights tried elsewhere (cm, units), to measure them by
+        static adsGun_t tried;
+        const char     *n = cgi.Cvar_Get("cg_adsNudge", "", 0)->string;
+        float           ny = 0, nz = 0, nrz = 0, nd = 0;
+        if (n && n[0] && sscanf(n, "%f %f %f %f", &ny, &nz, &nrz, &nd) >= 2) {
+            tried = *gun;
+            tried.rear[1] += ny;
+            tried.front[1] += ny;
+            tried.rear[2] += nz + nrz;
+            tried.front[2] += nz;
+            tried.distance += nd;
+            gun = &tried;
+        }
+    }
     // the sight line in the gun: forward, left and up
     VectorSubtract(gun->front, gun->rear, sight[0]);
     VectorNormalize(sight[0]);

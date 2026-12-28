@@ -1440,6 +1440,7 @@ static qboolean BG_BackHit(bgEnt_t *e, bgModel_t *m, const vec3_t from, const ve
 }
 
 #define BG_NECK_THICK 2.6f // half as wide as a neck (units)
+#define BG_NECK_SPINE 1.3f // ...and of it, his spine
 
 static qboolean BG_LimbHit(int location)
 {
@@ -1514,13 +1515,24 @@ static void BG_Organs(int entityNum, bgEnt_t *e, bgModel_t *m, const goreShot_t 
     bone = Gore_NearBone(e->body, e->pose, r->entry);
     // (the server's word for it where there is one: the nearest bone to the top of his breastbone is his neck's)
     neck = location == HITLOC_NECK || (location < 0 && bone >= 0 && bone < m->numBones && Q_stristr(m->names[bone], "Neck"));
+    if (!neck && !(kinds & (BG_ORG_BRAIN | BG_ORG_NECK | BG_ORG_SPINE)) && location != HITLOC_HEAD && location != HITLOC_HELMET) {
+        // (or its path goes through his neck, whatever bone it met first: a round under the jaw, or one into the
+        // collar, the server's word for it the head or the chest)
+        float d = Gore_FromNeck(e->body, e->pose, r->entry, r->exit, (const char *)m->names);
+        if (d < BG_NECK_THICK) {
+            kinds |= r->boneCells > 0 && d < BG_NECK_SPINE ? BG_ORG_SPINE : BG_ORG_NECK;
+        }
+    }
     if (neck && !(kinds & BG_ORG_BRAIN)) {
-        kinds |= r->boneCells > 0 ? BG_ORG_SPINE : BG_ORG_NECK;
+        // (the spine only where the round went near the middle of it: one that clips the bone at the side of his
+        // neck is through his arteries, not his spine)
+        float d = Gore_FromNeck(e->body, e->pose, r->entry, r->exit, (const char *)m->names);
+        kinds |= r->boneCells > 0 && (d < BG_NECK_SPINE || d > 50) ? BG_ORG_SPINE : BG_ORG_NECK;
     } else if (on && !(kinds & BG_ORG_BRAIN)) {
         // through his hand, or his arm, and into his throat (the server only knows of the hand)
         float d = Gore_FromNeck(e->body, e->pose, on->entry, on->exit, (const char *)m->names);
         if (d < BG_NECK_THICK) {
-            kinds |= on->boneCells > 0 && d < 1.2f ? BG_ORG_SPINE : BG_ORG_NECK;
+            kinds |= on->boneCells > 0 && d < BG_NECK_SPINE ? BG_ORG_SPINE : BG_ORG_NECK;
         }
     }
     if (cg_goreDebug->integer) {

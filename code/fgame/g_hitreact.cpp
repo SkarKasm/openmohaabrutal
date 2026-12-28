@@ -69,6 +69,7 @@ typedef struct {
     int   handDue;      // a hand was hit this frame: drop, switch or give up (G_HitReact_Think)
     int   handAt;       // ...when, and when the client last said what a round went through: his hands wait for that
     int   wordAt;
+    int   neckDue;      // the player's round met him at the neck: locked up now, not when the client's word comes (G_HitReact_Think)
     int   lefty;        // fights on with his pistol in his left hand (the client draws him mirrored)
     int   surrendered;  // gave up (both hands): when (a stand-in, his killer's a war criminal)
     int   crimeSent;
@@ -567,6 +568,11 @@ float G_HitReact_ByOrgans(Sentient *self, Entity *attacker, int location, int mo
     }
     if (!G_HitReact_OrgansOnly(self, attacker, mod) || G_HitReact_HeadKills(self, attacker, mod, location)) {
         return damage;
+    }
+    if (location == HITLOC_NECK && attacker->IsSubclassOfPlayer() && g_organDamage && g_organDamage->integer) {
+        // (his throat: whatever the client's word, he is disabled the moment it lands. A soldier far off, or
+        // one of many new men, waited for it, staggered and fought on, and emptied his gun at the player)
+        s->neckDue = HR_Now() ? HR_Now() : 1;
     }
     s->pending += damage;
     s->pendAt  = HR_Now() ? HR_Now() : 1;
@@ -1496,6 +1502,16 @@ void G_HitReact_Think(Actor *self)
         HR_Held(self, s);
         if (self->IsDead()) {
             return;
+        }
+    }
+    if (s->neckDue) {
+        // the throat, as the server's hit test has it: the artery (the client's word may still make it the spine)
+        s->neckDue = 0;
+        if (!s->pinned && !(s->organs & (HR_ORG_NECK | HR_ORG_SPINE | HR_ORG_BRAIN)) && hrShots[self->entnum].time) {
+            HR_OrganShot(self->entnum, HR_ORG_NECK);
+            if (self->IsDead()) {
+                return;
+            }
         }
     }
     // (through his hand and into his throat: what else that round did comes first, he doesn't give up dying)
