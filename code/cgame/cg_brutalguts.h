@@ -30,6 +30,7 @@ typedef struct {
     const float *pose;
     vec3_t       origin, axis[3];
     float        scale, metres;             // game units and metres to a model unit
+    qboolean     plenty;                    // all the loops, and long ones, however small the hole (the medic's patient)
     int          numCaps;                   // him as capsules (world space)
     vec3_t       a[24], b[24];
     float        r[24];

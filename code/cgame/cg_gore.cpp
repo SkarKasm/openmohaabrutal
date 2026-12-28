@@ -37,6 +37,7 @@ the Free Software Foundation, either version 3 of the License, or
 #include <vector>
 #include <thread>
 #include <mutex>
+#include <chrono>
 #include <condition_variable>
 #include <functional>
 #include <deque>
@@ -257,6 +258,7 @@ struct Job;
 struct Body {
 	int model = 0;
 	std::shared_ptr<Job> job;       // its wounds being worked out on the other thread
+	std::shared_ptr<struct Cutting> cut;    // it is being torn open on another (Gore_CutBegin)
 	std::shared_ptr<Body> shadow;   // the copy they are worked out on (it keeps what BuildSkin keeps)
 	std::vector<float> hurt;            // what each slice has been hit with (1: off)
 	std::vector<int> left, leftBone;    // what is left of each of its limbs' slices (Model::slices)
@@ -357,7 +359,12 @@ std::unique_ptr<Model> models[MAX_MODELS + 1];
 std::unique_ptr<Body> bodies[MAX_BODIES + 1];
 
 Model *GetModel( int h ) { return h > 0 && h <= MAX_MODELS ? models[h].get() : nullptr; }
-Body *GetBody( int h ) { return h > 0 && h <= MAX_BODIES ? bodies[h].get() : nullptr; }
+// (the copy this thread is cutting, Gore_CutBegin, and the parts that came off it)
+const int WORK_BODY = 1 << 20;
+thread_local Body *workBody;
+thread_local std::vector<std::unique_ptr<Body>> *workPieces;
+
+Body *GetBody( int h ) { return h == WORK_BODY ? workBody : h > 0 && h <= MAX_BODIES ? bodies[h].get() : nullptr; }
 
 int NewBodySlot() {
 	for ( int i = 1; i <= MAX_BODIES; i++ ) {
@@ -1963,7 +1970,7 @@ public:
 	}
 };
 
-Worker rebuilder, loader;
+Worker rebuilder, loader, cutter;
 bool async = false;
 
 struct Loading { std::shared_ptr<Job> job; std::shared_ptr<std::unique_ptr<Model>> made; };
@@ -3021,6 +3028,7 @@ void Gore_Async( int on ) {
 void Gore_Shutdown( void ) {
 	rebuilder.Stop();
 	loader.Stop();
+	cutter.Stop();
 	loading.clear();
 	for ( auto &m : models ) {
 		m.reset();
@@ -3927,6 +3935,8 @@ static int BlastWithin( int body, const float *pose, const float origin[3], floa
 	if ( !m || !pose || b->piece || ( m->numBones < 2 && !m->head ) || depth <= 0 ) {
 		return 0;
 	}
+	static std::mutex one;                  // (partMid is made once for each model)
+	std::lock_guard<std::mutex> only( one );
 	gore::VoxelBody &vb = b->vb;
 	const V3 from = ToV3( origin );
 	const int nb = m->numBones;
@@ -4158,6 +4168,27 @@ static int BlastWithin( int body, const float *pose, const float origin[3], floa
 	return cells;
 }
 
+static bool Weak( const Body &b, const Model &m, size_t s ) {
+	const Model::Slice &sl = m.slices[s];
+	if ( sl.cells < 20 || b.left[s] <= 0 || b.left[s] >= sl.cells ) {
+		return false;
+	}
+	const float still = (float)b.left[s] / sl.cells;
+	// (more than half gone; or the bone shot through, and a third of the flesh)
+	return still <= 0.45f || b.hurt[s] >= 1.0f || ( sl.bone > 3 && b.leftBone[s] * 5 < sl.bone && still < 0.68f );
+}
+
+extern "C++" int Gore_HasWeakLimbs( int body ) {
+	Body *b = GetBody( body );
+	Model *m = b ? GetModel( b->model ) : nullptr;
+	for ( size_t s = 1; m && !b->piece && s < m->slices.size() && s < b->left.size(); s++ ) {
+		if ( Weak( *b, *m, s ) ) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
 int Gore_WeakLimbs( int body ) {
 	Body *b = GetBody( body );
 	Model *m = b ? GetModel( b->model ) : nullptr;
@@ -4167,12 +4198,7 @@ int Gore_WeakLimbs( int body ) {
 	}
 	for ( size_t s = 1; s < m->slices.size() && s < b->left.size(); s++ ) {
 		const Model::Slice &sl = m->slices[s];
-		if ( sl.cells < 20 || b->left[s] <= 0 || b->left[s] >= sl.cells ) {
-			continue;
-		}
-		const float still = (float)b->left[s] / sl.cells;
-		// (more than half gone; or the bone shot through, and a third of the flesh)
-		if ( still > 0.45f && b->hurt[s] < 1.0f && !( sl.bone > 3 && b->leftBone[s] * 5 < sl.bone && still < 0.68f ) ) {
+		if ( !Weak( *b, *m, s ) ) {
 			continue;
 		}
 		Gore_Chop( body, sl.from, sl.to, sl.t, 0.16f / METRES );
@@ -5364,7 +5390,7 @@ int Gore_Sever( int body, int *pieces, float centres[][3], int *bones, int max )
 			}
 			continue;
 		}
-		int slot = n < max ? NewBodySlot() : 0;
+		int slot = n >= max ? 0 : body == WORK_BODY ? n + 1 : NewBodySlot();
 		if ( slot ) {
 			std::unique_ptr<Body> p( new Body );
 			p->model = b->model;
@@ -5394,7 +5420,11 @@ int Gore_Sever( int body, int *pieces, float centres[][3], int *bones, int max )
 					p->vb.state[c] = gore::CARVED;
 				}
 			}
-			bodies[slot] = std::move( p );
+			if ( body == WORK_BODY ) {
+				workPieces->push_back( std::move( p ) );
+			} else {
+				bodies[slot] = std::move( p );
+			}
 			pieces[n] = slot;
 			V3 c = pcs[i].centroid * ( 1.0f / METRES );
 			memcpy( centres[n], &c, sizeof( float ) * 3 );
@@ -6089,6 +6119,117 @@ static int OrganRoom( int organ ) {
 }
 
 extern "C" {
+
+// --------------------------------------------------------------------------- cuts on another thread
+
+namespace {
+struct Cutting {
+	std::shared_ptr<Job> job;
+	Body work;
+	std::vector<float> pose;
+	std::vector<std::unique_ptr<Body>> pieces;
+	goreCut_t cut;
+};
+}   // namespace
+
+extern "C++" int Gore_CutBegin( int body, const float *pose, const std::function<void( int body, const float *pose, goreCut_t &cut )> &run ) {
+	Body *b = GetBody( body );
+	Model *m = b ? GetModel( b->model ) : nullptr;
+	if ( !m || !pose || b->cut ) {
+		return 0;
+	}
+	auto c = std::make_shared<Cutting>();
+	Body &w = c->work;
+	w.model = b->model;
+	w.piece = b->piece;
+	w.vb = b->vb;
+	w.hurt = b->hurt;
+	w.left = b->left;
+	w.leftBone = b->leftBone;
+	w.lost = b->lost;
+	w.boneGone = b->boneGone;
+	w.bores = b->bores;
+	c->pose.assign( pose, pose + m->numBones * 12 );
+	c->job = std::make_shared<Job>();
+	Cutting *raw = c.get();
+	std::weak_ptr<Cutting> still = c;       // (its body gone meanwhile: nothing to do)
+	c->job->run = [still, run] {
+		std::shared_ptr<Cutting> k = still.lock();
+		if ( !k ) {
+			return;
+		}
+		const auto from = std::chrono::steady_clock::now();
+		workBody = &k->work;
+		workPieces = &k->pieces;
+		run( WORK_BODY, k->pose.data(), k->cut );
+		workBody = nullptr;
+		workPieces = nullptr;
+		k->cut.ms = std::chrono::duration<float, std::milli>( std::chrono::steady_clock::now() - from ).count();
+	};
+	b->cut = c;
+	if ( async ) {
+		cutter.Add( raw->job );
+	} else {
+		raw->job->run();
+		raw->job->done = true;
+	}
+	return 1;
+}
+
+extern "C++" int Gore_CutDone( int body, goreCut_t *cut ) {
+	Body *b = GetBody( body );
+	Model *m = b ? GetModel( b->model ) : nullptr;
+	if ( !m || !b->cut ) {
+		return 0;
+	}
+	if ( !b->cut->job->done ) {
+		return -1;
+	}
+	std::shared_ptr<Cutting> c = b->cut;
+	b->cut.reset();
+	const Body &w = c->work;
+	// what it lost there, it loses here (and what has been shot out of it since stays out)
+	b->vb.removed.clear();
+	for ( size_t i = 0; i < b->vb.state.size() && i < w.vb.state.size(); i++ ) {
+		if ( w.vb.state[i] == gore::CARVED && b->vb.state[i] != gore::CARVED ) {
+			b->vb.state[i] = gore::CARVED;
+			b->vb.removed.push_back( (int)i );
+		}
+	}
+	if ( !b->vb.removed.empty() ) {
+		Took( *b, *m );
+		b->dirty = true;
+	}
+	for ( size_t s = 0; s < b->left.size() && s < w.left.size(); s++ ) {
+		if ( w.left[s] <= 0 ) {
+			b->left[s] = 0;
+			b->hurt[s] = 0;
+		}
+	}
+	b->lost.resize( std::max( b->lost.size(), w.lost.size() ), 0 );
+	for ( size_t i = 0; i < w.lost.size(); i++ ) {
+		b->lost[i] |= w.lost[i];
+	}
+	b->boneGone.resize( std::max( b->boneGone.size(), w.boneGone.size() ), 0 );
+	for ( size_t i = 0; i < w.boneGone.size(); i++ ) {
+		b->boneGone[i] |= w.boneGone[i];
+	}
+	goreCut_t &r = c->cut;
+	int n = 0;
+	for ( size_t i = 0; i < c->pieces.size() && (int)i < r.numPieces; i++ ) {
+		const int slot = NewBodySlot();
+		if ( !slot ) {
+			break;
+		}
+		bodies[slot] = std::move( c->pieces[i] );
+		r.pieces[n++] = slot;
+	}
+	r.numPieces = n;
+	if ( cut ) {
+		*cut = r;
+	}
+	return 1;
+}
 
 int Gore_BreakRibs( int body, const float *pose, const float at[3], float radius, unsigned seed ) {
 	Body *b = GetBody( body );

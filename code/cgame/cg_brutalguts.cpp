@@ -152,13 +152,13 @@ static void Guts_Start(const gutsBody_t *b, const goreOpening_t *o)
     PerpendicularVector(u, o->out);
     CrossProduct(o->out, u, v);
     // a small hole lets one loop through, a wide one all of them
-    g->numLoops = o->radius * b->metres > 0.045f ? 3 : o->radius * b->metres > 0.03f ? 2 : 1;
+    g->numLoops = b->plenty || o->radius * b->metres > 0.045f ? 3 : o->radius * b->metres > 0.03f ? 2 : 1;
     for (i = 0; i < g->numLoops; i++) {
         gutsLoop_t *l = &g->loops[i];
         float       a = i * 2.1f + random() * 1.2f;
 
         l->seed    = (unsigned)rand() + i * 7919u;
-        l->length  = (0.24f + 0.26f * random()) * perMetre;
+        l->length  = (b->plenty ? 0.28f + 0.14f * random() : 0.24f + 0.26f * random()) * perMetre;
         l->slideMs = 1500 + random() * 1800;
         for (e = 0; e < 2; e++) {
             const float w = a + e * (2.2f + random());

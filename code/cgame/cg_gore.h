@@ -255,6 +255,24 @@ const vrGoreDraw_t *Gore_Draw( int body, const float *pose, const float ambient[
 
 #ifdef __cplusplus
 }
+
+#include <functional>
+
+// Tearing a body open takes a frame's time and more: it can be done on a thread of its own. What run
+// does to the body it is given (Gore_Open, Gore_BlastAt, Gore_BreakRibs, Gore_Chop, Gore_WeakLimbs,
+// Gore_Sever and no others) is done to a copy, and what that lost is taken off the body in
+// Gore_CutDone: shots into it meanwhile are kept. One at a time for each body (0: it has one, or
+// there is no such body). Gore_CutDone: 0 there is none, -1 not yet, 1 done.
+struct goreCut_t {
+	int   cells = 0, ribs = 0, limbs = 0;       // (run's own to fill in)
+	float at[3] = { 0, 0, 0 };
+	int   numPieces = 0, pieces[4] = {}, bones[4] = {};
+	float centres[4][3] = {};
+	float ms = 0;                               // how long it took there
+};
+int         Gore_CutBegin( int body, const float *pose, const std::function<void( int body, const float *pose, goreCut_t &cut )> &run );
+int         Gore_CutDone( int body, goreCut_t *cut );
+int         Gore_HasWeakLimbs( int body );      // Gore_WeakLimbs would cut something
 #endif
 
 #endif
