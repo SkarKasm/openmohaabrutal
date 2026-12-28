@@ -2012,11 +2012,32 @@ static void BG_Blasted(bgEnt_t *e, const vec3_t origin, float power, qboolean ki
     VectorCopy(origin, e->blastOrigin);
 }
 
+static void BG_Blast(int entityNum, const vec3_t origin, float radius, int damage, int killed);
+
+// what a rocket's blast does waits while the kill cam still shows it on its way
+#define BG_MAX_HELD_BLASTS 48
+static struct {
+    int    entityNum, damage, killed;
+    vec3_t origin;
+    float  radius;
+} bgHeldBlasts[BG_MAX_HELD_BLASTS];
+static int bgNumHeldBlasts;
+
+void CG_BrutalGore_BlastsHeld(qboolean forget)
+{
+    int i, n = bgNumHeldBlasts;
+
+    bgNumHeldBlasts = 0;
+    for (i = 0; i < n && !forget; i++) {
+        BG_Blast(bgHeldBlasts[i].entityNum, bgHeldBlasts[i].origin, bgHeldBlasts[i].radius, bgHeldBlasts[i].damage, bgHeldBlasts[i].killed);
+    }
+}
+
 void CG_BrutalGore_ParseBlast(void)
 {
-    vec3_t origin;
-    float  radius, speed;
-    int    entityNum, damage, killed, i;
+    vec3_t origin, start;
+    float  radius;
+    int    entityNum, damage, killed, flags, rocket = ENTITYNUM_NONE, model = 0;
 
     entityNum = cgi.MSG_ReadShort();
     origin[0] = cgi.MSG_ReadFloat();
@@ -2024,11 +2045,44 @@ void CG_BrutalGore_ParseBlast(void)
     origin[2] = cgi.MSG_ReadFloat();
     radius    = cgi.MSG_ReadFloat();
     damage    = cgi.MSG_ReadShort();
-    killed    = cgi.MSG_ReadByte();
+    flags     = cgi.MSG_ReadByte();
+    killed    = flags & 3;
+    VectorCopy(origin, start);
+    if (flags & BG_BLAST_DIRECT) {
+        rocket   = cgi.MSG_ReadShort();
+        model    = cgi.MSG_ReadShort();
+        start[0] = cgi.MSG_ReadFloat();
+        start[1] = cgi.MSG_ReadFloat();
+        start[2] = cgi.MSG_ReadFloat();
+    }
 
     if (cg_goreDebug && cg_goreDebug->integer) {
-        cgi.Printf("brutal gore: blast message: %d, %d damage, radius %.0f%s\n", entityNum, damage, radius, killed ? ", killed" : "");
+        cgi.Printf("brutal gore: blast message: %d, %d damage, radius %.0f%s%s\n", entityNum, damage, radius,
+            killed ? ", killed" : "", flags & BG_BLAST_DIRECT ? ", hit by the rocket itself" : "");
     }
+    if (killed == 1 && (flags & (BG_BLAST_CAM | BG_BLAST_CAM_GRENADE))) {
+        // the player's doing: the kill cam
+        if (!(flags & BG_BLAST_DIRECT) || !CG_XRay_Rocket(entityNum, start, origin, rocket, model)) {
+            CG_XRay_Blast(entityNum, origin, damage, flags & BG_BLAST_CAM ? qfalse : qtrue,
+                flags & BG_BLAST_DIRECT ? Distance(start, origin) : 0);
+        }
+    }
+    if (CG_XRay_RocketFlies() && bgNumHeldBlasts < BG_MAX_HELD_BLASTS) {
+        bgHeldBlasts[bgNumHeldBlasts].entityNum = entityNum;
+        bgHeldBlasts[bgNumHeldBlasts].damage    = damage;
+        bgHeldBlasts[bgNumHeldBlasts].killed    = killed;
+        bgHeldBlasts[bgNumHeldBlasts].radius    = radius;
+        VectorCopy(origin, bgHeldBlasts[bgNumHeldBlasts].origin);
+        bgNumHeldBlasts++;
+        return;
+    }
+    BG_Blast(entityNum, origin, radius, damage, killed);
+}
+
+static void BG_Blast(int entityNum, const vec3_t origin, float radius, int damage, int killed)
+{
+    float speed;
+    int   i;
 
     // the throw: 15 to 23 metres a second right by it, less further off
     speed  = 600.0f + (damage > 150 ? 150 : damage) * 2.0f;
@@ -2129,6 +2183,18 @@ qboolean CG_BrutalGore_XRayReady(int entityNum)
     e->model    = mi;
     e->numBones = bgModels[mi].numBones;
     return BG_Pose(e) && BG_EnsureBody(e) ? qtrue : qfalse;
+}
+
+// where he is now, his ragdoll if he's down (the kill cam follows him)
+qboolean CG_BrutalGore_Where(int entityNum, vec3_t at)
+{
+    const bgEnt_t *e = BG_Ent(entityNum);
+
+    if (!BG_On() || !e || BG_IsPlayer(entityNum) || !e->lastSeen || cg.time - e->lastSeen > 500) {
+        return qfalse;
+    }
+    VectorCopy(e->ref.lightingOrigin, at);
+    return qtrue;
 }
 
 void CG_BrutalGore_XRayWound(int entityNum, const vec3_t point, const vec3_t dir, int damage, int location, int calibre)

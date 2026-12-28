@@ -81,6 +81,7 @@ public:
 	bool m_bExplodeOnTouch;
 	bool m_bHurtOwnerOnly;
 	int m_iSmashThroughGlass;
+	Vector m_vFiredFrom; // Brutal gore: for the kill cam (not saved)
 	// Added in 2.0
 	bool m_bArcToTarget;
 	// Added in 2.30

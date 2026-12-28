@@ -39,7 +39,7 @@ enum { XR_OFF, XR_MUZZLE, XR_FLY1, XR_FLY2, XR_NEAR, XR_BODY, XR_LINGER, XR_AFTE
 #define XR_MEN      4       // the most one bullet is followed through
 #define XR_FAR      150.0f  // the next one is further off than this: the bullet is seen on its way
 #define XR_CHIPS    260
-#define XR_PUFFS    90
+#define XR_PUFFS    240
 #define XR_SIDES    28
 #define XR_ALONG    22      // rings it is drawn with
 #define XR_RINGS    12      // and those its shape is kept in
@@ -95,6 +95,11 @@ static struct {
     qboolean fired, entered, left;
     float    camAlong, camSide, camUp;  // where the camera stands to watch him be hit
     float    lastHit;       // how far along the last thing it went through was
+    qboolean rocket;        // not a bullet: a rocket, and he isn't seen through (CG_XRay_Rocket)
+    float    wide;          // how much further off the camera is than from a bullet
+    int      rocketEntity, rocketIndex;
+    int      smokePhase;
+    vec3_t   smokeAt;
     float    bored;     // how far past the start of the X-ray the bullet had got last frame
     int      flash;
 } xr;
@@ -109,7 +114,14 @@ static struct {
     int entity, until, lastFire;
 } xrMute;
 
-static cvar_t *cg_xrayKill, *cg_xrayChance, *cg_xrayMinDist, *cg_xraySpeed;
+static cvar_t *cg_xrayKill, *cg_xrayChance, *cg_xrayMinDist, *cg_xraySpeed, *cg_blastCam;
+
+static qboolean XB_Active(void);
+static void     XB_Stop(void);
+static qboolean XB_Watches(int entityNum);
+static void     XB_Direct(int entityNum, const vec3_t origin, float dist);
+static void     XB_Reset(void);
+static void     XR_Impact(void);
 
 static struct {
     qboolean  tried;
@@ -295,6 +307,8 @@ void CG_XRay_Init(void)
     cg_xrayChance  = cgi.Cvar_Get("cg_xrayChance", "1", CVAR_ARCHIVE);     // how many of the kills have one (0 to 1)
     cg_xrayMinDist = cgi.Cvar_Get("cg_xrayMinDist", "250", CVAR_ARCHIVE);  // none nearer than this
     cg_xraySpeed   = cgi.Cvar_Get("cg_xraySpeed", "1", CVAR_ARCHIVE);      // 2: it goes twice as fast
+    cg_blastCam    = cgi.Cvar_Get("cg_blastCam", "1", CVAR_ARCHIVE);       // kills by drums and rockets: 0 none, 2 grenades too
+    XB_Reset();
     memset(&xrBullet, 0, sizeof(xrBullet));
     xrBullet.shader = cgi.R_RegisterShader("brutalgore/bullet");
     xrBullet.glow   = cgi.R_RegisterShader("brutalgore/bulletglow");
@@ -302,6 +316,7 @@ void CG_XRay_Init(void)
     xrBullet.mist   = cgi.R_RegisterShader("brutalgore/bloodmist");
     xrBullet.trail  = cgi.R_RegisterShader("brutalgore/bullettrail");
     xrBullet.flash  = cgi.R_RegisterShader("brutalgore/muzzleflash");
+    CG_BrutalGore_BlastsHeld(qtrue);
     memset(&xr, 0, sizeof(xr));
     memset(&xrMute, 0, sizeof(xrMute));
     xrMute.entity = ENTITYNUM_NONE;
@@ -310,11 +325,16 @@ void CG_XRay_Init(void)
 
 void CG_XRay_Stop(void)
 {
+    XB_Stop();
     if (xr.phase == XR_OFF) {
         return;
     }
-    xr.phase     = XR_OFF;
-    xrMute.until = cg.time + 300;
+    xr.phase = XR_OFF;
+    if (xr.rocket) {
+        CG_BrutalGore_BlastsHeld(qfalse);
+    } else {
+        xrMute.until = cg.time + 300;
+    }
     memset(xrChips, 0, sizeof(xrChips));
     memset(xrPuffs, 0, sizeof(xrPuffs));
     cgi.Cvar_Set("com_killCam", "0");
@@ -322,7 +342,7 @@ void CG_XRay_Stop(void)
 
 qboolean CG_XRay_Active(void)
 {
-    return xr.phase != XR_OFF ? qtrue : qfalse;
+    return xr.phase != XR_OFF || XB_Active() ? qtrue : qfalse;
 }
 
 // the clock is stopped, the bullet on its way: what the game shows where it hit him waits
@@ -343,6 +363,9 @@ qboolean CG_XRay_IsTarget(int entityNum)
 {
     int i;
 
+    if (XB_Watches(entityNum)) {
+        return qtrue;
+    }
     for (i = 0; xr.phase != XR_OFF && i < xr.numMen; i++) {
         if (xr.men[i].entityNum == entityNum) {
             return qtrue;
@@ -417,9 +440,9 @@ static void XR_PickPlace(void)
         for (a = 0; a < 3; a++) {
             for (s = 0; s < 2; s++) {
                 vec3_t eye, at;
-                float  side = (s ? -first : first) * 31, score = -0.12f * u - 0.1f * a - (xr.man ? 0.5f : 0.02f) * s; // (the same side of the line from one man to the next)
+                float  side = (s ? -first : first) * 31 * xr.wide, score = -0.12f * u - 0.1f * a - (xr.man ? 0.5f : 0.02f) * s; // (the same side of the line from one man to the next)
 
-                XR_At(xr.hit, alongs[a], side, ups[u], eye);
+                XR_At(xr.hit, alongs[a] * xr.wide, side, ups[u] * xr.wide, eye);
                 score += 3 * XR_Clear(xr.hit, eye, 3);
                 XR_At(xr.hit, -XR_BEFORE, 0, 0, at);
                 score += XR_Clear(eye, at, 0.5f);
@@ -431,9 +454,9 @@ static void XR_PickPlace(void)
                 score += 0.5f * XR_Clear(eye, at, 0.5f);
                 if (score > best) {
                     best        = score;
-                    xr.camAlong = alongs[a];
+                    xr.camAlong = alongs[a] * xr.wide;
                     xr.camSide  = side;
-                    xr.camUp    = ups[u];
+                    xr.camUp    = ups[u] * xr.wide;
                 }
             }
         }
@@ -462,6 +485,10 @@ static void XR_Take(int i)
         xr.chase = xr.near = left;
     }
     xr.before = Q_min(XR_BEFORE, xr.near * 0.65f);
+    if (xr.rocket) {
+        xr.near   = Q_min(190.0f, left * 0.4f);
+        xr.before = 3;
+    }
     // (one close behind him: he has his share of the room between them)
     room      = i + 1 < xr.numMen ? xr.men[i + 1].gap * 0.6f : XR_BEHIND;
     xr.behind = Q_min(XR_BEHIND, room);
@@ -518,6 +545,37 @@ static qboolean XR_Another(int entityNum, const vec3_t point, const vec3_t dir, 
     return qtrue;
 }
 
+// the player with room to be seen from in front of what he fires, if there is
+static void XR_PlaceMuzzle(void)
+{
+    vec3_t eye, head;
+    int    i;
+
+    // (his left first: the bolt hand isn't in the way)
+    for (i = 0; i < 2; i++) {
+        xr.muzzleSide = i ? 1 : -1;
+        XR_At(xr.muzzle, 24 * xr.wide, 30 * xr.wide * xr.muzzleSide, 5 * xr.wide, eye);
+        XR_At(xr.muzzle, -26, 0, 2, head);
+        if (XR_Clear(xr.muzzle, eye, 2) > 0.98f && XR_Clear(eye, head, 0.5f) > 0.75f) {
+            xr.phase = XR_MUZZLE;
+            return;
+        }
+    }
+}
+
+static void XR_Axes(void)
+{
+    vec3_t d;
+
+    VectorSet(d, 0, 0, 1);
+    if (fabs(xr.dir[2]) > 0.95f) {
+        VectorCopy(cg.refdef.viewaxis[2], d);
+    }
+    CrossProduct(xr.dir, d, xr.side);
+    VectorNormalize(xr.side);
+    CrossProduct(xr.side, xr.dir, xr.up);
+}
+
 /*
 =================
 CG_XRay_Begin
@@ -528,13 +586,15 @@ cut into him there and then as any other.
 */
 qboolean CG_XRay_Begin(int entityNum, const vec3_t point, const vec3_t dir, int damage, int location, int calibre)
 {
-    vec3_t d, eye, head;
-    int    i;
+    vec3_t d;
 
+    if (xr.phase != XR_OFF && xr.rocket) {
+        return qfalse;
+    }
     if (xr.phase != XR_OFF) {
         return XR_Another(entityNum, point, dir, damage, location, calibre);
     }
-    if (!cg_xrayKill || !cg_xrayKill->integer || !cg.snap || cgs.gametype != GT_SINGLE_PLAYER
+    if (XB_Active() || !cg_xrayKill || !cg_xrayKill->integer || !cg.snap || cgs.gametype != GT_SINGLE_PLAYER
         || cg.demoPlayback || cg.snap->ps.stats[STAT_HEALTH] <= 0
         || (cg.snap->ps.pm_flags & (PMF_CAMERA_VIEW | PMF_INTERMISSION)) || random() >= cg_xrayChance->value
         || !CG_BrutalGore_XRayReady(entityNum)) {
@@ -548,19 +608,14 @@ qboolean CG_XRay_Begin(int entityNum, const vec3_t point, const vec3_t dir, int 
     memset(xrChips, 0, sizeof(xrChips));
     memset(xrPuffs, 0, sizeof(xrPuffs));
     XR_LoadBullet();
+    xr.wide = 1;
     VectorCopy(point, xr.hit);
     VectorNormalize2(dir, xr.dir);
     xr.dist      = VectorLength(d) - 30;
     VectorMA(xr.hit, -xr.dist, xr.dir, xr.start);
     VectorCopy(xr.start, xr.bullet);
 
-    VectorSet(d, 0, 0, 1);
-    if (fabs(xr.dir[2]) > 0.95f) {
-        VectorCopy(cg.refdef.viewaxis[2], d);
-    }
-    CrossProduct(xr.dir, d, xr.side);
-    VectorNormalize(xr.side);
-    CrossProduct(xr.side, xr.dir, xr.up);
+    XR_Axes();
     XR_AddMan(entityNum, point, dir, damage, location, calibre);
     XR_Take(0);
     xr.heldButtons = XR_Buttons();
@@ -570,17 +625,98 @@ qboolean CG_XRay_Begin(int entityNum, const vec3_t point, const vec3_t dir, int 
     xrMute.entity = CG_PlayerBody_Rifle();
     xr.phase      = XR_FLY1;
     if (CG_PlayerBody_Muzzle(xr.muzzle)) {
-        // the side of him with room to stand (his left first: the bolt hand isn't in the way)
-        for (i = 0; i < 2 && xr.phase == XR_FLY1; i++) {
-            xr.muzzleSide = i ? 1 : -1;
-            XR_At(xr.muzzle, 24, 30 * xr.muzzleSide, 5, eye);
-            XR_At(xr.muzzle, -26, 0, 2, head);
-            if (XR_Clear(xr.muzzle, eye, 2) > 0.98f && XR_Clear(eye, head, 0.5f) > 0.75f) {
-                xr.phase = XR_MUZZLE;
-            }
-        }
+        XR_PlaceMuzzle();
     }
     return qtrue;
+}
+
+/*
+=================
+CG_XRay_Rocket
+
+The player's rocket hit him itself, and killed him. It is over by the time that is known: the clock is
+stopped, the rocket shown again from the launcher on its way to him as a bullet would be, and what its
+blast did (CG_BrutalGore_BlastsHeld) waits till it gets there. From then on it's as any blast's (XB_*).
+False: no such kill cam of it.
+=================
+*/
+qboolean CG_XRay_Rocket(int entityNum, const vec3_t start, const vec3_t hit, int rocketEntity, int modelIndex)
+{
+    vec3_t at, view;
+
+    if (xr.phase != XR_OFF || XB_Active() || !cg_blastCam || !cg_blastCam->integer || !cg.snap || cgs.gametype != GT_SINGLE_PLAYER
+        || cg.demoPlayback || cg.snap->ps.stats[STAT_HEALTH] <= 0 || (cg.snap->ps.pm_flags & (PMF_CAMERA_VIEW | PMF_INTERMISSION))
+        || random() >= cg_xrayChance->value || !CG_BrutalGore_Where(entityNum, at) || modelIndex <= 0 || modelIndex >= MAX_MODELS
+        || !cgs.model_draw[modelIndex] || Distance(start, hit) < Q_max(cg_xrayMinDist->value, 200.0f)) {
+        return qfalse;
+    }
+    memset(&xr, 0, sizeof(xr));
+    memset(xrChips, 0, sizeof(xrChips));
+    memset(xrPuffs, 0, sizeof(xrPuffs));
+    xr.rocket       = qtrue;
+    xr.wide         = 2.5f;
+    xr.rocketEntity = rocketEntity;
+    xr.rocketIndex  = modelIndex;
+    xr.entityNum    = entityNum;
+    VectorCopy(start, xr.start);
+    VectorCopy(start, xr.bullet);
+    VectorCopy(start, xr.muzzle);
+    VectorCopy(hit, xr.hit);
+    VectorSubtract(hit, start, xr.dir);
+    xr.dist = VectorNormalize(xr.dir);
+    if (XR_Clear(start, hit, 0) < 0.85f) {
+        // (it didn't go straight there)
+        memset(&xr, 0, sizeof(xr));
+        return qfalse;
+    }
+    XR_Axes();
+    xr.numMen           = 1;
+    xr.men[0].entityNum = entityNum;
+    VectorCopy(hit, xr.men[0].point);
+    VectorCopy(xr.dir, xr.men[0].shotDir);
+    XR_Take(0);
+    xr.heldButtons = XR_Buttons();
+    xr.lastMs      = cgi.Milliseconds();
+    xrMute.entity  = ENTITYNUM_NONE;
+    xr.phase       = XR_FLY1;
+    // he is only shown firing it if he still stands where he did, and as he did
+    AngleVectors(cg.refdefViewAngles, view, NULL, NULL);
+    if (Distance(cg.predicted_player_state.origin, start) < 150 && DotProduct(view, xr.dir) > 0.93f) {
+        if (CG_PlayerBody_Muzzle(at) && Distance(at, start) < 110) {
+            VectorCopy(at, xr.muzzle);
+            XR_PlaceMuzzle();
+        }
+    }
+
+    // and those its blast kills besides him (CG_XRay_Blast)
+    XB_Reset();
+    XB_Direct(entityNum, hit, xr.dist);
+    return qtrue;
+}
+
+qboolean CG_XRay_RocketFlies(void)
+{
+    return xr.phase != XR_OFF && xr.rocket ? qtrue : qfalse;
+}
+
+// the real one hangs in the air by him, and its smoke all along the way it came
+qboolean CG_XRay_HidesEntity(const entityState_t *s)
+{
+    return xr.rocket && CG_XRay_Active() && s->number == xr.rocketEntity && s->modelindex == xr.rocketIndex ? qtrue : qfalse;
+}
+
+qboolean CG_XRay_HidesSmoke(const vec3_t at)
+{
+    vec3_t d;
+    float  along;
+
+    if (!CG_XRay_RocketFlies()) {
+        return qfalse;
+    }
+    VectorSubtract(at, xr.start, d);
+    along = DotProduct(d, xr.dir);
+    VectorMA(d, -along, xr.dir, d);
+    return along > -60 && along < xr.dist + 60 && VectorLength(d) < 60 ? qtrue : qfalse;
 }
 
 static float XR_Smooth(float t)
@@ -693,12 +829,26 @@ static void XR_Fire(void)
     int i, k;
 
     xr.fired = qtrue;
-    if (cgi.Milliseconds() - xrMute.lastFire > 400) {
+    if (xr.rocket || cgi.Milliseconds() - xrMute.lastFire > 400) {
         CG_PlayerBody_RifleSound(xr.muzzle);
     }
     if (xr.phase != XR_MUZZLE) {
-        XR_Sound("sound/brutalgore/xray_fly.wav", 0.8f, 1.0f);
+        XR_Sound("sound/brutalgore/xray_fly.wav", 0.8f, xr.rocket ? 0.6f : 1.0f);
         return;
+    }
+    if (xr.rocket) {
+        // out of the back of the tube
+        for (i = 0; i < 24; i++) {
+            float     g = 120 + 60 * random();
+            vec3_t    at;
+            xrPuff_t *p;
+            VectorMA(xr.muzzle, -64 - 14 * random(), xr.dir, at);
+            p = XR_Puff(at, g, g * 0.96f, g * 0.9f, 0.16f + 0.12f * random(), 2 + 2 * random(), 14 + 10 * random(), 1.0f + 0.8f * random());
+            VectorScale(xr.dir, -30 - 190 * random(), p->vel);
+            for (k = 0; k < 3; k++) {
+                p->vel[k] += crandom() * 26;
+            }
+        }
     }
     for (i = 0; i < 26; i++) {
         float     g = 150 + 60 * random();
@@ -728,7 +878,7 @@ static void XR_Out(void)
 static float XR_Seconds(void)
 {
     // (hardly any way to the next one: he is there at once)
-    return xr.phase == XR_NEAR && xr.near < 45 ? 0.4f : xrSeconds[xr.phase];
+    return xr.phase == XR_NEAR && xr.near < 45 ? 0.4f : xr.phase == XR_NEAR && xr.rocket ? 1.0f : xrSeconds[xr.phase];
 }
 
 static void XR_Next(void)
@@ -736,6 +886,10 @@ static void XR_Next(void)
     int next = xr.man + 1;
 
     xr.t = 0;
+    if (xr.rocket && xr.phase == XR_NEAR) {
+        XR_Impact();
+        return;
+    }
     if (xr.phase == XR_BODY && next < xr.numMen) {
         // out of him, and on into the one behind
         if (xr.entered && !xr.left) {
@@ -759,15 +913,405 @@ static void XR_Next(void)
     xr.phase++;
     switch (xr.phase) {
     case XR_FLY1:
-        XR_Sound("sound/brutalgore/xray_fly.wav", 0.8f, 1.0f);
+        XR_Sound("sound/brutalgore/xray_fly.wav", 0.8f, xr.rocket ? 0.6f : 1.0f);
         break;
     case XR_NEAR:
-        XR_Sound("sound/brutalgore/xray_fly.wav", 0.7f, 0.72f);
+        XR_Sound("sound/brutalgore/xray_fly.wav", 0.7f, xr.rocket ? 0.5f : 0.72f);
         break;
     case XR_AFTER:
         XR_Wound(xr.numMen);
         break;
     }
+}
+
+// the rocket's smoke, left in the air behind it: some of it there already when a shot begins
+static void XR_Puffed(const vec3_t at, float age)
+{
+    float     g = 128 + 50 * random();
+    xrPuff_t *p = XR_Puff(at, g, g * 0.98f, g * 0.95f, 0.20f + 0.08f * random(), 2.2f + 1.2f * random() + age * 7, 8, 1.0f);
+    int       k;
+
+    p->life -= age;
+    for (k = 0; k < 3; k++) {
+        p->vel[k] = crandom() * 5;
+    }
+}
+
+static void XR_Smoke(void)
+{
+    vec3_t tail, at, d;
+    float  way;
+    int    i, n;
+
+    VectorMA(xr.bullet, -21, xr.dir, tail);
+    if (xr.smokePhase != xr.phase) {
+        if (xr.phase != XR_MUZZLE) {
+            memset(xrPuffs, 0, sizeof(xrPuffs));
+            for (i = 0; i < 34; i++) {
+                VectorMA(tail, -i * 7.0f, xr.dir, at);
+                XR_Puffed(at, i * 0.026f);
+            }
+        }
+        xr.smokePhase = xr.phase;
+        VectorCopy(tail, xr.smokeAt);
+        return;
+    }
+    VectorSubtract(tail, xr.smokeAt, d);
+    way = DotProduct(d, xr.dir);
+    if (way < 5) {
+        return;
+    }
+    n = Q_min((int)(way / 5), 3);
+    for (i = 1; i <= n; i++) {
+        VectorMA(xr.smokeAt, way * i / n, xr.dir, at);
+        XR_Puffed(at, 0);
+    }
+    VectorCopy(tail, xr.smokeAt);
+}
+
+// the view, and the ears, taken to there
+static void XR_View(const vec3_t eye, const vec3_t look, float roll, float fov)
+{
+    vec3_t fwd, angles;
+
+    VectorSubtract(look, eye, fwd);
+    if (VectorNormalize(fwd) < 0.01f) {
+        VectorCopy(cg.refdef.viewaxis[0], fwd);
+    }
+    VectorCopy(eye, cg.refdef.vieworg);
+    vectoangles(fwd, angles);
+    angles[ROLL] = roll;
+    AnglesToAxis(angles, cg.refdef.viewaxis);
+    CG_XRay_SetFov(fov);
+    cg.zoomSensitivity = 0; // (his aim stays where it was)
+    VectorCopy(eye, cg.SoundOrg);
+    AxisCopy(cg.refdef.viewaxis, cg.SoundAxis);
+}
+
+/*
+===========================================================================
+The kill cam of a blast (cg_blastCam): a drum the player shot, or his rocket, killed someone.
+
+Nothing is stopped or seen through: the game goes on, very slowly, and what the blast does to them
+is what is shown.
+  XB_BOOM    all of it from some way off, the blast and those it caught
+  XB_MAN     close by the one it hurt worst, wherever he is flung (and then another, if there is one)
+  XB_AFTER   further off again, as the clock gets back to its pace
+===========================================================================
+*/
+enum { XB_OFF, XB_BOOM, XB_MAN, XB_AFTER };
+
+#define XB_MEN 12
+
+static struct {
+    int    phase;
+    int    ents[XB_MEN], damage[XB_MEN], num;
+    int    shown;               // how many of them have been seen close to
+    int    man;                 // the one now
+    vec3_t origin;
+    vec3_t focus;               // what is looked at, following him
+    float  yaw, turn, dist, up; // where from: which way from that, and how far it goes round
+    float  clear;               // how much of the way there is free
+    float  t, total, rate;
+    float  direct;              // it hit the first of them itself, from so far
+    qboolean flown;             // and was shown on its way
+    int    lastMs, heldButtons;
+    int    nextTime;            // of the game's: none before this
+} xb;
+
+static const float xbSeconds[] = {0, 1.25f, 2.4f, 1.5f};
+
+static float XB_Clear(const vec3_t from, const vec3_t to, float size)
+{
+    vec3_t  mins, maxs;
+    trace_t tr;
+
+    VectorSet(mins, -size, -size, -size);
+    VectorSet(maxs, size, size, size);
+    CG_Trace(&tr, from, mins, maxs, to, xb.num ? xb.ents[xb.man] : ENTITYNUM_NONE, MASK_SOLID, qfalse, qfalse, "blast cam");
+    return tr.startsolid ? 0 : tr.fraction;
+}
+
+static void XB_Eye(float yaw, float dist, float up, vec3_t eye)
+{
+    VectorCopy(xb.focus, eye);
+    eye[0] += cos(yaw) * dist;
+    eye[1] += sin(yaw) * dist;
+    eye[2] += up;
+}
+
+// from which way round it's seen best: base, the way it would like to look from, turned by want at most
+static void XB_Pick(float base, float want, float dist, float up, float turn)
+{
+    float best = -100;
+    int   i;
+
+    xb.dist = dist;
+    for (i = 0; i < 16; i++) {
+        float  a = base + i * (float)M_PI / 8, off = fabs(AngleSubtract(RAD2DEG(a), RAD2DEG(base))), score;
+        float  way = random() < 0.5f ? -1 : 1, h = i & 1 ? up * 1.8f : up;
+        vec3_t eye, end;
+
+        XB_Eye(a, dist, h, eye);
+        XB_Eye(a + way * turn, dist, h, end);
+        score = 3 * XB_Clear(xb.focus, eye, 5) + 1.5f * XB_Clear(xb.focus, end, 5) - fabs(off - want) / 90.0f + 0.1f * random();
+        // (not in the fire)
+        if (xb.phase == XB_MAN && Distance(eye, xb.origin) < 70) {
+            score -= 1;
+        }
+        if (score > best) {
+            best    = score;
+            xb.yaw  = a;
+            xb.turn = way * turn;
+            xb.up   = h;
+        }
+    }
+    xb.clear = 1;
+}
+
+static float XB_YawTo(const vec3_t from, const vec3_t to)
+{
+    return atan2(to[1] - from[1], to[0] - from[0]);
+}
+
+// the middle of all it killed, and how far apart they and the blast are
+static float XB_Middle(vec3_t mid)
+{
+    vec3_t at;
+    float  far = 0;
+    int    i, n = 1;
+
+    VectorCopy(xb.origin, mid);
+    for (i = 0; i < xb.num; i++) {
+        if (CG_BrutalGore_Where(xb.ents[i], at)) {
+            VectorAdd(mid, at, mid);
+            far = Q_max(far, Distance(at, xb.origin));
+            n++;
+        }
+    }
+    VectorScale(mid, 1.0f / n, mid);
+    return far;
+}
+
+static qboolean XB_NextMan(void)
+{
+    vec3_t at;
+    int    i, best = -1;
+
+    if (xb.shown >= 2) {
+        return qfalse;
+    }
+    for (i = 0; i < xb.num; i++) {
+        if (xb.damage[i] >= 0 && CG_BrutalGore_Where(xb.ents[i], at) && (best < 0 || xb.damage[i] > xb.damage[best])) {
+            best = i;
+        }
+    }
+    if (best < 0) {
+        return qfalse;
+    }
+    xb.man          = best;
+    xb.damage[best] = -1; // (seen)
+    xb.shown++;
+    xb.phase = XB_MAN;
+    CG_BrutalGore_Where(xb.ents[best], xb.focus);
+    // on the side it tore open, but not out of the blast itself
+    XB_Pick(XB_YawTo(xb.focus, xb.origin), 50, 118, 16, DEG2RAD(38));
+    return qtrue;
+}
+
+/*
+=================
+CG_XRay_Blast
+
+A blast of the player's killed him. The first starts the kill cam, any others of it are added.
+=================
+*/
+void CG_XRay_Blast(int entityNum, const vec3_t origin, int damage, qboolean grenade, float direct)
+{
+    vec3_t at;
+    int    i;
+    // (his rocket is being shown on its way: this one is seen when it gets there)
+    const qboolean waits = CG_XRay_RocketFlies();
+
+    if (!cg_blastCam || !cg_blastCam->integer || (grenade && cg_blastCam->integer < 2) || (xr.phase != XR_OFF && !waits) || !cg.snap
+        || cgs.gametype != GT_SINGLE_PLAYER || cg.demoPlayback || !CG_BrutalGore_Where(entityNum, at)) {
+        return;
+    }
+    for (i = 0; (xb.phase != XB_OFF || waits) && i < xb.num; i++) {
+        if (xb.ents[i] == entityNum) {
+            return;
+        }
+    }
+    if (xb.phase == XB_OFF && !waits) {
+        if (cg.snap->ps.stats[STAT_HEALTH] <= 0 || (cg.snap->ps.pm_flags & (PMF_CAMERA_VIEW | PMF_INTERMISSION))
+            || (cg.time < xb.nextTime && xb.nextTime - cg.time < 10000) || random() >= cg_xrayChance->value) {
+            return;
+        }
+        memset(&xb, 0, sizeof(xb));
+        xb.phase = XB_BOOM;
+        VectorCopy(origin, xb.origin);
+        xb.heldButtons = XR_Buttons();
+        xb.lastMs      = cgi.Milliseconds();
+    }
+    if (xb.num < XB_MEN) {
+        xb.ents[xb.num]     = entityNum;
+        xb.damage[xb.num++] = direct > 0 ? 100000 : damage; // (the one it hit itself is shown first)
+        if (direct > 0) {
+            xb.direct = direct;
+        }
+    }
+}
+
+static void XB_Direct(int entityNum, const vec3_t origin, float dist)
+{
+    VectorCopy(origin, xb.origin);
+    xb.ents[0]   = entityNum;
+    xb.damage[0] = 100000;
+    xb.num       = 1;
+    xb.direct    = dist;
+    xb.flown     = qtrue;
+}
+
+// the rocket has got to him: the clock goes on, and all that its blast did is done
+static void XR_Impact(void)
+{
+    xr.phase = XR_OFF;
+    memset(xrChips, 0, sizeof(xrChips));
+    memset(xrPuffs, 0, sizeof(xrPuffs));
+    xb.phase       = XB_BOOM;
+    xb.heldButtons = xr.heldButtons;
+    xb.lastMs      = xr.lastMs;
+    CG_BrutalGore_BlastsHeld(qfalse);
+}
+
+static void XB_Stop(void)
+{
+    if (xb.phase != XB_OFF) {
+        xb.phase    = XB_OFF;
+        xb.nextTime = cg.time + 2500;
+        cgi.Cvar_Set("com_killCam", "0");
+    }
+}
+
+static void XB_Frame(void)
+{
+    vec3_t eye, at;
+    float  dt, f, fov, rate, clear, far;
+    int    now, buttons;
+
+    now       = cgi.Milliseconds();
+    dt        = (now - xb.lastMs) * 0.001f;
+    xb.lastMs = now;
+    dt        = dt < 0 ? 0 : dt > 0.05f ? 0.05f : dt;
+    if (cgi.Cvar_Get("paused", "0", 0)->integer) {
+        dt = 0;
+    }
+    dt *= cg_xraySpeed->value < 0.25f ? 0.25f : cg_xraySpeed->value > 4 ? 4 : cg_xraySpeed->value;
+    buttons = XR_Buttons();
+    if (xb.total < 0.6f && !xb.flown) {
+        xb.heldButtons |= buttons; // (still shooting at the drum: not a wish to see no more)
+    }
+    if (!cg_blastCam->integer || cg.snap->ps.stats[STAT_HEALTH] <= 0
+        || (cg.snap->ps.pm_flags & (PMF_CAMERA_VIEW | PMF_INTERMISSION)) || (buttons & ~xb.heldButtons)) {
+        XB_Stop();
+        return;
+    }
+    xb.heldButtons &= buttons;
+
+    if (xb.total == 0) {
+        // the whole of it, more or less from the side the player saw it from
+        far = XB_Middle(xb.focus);
+        xb.focus[2] += 10;
+        far = Q_min(far * 1.3f + 125, 360.0f);
+        XB_Pick(XB_YawTo(xb.focus, cg.refdef.vieworg), 40, far, far * 0.3f, DEG2RAD(16));
+        XR_Sound("sound/brutalgore/xray_fly.wav", 0.8f, 0.5f);
+    }
+    xb.t += dt;
+    xb.total += dt;
+    if (xb.t >= xbSeconds[xb.phase]) {
+        xb.t = 0;
+        if (xb.phase == XB_AFTER) {
+            XB_Stop();
+            return;
+        }
+        if (!XB_NextMan()) {
+            xb.phase = XB_AFTER; // (from where it was, back and up)
+        }
+    }
+
+    f    = xb.t / xbSeconds[xb.phase];
+    rate = 0.16f;
+    if (xb.phase == XB_BOOM) {
+        // (the blast itself comes out at half its speed, then hangs there)
+        rate = 0.5f + (0.12f - 0.5f) * XR_Smooth(xb.t / 0.45f);
+        XB_Eye(xb.yaw + xb.turn * f, xb.dist * (1 - 0.14f * f), xb.up, eye);
+        fov = 62;
+    } else {
+        // after him as he flies
+        if (CG_BrutalGore_Where(xb.ents[xb.man], at)) {
+            float k = 1 - exp(-9 * dt);
+            VectorSubtract(at, xb.focus, at);
+            VectorMA(xb.focus, k, at, xb.focus);
+        }
+        if (xb.phase == XB_MAN) {
+            XB_Eye(xb.yaw + xb.turn * f, xb.dist * (1.08f - 0.24f * XR_Smooth(f)), xb.up, eye);
+            fov = 54 - 6 * f;
+        } else {
+            rate = 0.2f + 0.75f * f * f;
+            XB_Eye(xb.yaw + xb.turn * (1 + 0.3f * f), xb.dist * (0.84f + 1.1f * XR_Smooth(f)), xb.up + 45 * XR_Smooth(f), eye);
+            fov = 48 + 14 * f;
+        }
+    }
+
+    // not through a wall: in front of it at once, and gently back when it's past
+    clear    = XB_Clear(xb.focus, eye, 4);
+    xb.clear = clear < xb.clear ? clear : xb.clear + (clear - xb.clear) * (1 - exp(-3 * dt));
+    xb.clear = Q_max(xb.clear, 0.12f);
+    VectorSubtract(eye, xb.focus, at);
+    VectorMA(xb.focus, xb.clear, at, eye);
+    if (xb.phase == XB_BOOM) {
+        // the shock of it
+        float shake = 5 * exp(-4 * xb.t);
+        eye[2] += shake * sin(xb.t * 61);
+        eye[0] += shake * sin(xb.t * 47 + 1);
+    }
+    XR_View(eye, xb.focus, 0, fov);
+    xb.rate = rate;
+    cgi.Cvar_Set("com_killCam", va("%.3f %d", rate, cg.clientFrame));
+}
+
+static qboolean XB_Active(void)
+{
+    return xb.phase != XB_OFF ? qtrue : qfalse;
+}
+
+static qboolean XB_Watches(int entityNum)
+{
+    return xb.phase != XB_OFF && xb.num && xb.ents[xb.man] == entityNum ? qtrue : qfalse;
+}
+
+static void XB_Reset(void)
+{
+    memset(&xb, 0, sizeof(xb));
+}
+
+// how fast the clock goes (1: as always)
+float CG_XRay_Rate(void)
+{
+    if (xb.phase != XB_OFF && xb.rate > 0) {
+        return xb.rate;
+    }
+    return xr.phase != XR_OFF ? XR_SLOW : 1;
+}
+
+static const char *XB_Caption(void)
+{
+    static const char *kills[] = {"", "EXPLOSIVE KILL", "DOUBLE KILL", "TRIPLE KILL", "QUADRUPLE KILL"};
+    if (xb.direct > 0) {
+        return va("DIRECT HIT   %s%s%d m", xb.num < 2 ? "" : xb.num < (int)ARRAY_LEN(kills) ? kills[xb.num] : va("%d KILLS", xb.num),
+            xb.num < 2 ? "" : "   ", (int)(xb.direct * 0.0254f * 0.75f + 0.5f));
+    }
+    return xb.num < (int)ARRAY_LEN(kills) ? kills[xb.num] : va("%d KILLS", xb.num);
 }
 
 /*
@@ -780,11 +1324,15 @@ to wherever it is seen from.
 */
 void CG_XRay_Frame(void)
 {
-    vec3_t  eye, look, from, mins = {-2.5f, -2.5f, -2.5f}, maxs = {2.5f, 2.5f, 2.5f}, fwd;
+    vec3_t  eye, look, from, mins = {-2.5f, -2.5f, -2.5f}, maxs = {2.5f, 2.5f, 2.5f};
     trace_t tr;
     float   dt, f, e, fov, roll = 0, side;
     int     now, buttons, k;
 
+    if (XB_Active()) {
+        XB_Frame();
+        return;
+    }
     if (xr.phase == XR_OFF) {
         return;
     }
@@ -797,14 +1345,17 @@ void CG_XRay_Frame(void)
     }
     dt *= cg_xraySpeed->value < 0.25f ? 0.25f : cg_xraySpeed->value > 4 ? 4 : cg_xraySpeed->value;
     buttons = XR_Buttons();
-    if (!cg_xrayKill->integer || cg.snap->ps.stats[STAT_HEALTH] <= 0
-        || (cg.snap->ps.pm_flags & (PMF_CAMERA_VIEW | PMF_INTERMISSION)) || !CG_BrutalGore_XRayReady(xr.entityNum)
+    if (!(xr.rocket ? cg_blastCam : cg_xrayKill)->integer || cg.snap->ps.stats[STAT_HEALTH] <= 0
+        || (cg.snap->ps.pm_flags & (PMF_CAMERA_VIEW | PMF_INTERMISSION))
+        || !(xr.rocket ? CG_BrutalGore_Where(xr.entityNum, eye) : CG_BrutalGore_XRayReady(xr.entityNum))
         || (xr.total > 0.25f && (buttons & ~xr.heldButtons))) {
         // over with, or he has seen enough (fire, use or jump)
         if (!xr.fired) {
             XR_Fire();
         }
-        XR_Wound(xr.numMen);
+        if (!xr.rocket) {
+            XR_Wound(xr.numMen);
+        }
         CG_XRay_Stop();
         return;
     }
@@ -822,6 +1373,10 @@ void CG_XRay_Frame(void)
             return;
         }
         XR_Next();
+        if (XB_Active()) {
+            XB_Frame();
+            return;
+        }
     }
 
     // the bullet, the camera and what it looks at
@@ -832,9 +1387,9 @@ void CG_XRay_Frame(void)
         // (out of the barrel at once, then hanging in the air in front of it)
         e = (xr.t - XR_FIRES) / (xrSeconds[XR_MUZZLE] - XR_FIRES);
         e = e < 0 ? 0 : e;
-        VectorMA(xr.muzzle, 13 * (1 - exp(-7 * e)) + 40 * e * e, xr.dir, xr.bullet);
-        XR_At(xr.muzzle, 24 + 6 * f, (30 - 4 * f) * xr.muzzleSide, 5 - 1.5f * f, eye);
-        XR_At(xr.muzzle, -13 + 17 * XR_Smooth(e), 0, 0, look);
+        VectorMA(xr.muzzle, (13 * (1 - exp(-7 * e)) + 40 * e * e) * xr.wide, xr.dir, xr.bullet);
+        XR_At(xr.muzzle, (24 + 6 * f) * xr.wide, (30 - 4 * f) * xr.wide * xr.muzzleSide, (5 - 1.5f * f) * xr.wide, eye);
+        XR_At(xr.muzzle, (-13 + 17 * XR_Smooth(e)) * xr.wide, 0, 0, look);
         if (xr.fired) {
             // the shot shakes it
             float shake = 0.9f * exp(-7 * (xr.t - XR_FIRES));
@@ -846,16 +1401,19 @@ void CG_XRay_Frame(void)
     case XR_FLY1:
         // from its side: it draws past us
         VectorMA(xr.start, xr.dist * (0.05f + 0.42f * f), xr.dir, xr.bullet);
-        XR_At(xr.bullet, 11 - 25 * f, (11 - 2 * f) * side, 0.5f + 1.5f * f, eye);
-        XR_At(xr.bullet, 0.5f - 2 * f, 0, 0, look);
+        // (a rocket is thirty times as long)
+        e = xr.rocket ? 4.5f : 1;
+        XR_At(xr.bullet, (11 - 25 * f) * e, (11 - 2 * f) * side * e, (0.5f + 1.5f * f) * e, eye);
+        XR_At(xr.bullet, (0.5f - 2 * f) * e, 0, 0, look);
         VectorCopy(xr.bullet, from);
         fov = 46;
         break;
     case XR_FLY2:
         // from behind it, and in on him
         VectorMA(xr.hit, -xr.chase + (xr.chase - xr.near) * (0.35f * f + 0.65f * f * f), xr.dir, xr.bullet);
-        XR_At(xr.bullet, -15 + 5 * f, (4.5f - 2.5f * f) * side, 3.4f - 1.4f * f, eye);
-        XR_At(xr.bullet, 26, 0, 0, look);
+        e = xr.rocket ? 4.2f : 1;
+        XR_At(xr.bullet, (-15 + 5 * f) * e, (4.5f - 2.5f * f) * side * e, (3.4f - 1.4f * f) * e, eye);
+        XR_At(xr.bullet, 26 * e, 0, 0, look);
         VectorCopy(xr.bullet, from);
         fov  = 64 - 14 * XR_Smooth(f);
         roll = 5 * sin(f * 2.4f) * side;
@@ -895,27 +1453,17 @@ void CG_XRay_Frame(void)
         XR_Out();
     }
 
+    if (xr.rocket && xr.fired) {
+        XR_Smoke();
+    }
+
     // not through a wall: nearer, if there is one
     CG_Trace(&tr, from, mins, maxs, eye, xr.entityNum, MASK_SOLID, qfalse, qfalse, "kill cam");
     if (!tr.startsolid && tr.fraction < 1) {
         VectorCopy(tr.endpos, eye);
     }
 
-    VectorSubtract(look, eye, fwd);
-    if (VectorNormalize(fwd) < 0.01f) {
-        VectorCopy(xr.dir, fwd);
-    }
-    VectorCopy(eye, cg.refdef.vieworg);
-    {
-        vec3_t angles;
-        vectoangles(fwd, angles);
-        angles[ROLL] = roll;
-        AnglesToAxis(angles, cg.refdef.viewaxis);
-    }
-    CG_XRay_SetFov(fov);
-    cg.zoomSensitivity = 0; // (his aim stays where it was)
-    VectorCopy(eye, cg.SoundOrg);
-    AxisCopy(cg.refdef.viewaxis, cg.SoundAxis);
+    XR_View(eye, look, roll, fov);
 
     // the clock: next to stopped till the bullet is out of him. (said again every frame, with
     // something new in it: common.c lets the clock go by itself when this stops)
@@ -954,7 +1502,7 @@ qboolean CG_XRay_Body(int entityNum, vec3_t from, vec3_t dir, float *len, vec3_t
 {
     vec3_t d;
 
-    if (entityNum != xr.entityNum || xr.phase < XR_NEAR || xr.phase > XR_LINGER
+    if (xr.rocket || entityNum != xr.entityNum || xr.phase < XR_NEAR || xr.phase > XR_LINGER
         || (xr.phase == XR_NEAR && xr.t < XR_Seconds() - 0.4f)) {
         return qfalse;
     }
@@ -1212,6 +1760,41 @@ static void XR_AddChip(const xrChip_t *c)
     }
 }
 
+static void XR_AddRocket(void)
+{
+    static const byte hot[3] = {255, 190, 110}, white[3] = {255, 244, 214};
+    refEntity_t       e;
+    vec3_t            angles, tail;
+    float             flick = 0.85f + 0.3f * random();
+
+    memset(&e, 0, sizeof(e));
+    e.reType = RT_MODEL;
+    e.hModel = cgs.model_draw[xr.rocketIndex];
+    e.tiki   = cgi.R_Model_GetHandle(e.hModel);
+    if (e.tiki) {
+        int idle       = cgi.Anim_NumForName(e.tiki, "idle");
+        e.entityNumber = ENTITYNUM_NONE;
+        e.parentEntity = ENTITYNUM_NONE;
+        // (its own size: the game flies it at twice that, to be seen)
+        e.scale               = 0.52f / (e.tiki->load_scale > 0 ? e.tiki->load_scale : 1.0f);
+        e.frameInfo[0].index  = idle >= 0 ? idle : 0;
+        e.frameInfo[0].weight = 1;
+        e.actionWeight        = 1;
+        memset(e.shaderRGBA, 255, 4);
+        vectoangles(xr.dir, angles);
+        angles[ROLL] = xr.spin * 9;
+        AnglesToAxis(angles, e.axis);
+        VectorCopy(xr.bullet, e.origin);
+        VectorCopy(xr.bullet, e.oldorigin);
+        VectorCopy(xr.bullet, e.lightingOrigin);
+        cgi.R_AddRefEntityToScene(&e, ENTITYNUM_NONE);
+    }
+    VectorMA(xr.bullet, -18, xr.dir, tail);
+    XR_AddSprite(xrBullet.flash, tail, 6.5f * flick, xr.spin * 40, hot, 0.9f);
+    XR_AddSprite(xrBullet.flash, tail, 3.2f * flick, -xr.spin * 60, white, 1);
+    cgi.R_AddLightToScene(tail, 150 * flick, 1.0f, 0.62f, 0.3f, 0);
+}
+
 void CG_XRay_Add(void)
 {
     int i;
@@ -1219,7 +1802,9 @@ void CG_XRay_Add(void)
     if (xr.phase == XR_OFF) {
         return;
     }
-    if (xr.fired && xr.phase != XR_AFTER) {
+    if (xr.fired && xr.rocket) {
+        XR_AddRocket();
+    } else if (xr.fired && xr.phase != XR_AFTER) {
         XR_AddTrail();
         XR_AddBullet();
     }
@@ -1247,22 +1832,30 @@ In place of the HUD and the scope: the bars of a film, and what he hit from how 
 */
 qboolean CG_XRay_Draw2D(void)
 {
-    float w = cgs.glconfig.vidWidth, h = cgs.glconfig.vidHeight, bar, black[4] = {0, 0, 0, 1};
+    float w = cgs.glconfig.vidWidth, h = cgs.glconfig.vidHeight, bar, black[4] = {0, 0, 0, 1}, shown = 0;
+    const char *says = NULL;
 
-    if (xr.phase == XR_OFF) {
+    if (!CG_XRay_Active()) {
         return qfalse;
     }
-    bar = h * 0.1f * XR_Smooth(xr.total / 0.25f);
+    if (XB_Active()) {
+        says  = XB_Caption();
+        shown = xb.phase == XB_BOOM ? 0 : XR_Smooth(xb.phase == XB_MAN && xb.shown == 1 ? (xb.t - 0.3f) / 0.4f : 1);
+    } else if (xr.phase >= XR_BODY) {
+        says  = xr.men[xr.man].caption;
+        shown = xr.phase == XR_BODY ? XR_Smooth((xr.t - 1.1f) / 0.4f) : 1;
+    }
+    bar = h * 0.1f * XR_Smooth(XB_Active() ? (xb.flown ? 1 : xb.total / 0.25f) : xr.total / 0.25f);
     cgi.R_SetColor(black);
     cgi.R_DrawBox(0, 0, w, bar);
     cgi.R_DrawBox(0, h - bar, w, bar);
-    if (cgs.media.objectiveFont && xr.phase >= XR_BODY) {
+    if (cgs.media.objectiveFont && says) {
         float c[4] = {0.92f, 0.94f, 0.97f, 0}, x, y, scale[2] = {cgs.uiHiResScale[0] * 1.9f, cgs.uiHiResScale[1] * 1.9f};
-        c[3] = xr.phase == XR_BODY ? XR_Smooth((xr.t - 1.1f) / 0.4f) : 1;
-        x    = (w - cgi.UI_FontStringWidth(cgs.media.objectiveFont, xr.men[xr.man].caption, -1) * scale[0]) * 0.5f;
+        c[3] = shown;
+        x    = (w - cgi.UI_FontStringWidth(cgs.media.objectiveFont, says, -1) * scale[0]) * 0.5f;
         y    = h - bar * 0.78f;
         cgi.R_SetColor(c);
-        cgi.R_DrawString(cgs.media.objectiveFont, xr.men[xr.man].caption, x / scale[0], y / scale[1], -1, scale);
+        cgi.R_DrawString(cgs.media.objectiveFont, says, x / scale[0], y / scale[1], -1, scale);
     }
     cgi.R_SetColor(NULL);
     return qtrue;

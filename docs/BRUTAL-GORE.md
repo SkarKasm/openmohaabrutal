@@ -165,6 +165,12 @@ lean, use and prone on our keys, and prone has a line of its own in the menu. A 
   motion. Fire, use or jump skips it. With no room in front of the rifle the first shot is left out.
 - One bullet, several kills (up to `XR_MEN`, 4): a scoped round that kills goes on into whoever is behind (`bKilledScoped`, `BulletAttack`),
   and the kill cam follows it out of each into the next. All the hits of a shot come in one message, before its first frame (`XR_Another`).
+- Blasts (`cg_blastCam`: 1 drums and rockets, 2 grenades too, 0 none; `CG_XRay_Blast`, `XB_*`): the game goes on at 0.12-0.5 of its speed;
+  the whole of it, then close by up to two of the dead, then back. The server marks the kills (`BG_BLAST_CAM`, `BrutalGore_BlastCam`):
+  the player's rockets, and drums he shot within 2.5 s or that another blast of his set off. The physics takes shorter steps meanwhile
+  (`CG_XRay_Rate`).
+- A rocket that hits a man itself (`BG_BLAST_DIRECT`, `CG_XRay_Rocket`) is shown on its way first, with the sniper's shots up to `XR_NEAR`:
+  the clock stands still, the real rocket and its smoke are hidden, and the blast's messages wait (`CG_BrutalGore_BlastsHeld`) till it arrives.
 - The clock stops before the rifle's fire animation has been seen, so its sound is played by the kill cam (`CG_EntitySoundCommands`),
   and what that animation does is left out when the clock goes on (`CG_XRay_Mutes`).
 - The player's model and rifle in the first shot: `PB_Stand`, cg_playerbody.cpp.

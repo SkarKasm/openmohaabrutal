@@ -133,7 +133,7 @@ static void PB_BoneInWorld(const refEntity_t *e, const float *bone, vec3_t origi
     }
 }
 
-static qboolean PB_Stand(refEntity_t *body, float *pose, refEntity_t *rifle, vec3_t muzzle)
+static qboolean PB_Stand(refEntity_t *body, float *pose, refEntity_t *rifle, vec3_t muzzle, qboolean *aims)
 {
     static int    parents[PB_MAX_BONES];
     static char   names[PB_MAX_BONES * 32];
@@ -142,9 +142,10 @@ static qboolean PB_Stand(refEntity_t *body, float *pose, refEntity_t *rifle, vec
     vec3_t        yaw;
     int           i, n, num = CG_PlayerBody_Rifle();
 
-    if (!pbWorld.tiki || cg.clientFrame - pbWorldFrame > 5 || num == ENTITYNUM_NONE) {
+    if (!pbWorld.tiki || cg.clientFrame - pbWorldFrame > 5) {
         return qfalse;
     }
+    *aims = qfalse;
     *body              = pbWorld;
     body->reType       = RT_MODEL;
     body->entityNumber = ENTITYNUM_NONE;
@@ -173,8 +174,11 @@ static qboolean PB_Stand(refEntity_t *body, float *pose, refEntity_t *rifle, vec
         }
     }
 
-    s = &cg_entities[num].currentState;
     memset(rifle, 0, sizeof(*rifle));
+    if (num == ENTITYNUM_NONE) {
+        return qtrue; // (nothing in his hands)
+    }
+    s = &cg_entities[num].currentState;
     rifle->reType       = RT_MODEL;
     rifle->hModel       = cgs.model_draw[s->modelindex];
     rifle->tiki         = cgi.R_Model_GetHandle(rifle->hModel);
@@ -210,23 +214,24 @@ static qboolean PB_Stand(refEntity_t *body, float *pose, refEntity_t *rifle, vec
     n = cgi.TIKI_GetSkeleton(rifle->tiki, ENTITYNUM_NONE, rifle->scale, PB_MAX_BONES, parents, names, 32, bones);
     for (i = 0; i < n && i < PB_MAX_BONES; i++) {
         if (!Q_stricmp(names + i * 32, "tag_barrel")) {
-            if (cgi.Gore_GetPose(rifle, bones, PB_MAX_BONES) != n) {
-                return qfalse;
+            if (cgi.Gore_GetPose(rifle, bones, PB_MAX_BONES) == n) {
+                PB_BoneInWorld(rifle, bones + i * 12, muzzle, NULL);
+                *aims = qtrue;
             }
-            PB_BoneInWorld(rifle, bones + i * 12, muzzle, NULL);
-            return qtrue;
+            break;
         }
     }
-    return qfalse;
+    return qtrue;
 }
 
 qboolean CG_PlayerBody_Muzzle(vec3_t muzzle)
 {
     static float pose[PB_MAX_BONES * 12];
     refEntity_t  body, rifle;
+    qboolean     aims;
     vec3_t       d;
 
-    if (!PB_Stand(&body, pose, &rifle, muzzle)) {
+    if (!PB_Stand(&body, pose, &rifle, muzzle, &aims) || !aims) {
         return qfalse;
     }
     // (somewhere near him, or something in there isn't what it was taken for)
@@ -269,12 +274,15 @@ void CG_PlayerBody_Add(centity_t *cent, const refEntity_t *worldModel, qboolean 
     if (CG_XRay_ShowsPlayer()) {
         refEntity_t rifle;
         vec3_t      muzzle;
-        if (PB_Stand(&body, pose, &rifle, muzzle)) {
+        qboolean    aims;
+        if (PB_Stand(&body, pose, &rifle, muzzle, &aims)) {
             memcpy(whole, pose, sizeof(float) * 12 * pbNumBones);
             body.goreBones = pose;
             CG_BrutalGore_Player(cent, &body, pose, whole, pbNumBones, qfalse);
             cgi.R_AddRefEntityToScene(&body, ENTITYNUM_NONE);
-            cgi.R_AddRefEntityToScene(&rifle, ENTITYNUM_NONE);
+            if (rifle.hModel) {
+                cgi.R_AddRefEntityToScene(&rifle, ENTITYNUM_NONE);
+            }
         }
         return;
     }

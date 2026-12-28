@@ -13,7 +13,13 @@ qboolean CG_XRay_ShowsPlayer(void);
 qboolean CG_XRay_IsTarget(int entityNum);
 qboolean CG_XRay_Mutes(int entityNum, dtiki_t *tiki, int anim, qboolean entry);
 qboolean CG_XRay_Begin(int entityNum, const vec3_t point, const vec3_t dir, int damage, int location, int calibre);
+void     CG_XRay_Blast(int entityNum, const vec3_t origin, int damage, qboolean grenade, float direct);
+qboolean CG_XRay_Rocket(int entityNum, const vec3_t start, const vec3_t hit, int rocketEntity, int modelIndex);
+qboolean CG_XRay_RocketFlies(void);
+qboolean CG_XRay_HidesEntity(const entityState_t *s);
+qboolean CG_XRay_HidesSmoke(const vec3_t at);
 void     CG_XRay_Frame(void);
+float    CG_XRay_Rate(void);
 void     CG_XRay_Add(void);
 qboolean CG_XRay_Draw2D(void);
 qboolean CG_XRay_Body(int entityNum, vec3_t from, vec3_t dir, float *len, vec3_t light);
@@ -33,6 +39,8 @@ void CG_EntitySoundCommands(int anim, int entnum, refEntity_t *ent, centity_t *c
 
 // cg_brutalgore.cpp
 qboolean CG_BrutalGore_XRayReady(int entityNum);
+void     CG_BrutalGore_BlastsHeld(qboolean forget);
+qboolean CG_BrutalGore_Where(int entityNum, vec3_t at);
 void     CG_BrutalGore_XRayWound(int entityNum, const vec3_t point, const vec3_t dir, int damage, int location, int calibre);
 void     CG_BrutalGore_XRayCaption(int entityNum, const vec3_t hit, const vec3_t dir, int location, char *out, int size);
 
