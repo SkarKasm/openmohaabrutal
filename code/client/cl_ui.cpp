@@ -1835,7 +1835,7 @@ void UI_Update(void)
         frame = uWinMan.getFrame();
         view3d->Display(frame, 1.0);
 
-        if (ui_hud && !view3d->LetterboxActive()) {
+        if (ui_hud && !view3d->LetterboxActive() && !(Com_KillCam() > 0)) {
             // draw the health hud
             if (hud_health) {
                 hud_health->ForceShow();
@@ -1969,7 +1969,7 @@ void UI_Update(void)
     }
 
     // Hide the HUD when necessary
-    if (!ui_hud || clc.state != CA_ACTIVE || view3d->LetterboxActive() || (currentMenu && currentMenu->isFullscreen())
+    if (!ui_hud || clc.state != CA_ACTIVE || view3d->LetterboxActive() || Com_KillCam() > 0 || (currentMenu && currentMenu->isFullscreen())
         || server_loading || ((cl.snap.ps.pm_flags & PMF_NO_HUD) || (cl.snap.ps.pm_flags & PMF_INTERMISSION))) {
         if (crosshairhud) {
             crosshairhud->ForceHide();

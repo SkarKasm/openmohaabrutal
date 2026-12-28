@@ -1285,7 +1285,7 @@ void CG_ModelAnim(centity_t *cent, qboolean bDoShaderTime)
     memcpy(model.surfaces, s1->surfaces, MAX_MODEL_SURFACES);
 
     if (!(s1->renderfx & RF_ALWAYSDRAW) && s1->parent != ENTITYNUM_NONE && s1->parent == cg.snap->ps.clientNum
-        && ((!cg_drawviewmodel->integer && !bThirdPerson) || cg.snap->ps.stats[STAT_INZOOM])) {
+        && ((!cg_drawviewmodel->integer && !bThirdPerson) || cg.snap->ps.stats[STAT_INZOOM] || CG_XRay_Active())) {
         // hide all surfaces while zooming or if the viewmodel shouldn't be shown
         for (i = 0; i < MAX_MODEL_SURFACES; i++) {
             model.surfaces[i] |= MDL_SURFACE_NODRAW;
@@ -1455,7 +1455,7 @@ void CG_ModelAnim(centity_t *cent, qboolean bDoShaderTime)
             cgi.ForceUpdatePose(&model);
 
             if ((cent->currentState.eFlags & EF_UNARMED) || cg_drawviewmodel->integer <= 1
-                || cg.snap->ps.stats[STAT_INZOOM] || cg.snap->ps.stats[STAT_HEALTH] <= 0) {
+                || cg.snap->ps.stats[STAT_INZOOM] || cg.snap->ps.stats[STAT_HEALTH] <= 0 || CG_XRay_Active()) {
                 // unarmed or zooming, hide the arms
                 for (i = 0; i < MAX_MODEL_SURFACES; i++) {
                     model.surfaces[i] |= MDL_SURFACE_NODRAW;

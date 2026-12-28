@@ -2493,8 +2493,112 @@ int Gore_SetSkeleton( const char *text, int size ) {
 	return text && size > 0 ? ReadPieces( text, size ) : 0;
 }
 
+// The organs are not this skeleton's own (they come from another man's scans), and some came out
+// between its ribs. How far out the inside of the ribs is, all round and all the way up (inches, the
+// skeleton's space), and the organs drawn in until they lie inside it: the further out the more, so
+// they keep their places next to each other.
+static void HoldInRibs( void ) {
+	const int NA = 48, NZ = 60;
+	const float AX = 2.0f, Z0 = 21.5f, DZ = 0.25f, PI2 = 6.2831853f, NONE = 1e9f;
+	std::vector<float> r( NA * NZ, NONE );
+	auto At = [&]( int a, int z ) -> float & { return r[( ( a % NA + NA ) % NA ) * NZ + z]; };
+	for ( const SkelPiece &sp : skelPieces ) {
+		if ( sp.organ || sp.from != "Bip01 Pelvis" || sp.to != "Bip01 Neck" ) {
+			continue;
+		}
+		for ( size_t t = 0; t + 2 < sp.tri.size(); t += 3 ) {
+			const V3 a = sp.v[sp.tri[t]], b = sp.v[sp.tri[t + 1]], c = sp.v[sp.tri[t + 2]];
+			for ( int i = 0; i <= 4; i++ ) {
+				for ( int j = 0; i + j <= 4; j++ ) {
+					const V3 p = a + ( b - a ) * ( i * 0.25f ) + ( c - a ) * ( j * 0.25f );
+					const int z = (int)floorf( ( p.z - Z0 ) / DZ );
+					if ( z < 0 || z >= NZ || p.z > 34.5f || ( fabsf( p.y ) < 1.7f && p.x < 1.5f ) ) {
+						continue;       // (the ribs and the breastbone, not the spine)
+					}
+					const float x = p.x - AX;
+					float &q = At( (int)floorf( ( atan2f( p.y, x ) / PI2 + 1 ) * NA ), z );
+					q = std::min( q, sqrtf( x * x + p.y * p.y ) );
+				}
+			}
+		}
+	}
+	// between one rib and the next: from the one to the other. Under the last: on down, slowly wider
+	for ( int a = 0; a < NA; a++ ) {
+		int last = -1;
+		for ( int z = 0; z < NZ; z++ ) {
+			if ( At( a, z ) == NONE ) {
+				continue;
+			}
+			for ( int k = last + 1; k < z; k++ ) {
+				At( a, k ) = last < 0 ? At( a, z ) + ( z - k ) * DZ * 0.35f
+									  : At( a, last ) + ( At( a, z ) - At( a, last ) ) * ( k - last ) / ( z - last );
+			}
+			last = z;
+		}
+		for ( int k = last + 1; last >= 0 && k < NZ; k++ ) {
+			At( a, k ) = At( a, last );
+		}
+	}
+	for ( int z = 0; z < NZ; z++ ) {        // (where none are, behind the spine: from those beside it)
+		std::vector<float> row( NA );
+		for ( int a = 0; a < NA; a++ ) {
+			row[a] = At( a, z );
+			for ( int k = 1; k < NA / 2 && row[a] == NONE; k++ ) {
+				row[a] = std::min( At( a - k, z ), At( a + k, z ) );
+			}
+		}
+		for ( int a = 0; a < NA; a++ ) {
+			At( a, z ) = row[a];
+		}
+	}
+	for ( int pass = 0; pass < 2; pass++ ) {    // the nearest of those about it, then evened out
+		const std::vector<float> was = r;
+		for ( int a = 0; a < NA; a++ ) {
+			for ( int z = 0; z < NZ; z++ ) {
+				float least = NONE, sum = 0;
+				for ( int i = -1; i <= 1; i++ ) {
+					for ( int j = -1; j <= 1; j++ ) {
+						const float q = was[( ( a + i + NA ) % NA ) * NZ + std::max( 0, std::min( NZ - 1, z + j ) )];
+						least = std::min( least, q );
+						sum += q / 9;
+					}
+				}
+				At( a, z ) = pass ? sum : least;
+			}
+		}
+	}
+	if ( *std::max_element( r.begin(), r.end() ) >= NONE * 0.1f ) {
+		return;         // (a skeleton without ribs)
+	}
+	for ( SkelPiece &sp : skelPieces ) {
+		if ( !sp.organ || sp.from != "Bip01 Pelvis" ) {
+			continue;
+		}
+		for ( V3 &p : sp.v ) {
+			const float x = p.x - AX, d = sqrtf( x * x + p.y * p.y ), h = ( p.z - Z0 ) / DZ - 0.5f;
+			const float fa = ( atan2f( p.y, x ) / PI2 + 1 ) * NA - 0.5f;
+			const int a = (int)floorf( fa ), z = std::max( 0, std::min( NZ - 2, (int)floorf( h ) ) );
+			const float u = fa - a, w = std::max( 0.0f, std::min( 1.0f, h - z ) );
+			float room = ( At( a, z ) * ( 1 - u ) + At( a + 1, z ) * u ) * ( 1 - w ) + ( At( a, z + 1 ) * ( 1 - u ) + At( a + 1, z + 1 ) * u ) * w - 0.3f;
+			if ( h < 0 ) {
+				room -= h * DZ * 0.7f;      // (the belly: soon as wide as it likes)
+			}
+			const float free = room * 0.75f;
+			if ( d > free && free > 0.1f ) {
+				const float to = free + ( room - free ) * ( 1 - expf( -( d - free ) / ( room - free ) ) );
+				p.x = AX + x * to / d;
+				p.y *= to / d;
+			}
+		}
+	}
+}
+
 int Gore_SetOrgans( const char *text, int size ) {
-	return text && size > 0 && !skelPieces.empty() ? ReadPieces( text, size ) : 0;
+	const int n = text && size > 0 && !skelPieces.empty() ? ReadPieces( text, size ) : 0;
+	if ( n ) {
+		HoldInRibs();
+	}
+	return n;
 }
 
 void Gore_Async( int on ) {
@@ -3687,6 +3791,140 @@ int Gore_OrgansOnPath( int body, const float *pose, const float from[3], const f
 // organ n's name in organs.obj ("lung_l", "heart", "brain"...), NULL if there's none
 const char *Gore_OrganName( int n ) {
 	return n >= 1 && n <= (int)organNames.size() && !organNames[n - 1].empty() ? organNames[n - 1].c_str() : nullptr;
+}
+
+const vrGoreDraw_t *Gore_XRay( int body, const float *pose, const float from[3], const float dir[3], float len,
+							   const float lightDir[3], goreXHit_t *hits, int maxHits, int *numHits ) {
+	static std::vector<Model::BoneVert> at;
+	static std::vector<float> xyz, nrm;
+	static std::vector<unsigned char> rgba;
+	static std::vector<int> idx;
+	static vrGoreDraw_t dr;
+	Body *b = GetBody( body );
+	Model *m = b ? GetModel( b->model ) : nullptr;
+	*numHits = 0;
+	if ( !m || !pose || m->boneT.empty() ) {
+		return nullptr;
+	}
+	// every corner where it is in this pose, in metres: the round's way is a straight line there
+	std::vector<Xf> delta( m->numBones );
+	for ( int i = 0; i < m->numBones; i++ ) {
+		delta[i] = Mul( PoseBone( pose, i ), m->restInv[i] );
+	}
+	at = m->boneV;
+	for ( Model::BoneVert &v : at ) {
+		const V3 rp = v.p * ( 1.0f / METRES );
+		V3 p { 0, 0, 0 }, n { 0, 0, 0 };
+		for ( int k = 0; k < 2; k++ ) {
+			const float w = k ? 1.0f - v.w : v.w;
+			if ( w > 0 && v.bone[k] < m->numBones ) {
+				p = p + Point( delta[v.bone[k]], rp ) * w;
+				n = n + Dir( delta[v.bone[k]], v.n ) * w;
+			}
+		}
+		v.p = p * METRES;
+		v.n = gore::norm( n );
+	}
+	Body::Bore hole;
+	hole.a    = ToV3( from ) * METRES;
+	hole.d    = gore::norm( ToV3( dir ) );
+	hole.len  = std::max( len, 0.0f ) * METRES;
+	hole.r0   = 0.014f;
+	hole.r1   = 0.026f;
+	hole.seed = (unsigned)body * 7919u + 3;
+	BoreCut cut( hole );
+	xyz.clear();
+	nrm.clear();
+	rgba.clear();
+	idx.clear();
+	const V3 L = gore::norm( ToV3( lightDir ) );
+	auto put = [&]( const Model::BoneVert &v ) {
+		const V3 p = v.p * ( 1.0f / METRES );
+		xyz.insert( xyz.end(), { p.x, p.y, p.z } );
+		nrm.insert( nrm.end(), { v.n.x, v.n.y, v.n.z } );
+		const float d = gore::dot( v.n, L ), lit = 0.42f + 0.58f * std::max( 0.0f, d ), wet = v.organ ? 0.25f * powf( std::max( 0.0f, d ), 14.0f ) : 0.0f;
+		static const float film[3] = { 0.93f, 0.97f, 1.06f };       // (bone: a little of the plate's blue)
+		for ( int c = 0; c < 3; c++ ) {
+			const float q = 255.0f * ( v.rgb[c] * ( v.organ ? 1.35f : 1.12f * film[c] ) * lit + wet );
+			rgba.push_back( (unsigned char)( q > 255 ? 255 : ( q < 0 ? 0 : q ) ) );
+		}
+		rgba.push_back( 255 );
+	};
+	std::vector<int> now( at.size(), -1 );
+	BoreCut::Poly left;
+	for ( size_t t = 0; t + 2 < m->boneT.size(); t += 3 ) {
+		const int *q = &m->boneT[t];
+		if ( t / 3 < b->boneGone.size() && b->boneGone[t / 3] ) {
+			continue;
+		}
+		if ( hole.len > 0 ) {
+			const V3 mid = ( at[q[0]].p + at[q[1]].p + at[q[2]].p ) * ( 1.0f / 3 );
+			const float rad = std::max( gore::len( at[q[0]].p - mid ), std::max( gore::len( at[q[1]].p - mid ), gore::len( at[q[2]].p - mid ) ) );
+			const float s = cut.Along( mid );
+			if ( s > -rad - 0.03f && s < hole.len + rad && gore::len( mid - ( hole.a + hole.d * s ) ) < rad + 1.4f * hole.r1 ) {
+				const Model::BoneVert c[3] = { at[q[0]], at[q[1]], at[q[2]] };
+				left.clear();
+				if ( cut.Cut( c, left ) ) {
+					for ( const Model::BoneVert &v : left ) {
+						idx.push_back( (int)( xyz.size() / 3 ) );
+						put( v );
+					}
+					continue;
+				}
+			}
+		}
+		for ( int k = 0; k < 3; k++ ) {
+			if ( now[q[k]] < 0 ) {
+				now[q[k]] = (int)( xyz.size() / 3 );
+				put( at[q[k]] );
+			}
+			idx.push_back( now[q[k]] );
+		}
+	}
+	if ( hole.len > 0 ) {
+		left.clear();
+		cut.Walls( left );
+		for ( const Model::BoneVert &v : left ) {
+			idx.push_back( (int)( xyz.size() / 3 ) );
+			put( v );
+		}
+		// what it went into: its near faces, those within a centimetre of each other as one
+		std::vector<goreXHit_t> in;
+		for ( const BoreCut::Rim &r : cut.rims ) {
+			if ( r.facing < -0.1f ) {
+				in.push_back( { r.t, r.a.organ } );
+			}
+		}
+		std::sort( in.begin(), in.end(), []( const goreXHit_t &x, const goreXHit_t &y ) { return x.t < y.t; } );
+		float last[2] = { -1, -1 };
+		for ( const goreXHit_t &h : in ) {
+			const int kind = h.organ ? 1 : 0;
+			if ( last[kind] >= 0 && h.t - last[kind] < 0.012f ) {
+				last[kind] = h.t;
+				continue;
+			}
+			last[kind] = h.t;
+			if ( *numHits < maxHits ) {
+				hits[*numHits].t = h.t / METRES;
+				hits[( *numHits )++].organ = h.organ;
+			}
+		}
+	}
+	if ( idx.empty() ) {
+		return nullptr;
+	}
+	memset( &dr, 0, sizeof( dr ) );
+	dr.numSurfaces = (int)m->surfs.size();
+	for ( int s = 0; s < dr.numSurfaces; s++ ) {
+		dr.surf[s].numKeep = -1;        // (his skin: whole)
+	}
+	dr.numFleshVerts   = (int)( xyz.size() / 3 );
+	dr.numFleshIndexes = (int)idx.size();
+	dr.fleshXyz        = xyz.data();
+	dr.fleshNormal     = nrm.data();
+	dr.fleshRGBA       = rgba.data();
+	dr.fleshIndexes    = idx.data();
+	return &dr;
 }
 
 int Gore_NearBone( int body, const float *pose, const float point[3] ) {

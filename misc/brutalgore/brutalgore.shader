@@ -96,3 +96,79 @@ brutalgore/bloodpool
 		alphaGen vertex
 	}
 }
+
+// the sniper kill cam (cg_xray.cpp). The man seen through: the far side of his skin, dark, behind
+// everything in him; his bones and organs, lit by the cgame; and the near side, only its edges
+brutalgore/xrayback
+{
+	nopicmip
+	cull back
+	{
+		map $whiteimage
+		blendFunc blend
+		rgbGen const ( 0.02 0.055 0.12 )
+		alphaGen const 0.72
+	}
+}
+
+brutalgore/xraybone
+{
+	nopicmip
+	cull none
+	{
+		map $whiteimage
+		rgbGen exactVertex
+	}
+}
+
+brutalgore/xray
+{
+	nopicmip
+	{
+		map textures/brutalgore/xray.tga
+		blendFunc GL_ONE GL_ONE
+		alphaGen oneMinusDot 0.0 0.6
+	}
+}
+
+// its bullet: the texture the game's own .30-06 round has (it is in the player's pak files, not
+// here). That is a dark one: three times over, then the light on the metal
+brutalgore/bullet
+{
+	nopicmip
+	cull none
+	{
+		map textures/models/weapons/m1garand/m1clip.tga
+		rgbGen exactVertex
+	}
+	{
+		map textures/models/weapons/m1garand/m1clip.tga
+		blendFunc GL_ONE GL_ONE
+		rgbGen exactVertex
+	}
+	{
+		map textures/models/weapons/m1garand/m1clip.tga
+		blendFunc GL_ONE GL_ONE
+		rgbGen exactVertex
+	}
+	{
+		map $whiteimage
+		blendFunc GL_SRC_ALPHA GL_ONE
+		rgbGen const ( 1.0 0.84 0.62 )
+		alphaGen vertex
+	}
+}
+
+// it again, faintly, through the bones and the flesh it is in
+brutalgore/bulletglow
+{
+	nopicmip
+	cull none
+	sort nearest
+	{
+		map $whiteimage
+		blendFunc GL_ONE GL_ONE
+		noDepthTest
+		rgbGen exactVertex
+	}
+}

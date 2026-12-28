@@ -155,3 +155,21 @@ guns keep their names and models, and all its new pouches, caps and belts are kn
 `Restoration_AA_Pak2-Bash.pk3`: that button aims the sights here. Its two sets of keys in the controls menu keep
 lean, use and prone on our keys, and prone has a line of its own in the menu. A co-op pack that sorts after it
 (`zzzzzz_co-op_hzm_mod_mohaa.pk3`) hides nearly all of its Breakthrough part.
+
+## The sniper kill cam (flat screen, single player)
+
+- A kill with a scoped rifle from at least `cg_xrayMinDist` (250) units stops the clock (`com_killCam`, common.c) and follows the
+  bullet to him; his skin turns to glass, and it goes through his skeleton and organs, boring its hole (`cg_xray.cpp`, `Gore_XRay`).
+  Then the wound is cut as any other and he falls in slow motion. Fire, use or jump skips it.
+- The server marks the shot (`BG_CALIBRE_XRAY`, `BrutalGore_XRay` in weaputils.cpp); the caption names the organ on the bullet's path.
+- The bullet is the lead of the game's own Springfield round, read from the player's files when it is first needed and rounded off.
+  None of it is in this repository; without the model a plain round takes its place.
+- `cg_xrayKill 0` turns it off, `cg_xrayChance` (0 to 1) is how many kills have it, `cg_xraySpeed` how fast it goes.
+- **The organs lie inside the ribs.** They came from other models than the skeleton, and some stuck out between the ribs. As they are
+  loaded they are drawn in to what the ribs leave free (`HoldInRibs`, cg_gore.cpp).
+
+## Saves and changed level scripts
+
+A save keeps the place each level script had got to in its code. Loading one after a mod changed that script went on from
+somewhere in the middle of another, and crashed. A save now has a sum of each running script's text, and is refused, with a message,
+if one is different (`ScriptMaster::ArchiveScriptSums`). Older saves (version 80) still load, unchecked.

@@ -762,6 +762,8 @@ movement on the server game.
 #define BG_CALIBRE_HEAVY  4 // a mounted gun's
     // (added to it in a hit: one of ours who is still alive. He isn't cut open unless he dies)
 #define BG_CALIBRE_SPARED 128
+    // (and: the player's, from a rifle with a scope, and it killed an enemy. The kill cam: cg_xray.cpp)
+#define BG_CALIBRE_XRAY 64
     // and a blast that does damage (the game's own explosions send the client no effect to know
     // them by): whom it hurt (short, ENTITYNUM_NONE: the blast itself), where it went off (3 floats),
     // its radius (float), the damage (short), whether that killed him (byte; 2: one of ours, alive)

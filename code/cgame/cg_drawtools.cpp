@@ -1609,6 +1609,9 @@ static void CG_DrawWarCrime(void)
 void CG_Draw2D(void)
 {
     CG_UpdateCountdown();
+    if (CG_XRay_Draw2D()) {
+        return; // the kill cam: no scope, no crosshair
+    }
     CG_DrawZoomOverlay();
     CG_DrawLagometer();
     CG_HudDrawElements();

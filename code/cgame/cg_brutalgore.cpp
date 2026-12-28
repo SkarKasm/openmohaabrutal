@@ -74,6 +74,7 @@ static cvar_t *cg_goreShotsPerFrame; // wounds carved in one frame; the rest wai
 static cvar_t *cg_goreSkeleton;     // the gore skeleton's bones inside the bodies (0: rods)
 
 static qhandle_t bgFleshShader, bgInsideShader, bgDropShader, bgSoakShader;
+static qhandle_t bgXRayShader, bgXRayBackShader, bgXRayBoneShader; // the kill cam's (cg_xray.cpp)
 static cvar_t   *cg_goreSlowLog;    // slow frames, and what they were spent on, into brutalgore_slow.txt
 static float     bgUnitLoaded;      // the unit the models were made in (a change starts afresh)
 
@@ -345,6 +346,9 @@ void CG_BrutalGore_Init(void)
 
     // misc/brutalgore (zz_brutalgore.pk3)
     bgFleshShader  = cgi.R_RegisterShader("brutalgore/flesh");
+    bgXRayShader     = cgi.R_RegisterShader("brutalgore/xray");
+    bgXRayBackShader = cgi.R_RegisterShader("brutalgore/xrayback");
+    bgXRayBoneShader = cgi.R_RegisterShader("brutalgore/xraybone");
     bgInsideShader = cgi.R_RegisterShader("brutalgore/inside");
     bgDropShader   = cgi.R_RegisterShader("brutalgore/blooddrop");
     bgSoakShader   = cgi.R_RegisterShader("brutalgore/soak");
@@ -353,6 +357,7 @@ void CG_BrutalGore_Init(void)
 
 void CG_BrutalGore_Clear(void)
 {
+    CG_XRay_Stop();
     BG_FreeAll();
     CG_BB_Clear();
 }
@@ -2103,6 +2108,123 @@ qboolean CG_BrutalGore_WarCrimeMark(int entityNum)
     return qtrue;
 }
 
+/*
+=================
+The kill cam (cg_xray.cpp): can he be seen through, his wound when the bullet gets to him, and
+what it hit
+=================
+*/
+qboolean CG_BrutalGore_XRayReady(int entityNum)
+{
+    bgEnt_t *e = BG_Ent(entityNum);
+    int      mi;
+
+    if (!BG_On() || !cg.snap || !e || !e->tiki || BG_IsPlayer(entityNum) || cg.time - e->lastSeen > 500) {
+        return qfalse;
+    }
+    mi = BG_Model(e->tiki, e->ref.hModel, 2);
+    if (mi < 0 || bgModels[mi].gore <= 0) {
+        return qfalse;
+    }
+    e->model    = mi;
+    e->numBones = bgModels[mi].numBones;
+    return BG_Pose(e) && BG_EnsureBody(e) ? qtrue : qfalse;
+}
+
+void CG_BrutalGore_XRayWound(int entityNum, const vec3_t point, const vec3_t dir, int damage, int location, int calibre)
+{
+    bgEnt_t *e = BG_Ent(entityNum);
+    qboolean dead;
+
+    if (!e) {
+        return;
+    }
+    // (the clock stood still since it killed him: he was alive when it hit)
+    dead    = e->dead;
+    e->dead = qfalse;
+    BG_Shot(entityNum, point, dir, damage, location, calibre);
+    e->dead = dead;
+}
+
+void CG_BrutalGore_XRayCaption(int entityNum, const vec3_t hit, const vec3_t dir, int location, char *out, int size)
+{
+    static const struct {
+        const char *organ, *says;
+    } organs[] = {
+        {"brain",     "HEADSHOT"   },
+        {"heart",     "HEART SHOT" },
+        {"liver",     "LIVER SHOT" },
+        {"kidney",    "KIDNEY SHOT"},
+        {"lung",      "LUNG SHOT"  },
+        {"spleen",    "SPLEEN SHOT"},
+        {"stomach",   "GUT SHOT"   },
+        {"intestine", "GUT SHOT"   },
+    };
+    bgEnt_t    *e    = BG_Ent(entityNum);
+    const char *says = "KILL";
+    vec3_t      a, b;
+    int         i, n, mask;
+
+    if (location == HITLOC_HEAD || location == HITLOC_HELMET) {
+        says = "HEADSHOT";
+    } else if (location == HITLOC_NECK) {
+        says = "NECK SHOT";
+    } else if (e && e->body && BG_Pose(e)) {
+        VectorMA(hit, -6, dir, a);
+        VectorMA(hit, 24, dir, b);
+        BG_ToModel(e->origin, e->axis, e->scale, a, a, qfalse);
+        BG_ToModel(e->origin, e->axis, e->scale, b, b, qfalse);
+        mask = Gore_OrgansOnPath(e->body, e->pose, a, b);
+        for (i = 0; mask && i < (int)ARRAY_LEN(organs); i++) {
+            for (n = 1; n <= 30; n++) {
+                const char *nm = Gore_OrganName(n);
+                if (nm && (mask & (1 << (n - 1))) && Q_stristr(nm, organs[i].organ)) {
+                    says = organs[i].says;
+                    mask = 0;
+                    break;
+                }
+            }
+        }
+    }
+    Q_strncpyz(out, says, size);
+}
+
+static void BG_AddCopy(const refEntity_t *body, int parent, qhandle_t shader, int mode);
+
+// him seen through: his skin as dark glass, his bones and organs in it, the hole as far as it goes
+static qboolean BG_XRay(bgEnt_t *e, refEntity_t *model, int parent)
+{
+    const vrGoreDraw_t *d;
+    goreXHit_t          hits[24];
+    vec3_t              from, dir, light;
+    float               len;
+    int                 n = 0, i;
+
+    if (!CG_XRay_Body(e->entityNum, from, dir, &len, light) || !bgXRayShader || !CG_BrutalGore_XRayReady(e->entityNum)) {
+        return qfalse;
+    }
+    BG_ToModel(e->origin, e->axis, e->scale, from, from, qfalse);
+    BG_ToModel(e->origin, e->axis, e->scale, dir, dir, qtrue);
+    BG_ToModel(e->origin, e->axis, e->scale, light, light, qtrue);
+    d = Gore_XRay(e->body, e->pose, from, dir, len / e->scale, light, hits, ARRAY_LEN(hits), &n);
+    if (!d) {
+        return qfalse;
+    }
+    for (i = 0; i < n; i++) {
+        CG_XRay_Struck(hits[i].t * e->scale, hits[i].organ ? qfalse : qtrue);
+    }
+    CG_XRay_BodyDone(len);
+    BG_AddCopy(model, parent, bgXRayBackShader, GORE_DRAW_NONE);
+    model->goreDraw = d;
+    BG_AddCopy(model, parent, bgXRayBoneShader, GORE_DRAW_FLESH);
+    model->goreDraw     = NULL;
+    model->goreMode     = GORE_DRAW_NONE;
+    model->customShader = bgXRayShader;
+    model->customSkin   = 0;
+    model->renderfx &= ~(RF_CUSTOMSHADERPASS | RF_SHADOW | RF_SHADOW_PRECISE);
+    return qtrue;
+}
+
 void CG_BrutalGore_ParseHit(void)
 {
     vec3_t point, dir;
@@ -2130,6 +2252,14 @@ void CG_BrutalGore_ParseHit(void)
         along = VectorNormalize(back);
         if (along > 1 && DotProduct(back, dir) > 0.995f) {
             BG_WarCrime(BG_Ent(entityNum), cg.refdef.vieworg);
+        }
+    }
+    if (calibre & BG_CALIBRE_XRAY) {
+        // his killing shot through a scope: the kill cam, and the wound when its bullet gets there
+        calibre &= ~BG_CALIBRE_XRAY;
+        if (CG_XRay_Begin(entityNum, point, dir, damage, location, calibre)) {
+            CG_Ragdoll_BulletHit(entityNum, point, dir, damage);
+            return;
         }
     }
     if (calibre & BG_CALIBRE_SPARED) {
@@ -2653,6 +2783,10 @@ void CG_BrutalGore_Body(centity_t *cent, refEntity_t *model, int parent)
             e->numBones = bgModels[mi].numBones;
             BG_BodyCaps(e);
         }
+    }
+
+    if (BG_XRay(e, model, parent)) {
+        return;
     }
 
     if (!e->body || !BG_Pose(e)) {

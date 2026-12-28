@@ -1169,7 +1169,7 @@ void CG_Splash(centity_t *cent)
         vectoangles(diff, start);
         start[0] = -90.0;
 
-        dist /= cg.frametime;
+        dist = cg.frametime > 0 ? dist / cg.frametime : 0;    // (time can stand still: the kill cam)
         if (dist < 0) {
             dist = 0;
         } else if (dist > 8192) {

@@ -2158,6 +2158,13 @@ static bool BrutalGore_Spared(Entity *ent)
     return ent->IsSubclassOfActor() && ent->health > 0 && ((Sentient *)ent)->m_Team == TEAM_AMERICAN;
 }
 
+// Brutal gore: the player's round from a rifle with a scope killed an enemy (cg_xray.cpp)
+static bool BrutalGore_XRay(Entity *owner, const Weapon *weap, Entity *ent, float before, int mod)
+{
+    return owner && weap && owner->IsSubclassOfPlayer() && ent->IsSubclassOfActor() && before > 0 && ent->health <= 0
+        && mod != MOD_SHOTGUN && ((Weapon *)weap)->GetZoom() && ((Sentient *)ent)->m_Team != TEAM_AMERICAN;
+}
+
 // Brutal gore: a blast, or someone it hurt (cg_brutalgore.cpp CG_BrutalGore_ParseBlast)
 static void BrutalGore_Blast(int entnum, const Vector& origin, float radius, float damage, int killed)
 {
@@ -2426,6 +2433,7 @@ float BulletAttack(
                             gi.MSG_WriteShort((int)(newdamage < 0 ? 0 : (newdamage > 32767 ? 32767 : newdamage)));
                             gi.MSG_WriteByte(
                                 BrutalGore_Calibre(weap, meansofdeath, damage) | (BrutalGore_Spared(ent) ? BG_CALIBRE_SPARED : 0)
+                                | (BrutalGore_XRay(owner, weap, ent, original_value, meansofdeath) ? BG_CALIBRE_XRAY : 0)
                             );
                             gi.MSG_EndCGM();
                         }

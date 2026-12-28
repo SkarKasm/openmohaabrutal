@@ -95,6 +95,76 @@ def blood_mist(size=128, seed=23):
     return tga(size, size, px)
 
 
+RATE = 22050
+
+
+def wav(samples):
+    # mono, 16 bit, as loud as it goes
+    top = max(abs(x) for x in samples) or 1.0
+    data = b''.join(struct.pack('<h', int(x / top * 30000)) for x in samples)
+    return (b'RIFF' + struct.pack('<I', 36 + len(data)) + b'WAVEfmt ' + struct.pack('<IHHIIHH', 16, 1, 1, RATE, RATE * 2, 2, 16)
+            + b'data' + struct.pack('<I', len(data)) + data)
+
+
+def noise_band(rnd, n, cut):
+    # noise with what is above cut (a function of the time, Hz) taken out, twice over
+    a = b = 0.0
+    out = []
+    for i in range(n):
+        k = 1 - math.exp(-2 * math.pi * cut(i / RATE) / RATE)
+        a += k * (rnd.uniform(-1, 1) - a)
+        b += k * (a - b)
+        out.append(b)
+    return out
+
+
+def xray_fly(secs=2.6, seed=31):
+    # the kill cam's bullet: air tearing past, slowing and falling in pitch, over a low hum
+    rnd = random.Random(seed)
+    n = int(secs * RATE)
+    air = noise_band(rnd, n, lambda t: 500 + 3200 * math.exp(-t * 1.5))
+    out, ph = [], 0.0
+    for i, x in enumerate(air):
+        t = i / RATE
+        ph += 2 * math.pi * (46 + 70 * math.exp(-t * 1.8)) / RATE
+        flutter = 0.75 + 0.25 * math.sin(2 * math.pi * (9 + 16 * math.exp(-t)) * t)
+        env = min(1.0, t / 0.03) * min(1.0, (secs - t) / 0.7)
+        out.append(env * (x * flutter * (0.5 + 2.2 * math.exp(-t * 2.2)) + 0.10 * math.sin(ph)))
+    return wav(out)
+
+
+def xray_hit(secs=1.3, seed=37):
+    # into bone, slowed down: a deep thud and a run of cracks
+    rnd = random.Random(seed)
+    n = int(secs * RATE)
+    out = [0.0] * n
+    ph = 0.0
+    for i in range(n):
+        t = i / RATE
+        ph += 2 * math.pi * (38 + 60 * math.exp(-t * 14)) / RATE
+        out[i] = 0.9 * math.sin(ph) * math.exp(-t * 5)
+    for _ in range(26):
+        at = int(RATE * 0.55 * rnd.random() ** 2.2)
+        f, d, g = rnd.uniform(700, 3400), rnd.uniform(60, 220), rnd.uniform(0.12, 0.6)
+        for i in range(at, min(n, at + RATE // 12)):
+            t = (i - at) / RATE
+            out[i] += g * math.exp(-t * d) * (0.6 * math.sin(2 * math.pi * f * t) + 0.7 * rnd.uniform(-1, 1))
+    return wav(out)
+
+
+def xray_out(secs=1.5, seed=41):
+    # out of the back of him: a wet slap, and it is gone
+    rnd = random.Random(seed)
+    n = int(secs * RATE)
+    slap = noise_band(rnd, n, lambda t: 300 + 2600 * math.exp(-t * 9))
+    out, ph = [], 0.0
+    for i, x in enumerate(slap):
+        t = i / RATE
+        ph += 2 * math.pi * (34 + 50 * math.exp(-t * 10)) / RATE
+        out.append(min(1.0, t / 0.004) * (2.4 * x * math.exp(-t * 4.5) + 0.7 * math.sin(ph) * math.exp(-t * 4)))
+    return wav(out)
+
+
 def main():
     out = sys.argv[1] if len(sys.argv) > 1 else '.'
     os.makedirs(out, exist_ok=True)
@@ -105,6 +175,11 @@ def main():
         z.writestr('textures/brutalgore/blooddrop.tga', blood_drop())
         z.writestr('textures/brutalgore/bloodpool.tga', blood_pool())
         z.writestr('textures/brutalgore/bloodmist.tga', blood_mist())
+        # the sniper kill cam: the blue at a man's edges, and its sounds
+        z.writestr('textures/brutalgore/xray.tga', tga(8, 8, [(56, 133, 242, 255)] * 64))
+        z.writestr('sound/brutalgore/xray_fly.wav', xray_fly())
+        z.writestr('sound/brutalgore/xray_hit.wav', xray_hit())
+        z.writestr('sound/brutalgore/xray_out.wav', xray_out())
         # the prone animations' skeleton (names the stock files only)
         with open(os.path.join(HERE, 'models', 'prone_donor.tik'), 'rb') as f:
             z.writestr('models/brutalgore/prone_donor.tik', f.read())

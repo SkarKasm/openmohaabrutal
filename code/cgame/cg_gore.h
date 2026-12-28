@@ -173,6 +173,17 @@ int         Gore_Chop( int body, int from, int to, float t, float radius );
 // the bone a point of the pose is nearest (the one Gore_Shot / Gore_Slice would take it in through)
 int         Gore_NearBone( int body, const float *pose, const float point[3] );
 
+// All of the bones and organs in him as he is posed (the kill cam's X-ray, cg_xray.cpp), with the hole
+// a round has made so far: in at from, going dir, len of the way gone (the pose's space; 0: not
+// there yet). hits: what it has gone into, and how far along. One at a time: the next call's draw
+// takes the place of the last's.
+typedef struct {
+	float   t;
+	int     organ;          // 0: bone, else Gore_OrganName's
+} goreXHit_t;
+const vrGoreDraw_t *Gore_XRay( int body, const float *pose, const float from[3], const float dir[3], float len,
+							   const float lightDir[3], goreXHit_t *hits, int maxHits, int *numHits );
+
 // which organs a path through the body as posed crosses: bit n-1 for organ n (Gore_OrganName)
 int         Gore_OrgansOnPath( int body, const float *pose, const float from[3], const float to[3] );
 const char *Gore_OrganName( int n );

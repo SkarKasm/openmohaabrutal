@@ -2169,6 +2169,38 @@ void Com_WriteConfig_f( void ) {
 
 /*
 ================
+Com_KillCam
+
+Brutally MoHAA: how fast the game goes while the kill cam is on (cgame cg_xray.cpp), 0 when it isn't.
+The cgame says so every frame; when it has said nothing for a third of a second (a menu, a level
+being loaded, an error) it's off, so the game can't be left standing still.
+================
+*/
+float Com_KillCam( void ) {
+	static cvar_t	*killCam;
+	static int		said;
+	int				now = Sys_Milliseconds();
+
+	if ( !killCam ) {
+		killCam = Cvar_Get( "com_killCam", "0", 0 );
+		killCam->modified = qfalse;
+	}
+	if ( killCam->modified ) {
+		killCam->modified = qfalse;
+		said = now;
+	}
+	if ( killCam->value <= 0 || killCam->value >= 1 ) {
+		return 0;
+	}
+	if ( now - said > 300 || now < said ) {
+		Cvar_Set( "com_killCam", "0" );
+		return 0;
+	}
+	return killCam->value;
+}
+
+/*
+================
 Com_ModifyMsec
 ================
 */
@@ -2211,6 +2243,21 @@ int Com_ModifyMsec( int msec ) {
 
 	if ( msec > clampTime ) {
 		msec = clampTime;
+	}
+
+	// Brutally MoHAA: the kill cam's slow motion. Slower than a millisecond a frame, so what is left
+	// over is kept for the next (a frame of no time at all is one as while paused)
+	if ( !com_dedicated->integer && com_sv_running->integer ) {
+		static float	left;
+		float			slow = Com_KillCam();
+
+		if ( slow > 0 ) {
+			left += msec * slow;
+			msec  = (int)left;
+			left -= msec;
+		} else {
+			left = 0;
+		}
 	}
 
 	return msec;

@@ -840,6 +840,13 @@ void CG_AddBulletTracers()
 {
     int i;
 
+    if (CG_XRay_Active()) {
+        // the kill cam shows the bullet itself
+        bullet_tracer_bullets_count = 0;
+        bullet_tracers_count        = 0;
+        return;
+    }
+
     for (i = 0; i < bullet_tracer_bullets_count; ++i) {
         CG_MakeBulletTracerInternal(
             bullet_tracers[i].i_vBarrel,

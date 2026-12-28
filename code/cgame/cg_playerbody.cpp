@@ -98,7 +98,7 @@ void CG_PlayerBody_Add(centity_t *cent, const refEntity_t *worldModel, qboolean 
         return;
     }
 
-    zoomed            = cg.snap->ps.stats[STAT_INZOOM] ? qtrue : qfalse; // (not drawn, but he can be hit)
+    zoomed            = cg.snap->ps.stats[STAT_INZOOM] || CG_XRay_Active() ? qtrue : qfalse; // (not drawn, but he can be hit)
     body              = *worldModel;
     body.reType       = RT_MODEL;
     body.entityNumber = ENTITYNUM_NONE; // (the view model goes by his number: what he holds hangs on that)
