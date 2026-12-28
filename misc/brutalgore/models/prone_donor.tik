@@ -1,0 +1,20 @@
+TIKI
+// Brutal gore: a skeleton that only carries the game's own prone animations, so the player can
+// be drawn lying prone on every map (the soldiers get them only on the maps that include them).
+// It names the stock files; nothing of theirs is in this pk3.
+setup
+{
+	scale 0.52
+	path models/human/german_wehrmact_soldier
+	skelmodel heerprivate.skd
+}
+
+animations
+{
+$path models/human/animation
+rifle_prone_aim			weapon_rifle/prone/rifle_prone_idle.skc
+rifle_prone_walk_forward	weapon_rifle/prone/rifle_prone_walk.skc
+rifle_prone_walk_back		weapon_rifle/prone/rifle_prone_walk_back.skc
+rifle_prone_walk_left		weapon_rifle/prone/rifle_prone_walk_left.skc
+rifle_prone_walk_right		weapon_rifle/prone/rifle_prone_walk_right.skc
+}

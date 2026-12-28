@@ -105,6 +105,9 @@ def main():
         z.writestr('textures/brutalgore/blooddrop.tga', blood_drop())
         z.writestr('textures/brutalgore/bloodpool.tga', blood_pool())
         z.writestr('textures/brutalgore/bloodmist.tga', blood_mist())
+        # the prone animations' skeleton (names the stock files only)
+        with open(os.path.join(HERE, 'models', 'prone_donor.tik'), 'rb') as f:
+            z.writestr('models/brutalgore/prone_donor.tik', f.read())
         # the neck wound's gurgles (CC0, sounds/SOURCES.txt)
         for name in sorted(os.listdir(os.path.join(HERE, 'sounds'))):
             with open(os.path.join(HERE, 'sounds', name), 'rb') as f:
