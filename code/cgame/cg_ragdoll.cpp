@@ -1575,6 +1575,13 @@ void CG_Ragdoll_OrganTest_f(void)
 }
 
 
+// when he's first heard after going down: once the game's own cry for the shot is over (up to 2 s of it;
+// both at once were two men's voices out of one mouth). Shot through the neck he has none: gurgling at once
+static int RD_FirstSound(int kinds)
+{
+    return (kinds & RD_ORG_NECK) ? 300 + rand() % 500 : 2100 + rand() % 900;
+}
+
 // the server has him down for good of his wound (fgame HR_Pin, "hrdown"): his wounds show for secs
 void CG_Ragdoll_OrganDown(int entityNum, int kinds, float secs)
 {
@@ -1590,7 +1597,7 @@ void CG_Ragdoll_OrganDown(int entityNum, int kinds, float secs)
     o->kinds |= kinds;
     if (!o->downAt) {
         o->downAt    = o->time;
-        o->nextSound = cg.time + 300 + rand() % 500;
+        o->nextSound = cg.time + RD_FirstSound(o->kinds);
     }
     o->until = cg.time + (int)(secs * 1000);
     if (cg_ragdollDebug->integer) {
@@ -1649,7 +1656,7 @@ void CG_Ragdoll_Organ(int entityNum, int kinds)
         if (t > 0) {
             if (!o->downAt) {
                 o->downAt    = o->time;
-                o->nextSound = cg.time + 300 + rand() % 500;
+                o->nextSound = cg.time + RD_FirstSound(o->kinds);
             }
             int until = o->time + (int)(t * 1000);
             o->until  = o->until > until ? o->until : until;
@@ -1773,8 +1780,13 @@ static void RD_OrganSound(int n, rdOrgan_t *o)
         // further apart (misc/brutalgore/sounds, CC0); and no last cry
         float age = (cg.time - o->downAt) / 1000.0f;
         RD_Gurgle(n, age < 3 ? 1.0f : age < 10 ? 0.8f : 0.55f);
-        o->nextSound = cg.time + 900 + rand() % 1300 + (int)(cg.time - o->downAt) / 5;
+        // (never before the last is over: 1.2 s of it, played slower)
+        o->nextSound = cg.time + 1400 + rand() % 1000 + (int)(cg.time - o->downAt) / 5;
         return;
+    } else if (o->until && left < 2.0f && (cg_entities[n].currentState.eFlags & EF_DEAD)) {
+        // the end: a last dying sound, then quiet (still alive to the game, he gets its own dying cry)
+        RD_Voice(n, rdDying, sizeof(rdDying) / sizeof(rdDying[0]), 0.6f);
+        gap = 600000;
     } else if (both) {
         // both lungs: gasping for air, fast and short
         RD_Voice(n, rdGasps, sizeof(rdGasps) / sizeof(rdGasps[0]), 0.8f);
@@ -1788,13 +1800,7 @@ static void RD_OrganSound(int n, rdOrgan_t *o)
         }
         gap = 3000 + rand() % 4000;
     } else {
-        RD_Voice(n, rdDying, sizeof(rdDying) / sizeof(rdDying[0]), 1.0f); // (the heart: one last cry)
-        gap = 600000;
-    }
-    if (o->until && left < 2.0f) {
-        // the end: a last dying sound, then quiet
-        RD_Voice(n, rdDying, sizeof(rdDying) / sizeof(rdDying[0]), 0.6f);
-        gap = 600000;
+        gap = 600000; // (the heart: the game's own dying cry is his last)
     }
     o->nextSound = cg.time + gap;
 }

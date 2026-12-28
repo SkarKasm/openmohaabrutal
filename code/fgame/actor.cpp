@@ -7196,6 +7196,9 @@ void Actor::EventSetSayAnim(Event *ev)
     if (G_HitReact_Mute(this)) {
         return; // Brutally MoHAA: shot through the neck, he can't cry out (g_hitreact.cpp)
     }
+    if (G_HitReact_CriesAlready(this, ev->GetString(1).c_str())) {
+        return;
+    }
 
     name         = ev->GetConstString(1);
     parm.sayfail = true;

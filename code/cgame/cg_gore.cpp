@@ -321,6 +321,7 @@ struct Body {
 	std::vector<unsigned char> frgba;
 	std::vector<int> fidx;
 	std::vector<int> fidxNow;     // those of them drawn in this pose (Gore_Draw)
+	int boneBase = 0;             // the first of fxyz that is his bones'
 	size_t fidxKey[3] = { 0, 0, 0 };   // what fidx was made for: rebuilds, wall indexes, lips
 	vrGoreDraw_t draw;
 	// what draw was worked out for: the same again (the other eye, a body lying still) is reused
@@ -3929,16 +3930,188 @@ const char *Gore_OrganName( int n ) {
 	return n >= 1 && n <= (int)organNames.size() && !organNames[n - 1].empty() ? organNames[n - 1].c_str() : nullptr;
 }
 
+} // extern "C"
+
+/*
+The skin and the flesh round a bullet's way, for Gore_XRay. Everything in metres, as posed.
+
+Where the round goes in the skin is dented after it, where it comes out it bulges before it, then bursts
+outward; both have a hole with raw edges. Between them its way is torn open, widest just behind the round.
+*/
+struct XRaySkin {
+	struct Vert { V3 p, n; };
+	struct Tri { Vert v[3]; };
+	struct Hole { float t; bool out; float reach, k, bulge; };        // where along its way; how far it has got with it
+
+	std::vector<Tri> tris;                  // all of the skin that can be torn
+	std::vector<int> from;                  // and which surface and triangle (or piece) each is
+	std::vector<Hole> holes;
+	std::vector<std::pair<float, float>> ways;      // through him: in and out
+	Body::Bore bore;
+	float r0 = 0.016f, r1 = 0.030f;
+
+	static float Noise( float a, float b, unsigned seed ) {        // smooth, -1 to 1
+		const float s = ( seed & 255 ) * 0.37f;
+		return 0.5f * sinf( a * 3.1f + s ) * cosf( b * 2.3f - s ) + 0.3f * sinf( a * 7.3f - b * 5.1f + s * 2 ) + 0.2f * sinf( b * 13.7f + a * 11.9f );
+	}
+	static float Ease( float past, float over ) {
+		const float k = std::max( 0.0f, std::min( 1.0f, past / over ) );
+		return 1.0f - ( 1.0f - k ) * ( 1.0f - k );
+	}
+	void Find( const Body::Bore &way, bool graze, float grazeIn, float grazeOut ) {
+		bore = way;
+		std::vector<std::pair<float, bool>> x;       // where the round's line crosses the skin, and if that's out of him
+		for ( const Tri &q : tris ) {
+			const V3 e1 = q.v[1].p - q.v[0].p, e2 = q.v[2].p - q.v[0].p, w = way.a - q.v[0].p, h = gore::cross( way.d, e2 );
+			const float det = gore::dot( e1, h );
+			if ( fabsf( det ) < 1e-12f ) {
+				continue;
+			}
+			const float u = gore::dot( w, h ) / det;
+			const V3 g = gore::cross( w, e1 );
+			const float v = gore::dot( way.d, g ) / det, along = gore::dot( e2, g ) / det;
+			if ( u >= 0 && v >= 0 && u + v <= 1 && along > 0 ) {
+				x.push_back( { along, gore::dot( q.v[0].n + q.v[1].n + q.v[2].n, way.d ) > 0 } );
+			}
+		}
+		std::sort( x.begin(), x.end() );
+		int deep = 0;
+		float in = 0, last = -1;
+		for ( const auto &c : x ) {
+			if ( !c.second ) {
+				if ( !deep++ ) {
+					in = c.first;
+				}
+			} else if ( deep > 0 ) {
+				last = c.first;
+				if ( !--deep ) {
+					ways.push_back( { in, last } );
+				}
+			}
+		}
+		if ( deep > 0 && last > in ) {
+			ways.push_back( { in, last } );
+		}
+		// (out of a fold of his coat and into the next: one way)
+		for ( size_t i = 1; i < ways.size(); ) {
+			if ( ways[i].first - ways[i - 1].second < 0.015f ) {
+				ways[i - 1].second = std::max( ways[i - 1].second, ways[i].second );
+				ways.erase( ways.begin() + i );
+			} else {
+				i++;
+			}
+		}
+		ways.erase( std::remove_if( ways.begin(), ways.end(), []( const std::pair<float, float> &w ) { return w.second - w.first < 0.012f; } ), ways.end() );
+		if ( ways.empty() && graze ) {
+			ways.push_back( { grazeIn, grazeOut } );
+			r0 = r1 = 0.034f;
+		}
+		for ( const auto &w : ways ) {
+			const float thick = w.second - w.first;
+			holes.push_back( { w.first, false, 0.055f, Ease( way.len - w.first, 0.05f ), 0 } );
+			holes.push_back( { w.second, true, 0.055f + std::min( 0.035f, thick * 0.2f ), Ease( way.len - w.second, 0.22f ), Ease( way.len - w.second + 0.05f, 0.05f ) } );
+		}
+	}
+	V3 On( float t ) const { return bore.a + bore.d * t; }
+	// how wide the hole is there: a little where it went in, more where it leaves, not more than the limb has room for
+	float Wide( float s ) const {
+		for ( const auto &w : ways ) {
+			if ( s < w.second + 0.06f ) {
+				const float thick = w.second - w.first, k = std::max( 0.0f, std::min( 1.0f, ( s - w.first ) / std::max( thick, 0.01f ) ) );
+				return r0 + ( std::max( r0, std::min( r1, 0.010f + 0.20f * thick ) ) - r0 ) * k;
+			}
+		}
+		return r0;
+	}
+	bool Near( const Tri &q ) const {
+		const V3 mid = ( q.v[0].p + q.v[1].p + q.v[2].p ) * ( 1.0f / 3 );
+		float rad = 0;
+		for ( const Vert &v : q.v ) {
+			rad = std::max( rad, gore::len( v.p - mid ) );
+		}
+		for ( const Hole &h : holes ) {
+			if ( ( h.k > 0 || h.bulge > 0 ) && gore::len( mid - On( h.t ) ) < rad + h.reach + 0.03f ) {
+				return true;
+			}
+		}
+		// (along its side as well: a round that goes in flat tears a furrow)
+		const float s = std::max( 0.0f, std::min( bore.len, gore::dot( mid - bore.a, bore.d ) ) );
+		return bore.len > 0 && gore::len( mid - On( s ) ) < rad + 1.3f * Wide( s ) + 0.004f;
+	}
+	// (the skin of what it went into or came out of, not of the other leg close by it)
+	float His( const Hole &h, V3 n ) const {
+		const float k = std::max( 0.0f, std::min( 1.0f, ( gore::dot( n, bore.d ) * ( h.out ? 1.0f : -1.0f ) + 0.45f ) / 0.45f ) );
+		return k * k * ( 3 - 2 * k );
+	}
+	V3 Moved( V3 p, V3 n ) const {
+		V3 to = p;
+		for ( const Hole &h : holes ) {
+			if ( h.k <= 0 && h.bulge <= 0 ) {
+				continue;
+			}
+			const V3 d = p - On( h.t ), off = d - bore.d * gore::dot( d, bore.d );
+			const float f = 1.0f - gore::len( d ) / ( h.reach + 0.03f ), far = gore::len( off );
+			if ( f <= 0 ) {
+				continue;
+			}
+			const float g = f * f * ( 3 - 2 * f ) * His( h, n );
+			if ( h.out ) {
+				const float a = 0.75f + 0.55f * Noise( off.x * 60, ( off.y + off.z ) * 60, bore.seed );
+				to = to + bore.d * ( ( 0.014f * h.bulge + 0.034f * h.k * a ) * g );
+				if ( far > 1e-4f ) {
+					to = to + off * ( 0.016f * h.k * a * g / far );
+				}
+			} else {
+				to = to + bore.d * ( 0.017f * h.k * g );
+			}
+		}
+		return to;
+	}
+	// how long an edge may be there
+	float Fine( V3 p ) const {
+		const float s = std::max( 0.0f, std::min( bore.len, gore::dot( p - bore.a, bore.d ) ) ), off = gore::len( p - On( s ) );
+		return 0.010f + 0.35f * std::max( 0.0f, off - Wide( s ) - 0.022f );
+	}
+	V3 Facing( const Vert &v ) const {
+		bool moved = false;
+		for ( const Hole &h : holes ) {
+			moved |= ( h.k > 0 || h.bulge > 0 ) && gore::len( v.p - On( h.t ) ) < h.reach + 0.032f;
+		}
+		if ( !moved ) {
+			return v.n;
+		}
+		const V3 up = fabsf( v.n.z ) < 0.8f ? V3 { 0, 0, 1 } : V3 { 1, 0, 0 }, a = gore::norm( gore::cross( up, v.n ) ), b = gore::cross( v.n, a );
+		const float e = 0.002f;
+		const V3 at = Moved( v.p, v.n );
+		return gore::norm( gore::cross( Moved( v.p + a * e, v.n ) - at, Moved( v.p + b * e, v.n ) - at ) );
+	}
+	// how raw it is there: over 0 bare flesh
+	float Raw( V3 p, V3 n ) const {
+		const float s = gore::dot( p - bore.a, bore.d ), off = gore::len( p - On( s ) );
+		float raw = -1;
+		for ( const Hole &h : holes ) {
+			if ( h.k > 0 && fabsf( s - h.t ) < 0.07f && His( h, n ) > 0.4f ) {
+				const float edge = Wide( h.t ) + ( h.out ? 0.026f : 0.011f ) * h.k;
+				raw = std::max( raw, ( edge - off ) / 0.02f + 0.55f * Noise( p.x * 95, ( p.y - p.z ) * 95, bore.seed + ( h.out ? 9 : 4 ) ) );
+			}
+		}
+		return raw;
+	}
+};
+
+extern "C" {
 const vrGoreDraw_t *Gore_XRay( int body, const float *pose, const float from[3], const float dir[3], float len,
-							   const float lightDir[3], goreXHit_t *hits, int maxHits, int *numHits ) {
+							   const float lightDir[3], const float eye[3], goreXHit_t *hits, int maxHits, int *numHits,
+							   const vrGoreDraw_t **glass ) {
 	static std::vector<Model::BoneVert> at;
 	static std::vector<float> xyz, nrm;
 	static std::vector<unsigned char> rgba;
 	static std::vector<int> idx;
-	static vrGoreDraw_t dr;
+	static vrGoreDraw_t dr, drGlass;
 	Body *b = GetBody( body );
 	Model *m = b ? GetModel( b->model ) : nullptr;
 	*numHits = 0;
+	*glass = nullptr;
 	if ( !m || !pose || m->boneT.empty() ) {
 		return nullptr;
 	}
@@ -4230,11 +4403,250 @@ const vrGoreDraw_t *Gore_XRay( int body, const float *pose, const float from[3],
 	if ( idx.empty() ) {
 		return nullptr;
 	}
-	memset( &dr, 0, sizeof( dr ) );
-	dr.numSurfaces = (int)m->surfs.size();
-	for ( int s = 0; s < dr.numSurfaces; s++ ) {
-		dr.surf[s].numKeep = -1;        // (his skin: whole)
+
+	// his skin, with the holes it has already; of that, what this round moves is taken out and drawn by itself
+	static std::vector<std::vector<int>> keep, pieces;
+	static std::vector<float> gxyz, gnrm;
+	static std::vector<int> gidx;
+	const int numSurfs = std::min( (int)m->surfs.size(), VRG_MAX_SURFS );
+	static const float white[3] = { 255, 255, 255 }, none[3] = { 0, 0, 0 }, above[3] = { 0, 0, 1 };
+	const vrGoreDraw_t *was = Gore_Draw( body, pose, white, none, above );      // (what he has had already, as he is posed now)
+	const bool worked = was && b->keep.size() == m->surfs.size() && b->subV.size() == m->surfs.size() && b->subI.size() == m->surfs.size();
+	std::vector<Xf> bones( m->numBones );
+	for ( int i = 0; i < m->numBones; i++ ) {
+		bones[i] = PoseBone( pose, i );
 	}
+	XRaySkin skin;
+	keep.assign( numSurfs, {} );
+	pieces.assign( numSurfs, {} );
+	gxyz.clear();
+	gnrm.clear();
+	gidx.clear();
+	std::vector<XRaySkin::Vert> posed;
+	for ( int s = 0; s < numSurfs; s++ ) {
+		const Surf &sf = m->surfs[s];
+		std::vector<int> all;
+		if ( !worked ) {
+			all.resize( sf.numTris );
+			for ( int t = 0; t < sf.numTris; t++ ) {
+				all[t] = t;
+			}
+		}
+		const std::vector<int> &left = worked ? b->keep[s] : all;
+		if ( sf.gear || hole.len <= 0 || (int)sf.wFirst.size() <= sf.numVerts ) {
+			keep[s] = left;
+			if ( worked ) {
+				pieces[s] = b->subI[s];
+			}
+			continue;
+		}
+		posed.resize( sf.numVerts );
+		for ( int v = 0; v < sf.numVerts; v++ ) {
+			V3 p { 0, 0, 0 }, n { 0, 0, 0 };
+			for ( int k = sf.wFirst[v]; k < sf.wFirst[v + 1]; k++ ) {
+				const Surf::Wt &w = sf.wts[k];
+				p = p + Point( bones[w.bone], w.off ) * w.w;
+				n = n + Dir( delta[w.bone], sf.nrm[v] ) * w.w;
+			}
+			posed[v] = { p * METRES, gore::norm( n ) };
+		}
+		for ( int t : left ) {
+			skin.tris.push_back( { { posed[sf.tri[t * 3]], posed[sf.tri[t * 3 + 1]], posed[sf.tri[t * 3 + 2]] } } );
+			skin.from.insert( skin.from.end(), { s, t } );
+		}
+		for ( size_t i = 0; worked && i + 2 < b->subI[s].size(); i += 3 ) {
+			XRaySkin::Tri q;
+			for ( int k = 0; k < 3; k++ ) {
+				const float *sv = &b->subV[s][b->subI[s][i + k] * VRG_SUBVERT_FLOATS];
+				const int *c = &sf.tri[(int)sv[0] * 3];
+				q.v[k].p = posed[c[0]].p * sv[1] + posed[c[1]].p * sv[2] + posed[c[2]].p * sv[3];
+				q.v[k].n = gore::norm( posed[c[0]].n * sv[1] + posed[c[1]].n * sv[2] + posed[c[2]].n * sv[3] );
+			}
+			skin.tris.push_back( q );
+			skin.from.insert( skin.from.end(), { s, -1 - (int)i } );
+		}
+	}
+	if ( hole.len > 0 ) {
+		const V3 seen = ToV3( eye ) * METRES;
+		skin.Find( hole, clipped, clipIn, clipOut );
+		Body::Bore tube = hole;
+		if ( !skin.ways.empty() ) {     // (its hole widens from where it goes in to where it comes out of the last of him)
+			const float at0 = std::max( 0.0f, skin.ways[0].first - 0.03f );
+			tube.a   = hole.a + hole.d * at0;
+			tube.len = std::max( 0.0f, hole.len - at0 );
+			tube.r0  = skin.r0;
+			tube.r1  = skin.Wide( skin.ways.back().second );
+			tube.over = std::max( 0.02f, skin.ways.back().second - at0 );
+			tube.seed = hole.seed + 11;
+		}
+		BoreCut torn( tube );
+		static const float raw[3] = { 0.62f, 0.060f, 0.045f }, dark[3] = { 0.30f, 0.020f, 0.016f };
+		const auto Meat = [&]( V3 p, V3 n, float deep ) {
+			Model::BoneVert v {};
+			v.p = p;
+			v.n = n;
+			v.organ = 1;        // (wet)
+			for ( int c = 0; c < 3; c++ ) {
+				v.rgb[c] = raw[c] + ( dark[c] - raw[c] ) * std::max( 0.0f, std::min( 1.0f, deep ) );
+			}
+			idx.push_back( (int)( xyz.size() / 3 ) );
+			put( v );
+		};
+		std::vector<XRaySkin::Tri> todo;
+		BoreCut::Poly bits;
+		for ( size_t i = 0; i < skin.tris.size(); i++ ) {
+			const int s = skin.from[i * 2], t = skin.from[i * 2 + 1];
+			if ( !skin.Near( skin.tris[i] ) ) {
+				if ( t >= 0 ) {
+					keep[s].push_back( t );
+				} else {
+					const int *c = &b->subI[s][-1 - t];
+					pieces[s].insert( pieces[s].end(), { c[0], c[1], c[2] } );
+				}
+				continue;
+			}
+			// fine enough to bend, finest at the hole: an edge too long for where it is is halved, on both sides of it alike
+			todo.assign( 1, skin.tris[i] );
+			for ( int most = 4000; !todo.empty(); ) {
+				const XRaySkin::Tri q = todo.back();
+				todo.pop_back();
+				int e = 0;
+				float longest = 0;
+				for ( int k = 0; k < 3; k++ ) {
+					const V3 &x = q.v[k].p, &y = q.v[( k + 1 ) % 3].p;
+					const float l = gore::len( x - y ) / skin.Fine( ( x + y ) * 0.5f );
+					if ( l > longest ) {
+						longest = l;
+						e = k;
+					}
+				}
+				if ( longest > 1.0f && most-- > 0 ) {
+					const XRaySkin::Vert &x = q.v[e], &y = q.v[( e + 1 ) % 3], &z = q.v[( e + 2 ) % 3];
+					const XRaySkin::Vert h { ( x.p + y.p ) * 0.5f, gore::norm( x.n + y.n ) };
+					todo.push_back( { { x, h, z } } );
+					todo.push_back( { { h, y, z } } );
+					continue;
+				}
+				Model::BoneVert c[3] {};
+				for ( int k = 0; k < 3; k++ ) {
+					c[k].p = q.v[k].p;
+					c[k].n = q.v[k].n;
+				}
+				bits.clear();
+				const V3 mid = ( c[0].p + c[1].p + c[2].p ) * ( 1.0f / 3 );
+				if ( tube.len <= 0 || torn.Along( mid ) > tube.len + 0.02f || !torn.Cut( c, bits ) ) {
+					bits.assign( c, c + 3 );
+				}
+				for ( size_t j = 0; j + 2 < bits.size(); j += 3 ) {
+					V3 p[3], n[3];
+					for ( int k = 0; k < 3; k++ ) {
+						p[k] = skin.Moved( bits[j + k].p, bits[j + k].n );
+						n[k] = skin.Facing( { bits[j + k].p, bits[j + k].n } );
+						gidx.push_back( (int)( gxyz.size() / 3 ) );
+						const V3 u = p[k] * ( 1.0f / METRES );
+						gxyz.insert( gxyz.end(), { u.x, u.y, u.z } );
+						gnrm.insert( gnrm.end(), { n[k].x, n[k].y, n[k].z } );
+					}
+					// torn bare round the hole
+					if ( skin.Raw( ( bits[j].p + bits[j + 1].p + bits[j + 2].p ) * ( 1.0f / 3 ), gore::norm( bits[j].n + bits[j + 1].n + bits[j + 2].n ) ) > 0 ) {
+						for ( int k = 0; k < 3; k++ ) {
+							Meat( p[k] - n[k] * 0.002f, n[k], 0.5f + 0.7f * XRaySkin::Noise( bits[j + k].p.x * 120, bits[j + k].p.z * 120, hole.seed ) );
+						}
+					}
+				}
+			}
+		}
+		// the edge of the hole is as thick as his skin and what is under it
+		for ( const BoreCut::Rim &r : torn.rims ) {
+			const V3 a = skin.Moved( r.a.p, r.a.n ), c = skin.Moved( r.b.p, r.b.n ), an = skin.Facing( { r.a.p, r.a.n } ), cn = skin.Facing( { r.b.p, r.b.n } );
+			const V3 a2 = a - an * 0.014f, c2 = c - cn * 0.014f, mid = ( a + c ) * 0.5f;
+			const V3 in = gore::norm( skin.On( gore::dot( mid - hole.a, hole.d ) ) - mid );
+			Meat( a, in, 0 ), Meat( c, in, 0 ), Meat( c2, in, 1 );
+			Meat( a, in, 0 ), Meat( c2, in, 1 ), Meat( a2, in, 1 );
+		}
+		// and its way through the flesh: torn wide behind the round, then fallen in again some. Only the far side of it
+		// is drawn, in strands, to see the round and what it breaks
+		const V3 up = fabsf( hole.d.z ) < 0.8f ? V3 { 0, 0, 1 } : V3 { 1, 0, 0 }, u = gore::norm( gore::cross( up, hole.d ) ), w = gore::cross( hole.d, u );
+		for ( const auto &way : skin.ways ) {
+			const float end = std::min( way.second, hole.len ), thick = way.second - way.first;
+			const int rings = (int)( ( end - way.first ) / 0.007f ), sides = 22;
+			if ( rings < 1 || skin.r0 > 0.03f ) {       // (a graze has none)
+				continue;
+			}
+			const auto At = [&]( int i, int k ) {
+				const float s = way.first + ( end - way.first ) * i / rings, a = ( k % sides ) * 6.2831853f / sides, past = hole.len - s;
+				const float ends = std::min( 1.0f, std::min( s - way.first, way.second - s ) / 0.03f + 0.35f );
+				const float open = past < 0.05f ? past / 0.05f : exp( -( past - 0.05f ) / 0.16f );
+				const float r = ( skin.Wide( s ) * 0.95f + std::min( 0.030f, thick * 0.14f ) * open * ends ) * ( 1.0f + 0.22f * XRaySkin::Noise( cosf( a ) * 2.2f + s * 30, sinf( a ) * 2.2f + s * 41, hole.seed ) );
+				return hole.a + hole.d * s + ( u * cosf( a ) + w * sinf( a ) ) * r;
+			};
+			for ( int i = 0; i < rings; i++ ) {
+				for ( int k = 0; k < sides; k++ ) {
+					const float s = way.first + ( end - way.first ) * ( i + 0.5f ) / rings, a = ( k + 0.5f ) * 6.2831853f / sides;
+					const V3 in = ( u * cosf( a ) + w * sinf( a ) ) * -1.0f;
+					const float gap = XRaySkin::Noise( s * 26, cosf( a ) * 3.4f + sinf( a ) * 2.1f, hole.seed + 77 );
+					if ( gore::dot( in, seen - hole.a - hole.d * s ) < 0 || gap > 0.22f ) {
+						continue;
+					}
+					const V3 q[4] = { At( i, k ), At( i + 1, k ), At( i + 1, k + 1 ), At( i, k + 1 ) };
+					const float deep = 0.45f + 0.9f * XRaySkin::Noise( s * 90, a * 4, hole.seed + 5 );
+					for ( int c : { 0, 1, 2, 0, 2, 3 } ) {
+						Meat( q[c], in, deep );
+					}
+				}
+			}
+		}
+	}
+	// what earlier rounds and blasts have laid bare
+	if ( worked && b->fleshIndexes > 0 && b->boneBase > 0 ) {
+		const int base = (int)( xyz.size() / 3 ), num = b->boneBase;
+		for ( int i = 0; i < num; i++ ) {
+			const V3 n = ToV3( &b->fnrm[i * 3] );
+			const float lit = 0.45f + 0.75f * std::max( 0.0f, gore::dot( n, L ) );
+			xyz.insert( xyz.end(), { b->fxyz[i * 3], b->fxyz[i * 3 + 1], b->fxyz[i * 3 + 2] } );
+			nrm.insert( nrm.end(), { n.x, n.y, n.z } );
+			for ( int c = 0; c < 3; c++ ) {
+				rgba.push_back( (unsigned char)std::min( 255.0f, b->frgba[i * 4 + c] * 1.6f * lit ) );
+			}
+			rgba.push_back( 255 );
+		}
+		// (but not the bed of flesh close under whole skin round them: seen through that it was a red slab)
+		const Body::View &vw = b->view[b->detail];
+		const auto Bed = [&]( int v ) {
+			return v < (int)vw.fv.size() && b->flesh.depthCm[vw.fv[v]] <= 1;
+		};
+		for ( size_t i = 0; i + 2 < b->fidxNow.size(); i += 3 ) {
+			if ( Bed( b->fidxNow[i] ) && Bed( b->fidxNow[i + 1] ) && Bed( b->fidxNow[i + 2] ) ) {
+				continue;
+			}
+			if ( b->fidxNow[i] < num && b->fidxNow[i + 1] < num && b->fidxNow[i + 2] < num ) {
+				idx.insert( idx.end(), { base + b->fidxNow[i], base + b->fidxNow[i + 1], base + b->fidxNow[i + 2] } );
+			}
+		}
+	}
+	memset( &dr, 0, sizeof( dr ) );
+	dr.numSurfaces = numSurfs;
+	for ( int s = 0; s < numSurfs; s++ ) {
+		vrGoreSurf_t &o = dr.surf[s];
+		o.numVerts     = m->surfs[s].numVerts;
+		o.numTriangles = m->surfs[s].numTris;
+		o.numKeep      = (int)keep[s].size();        // (never "untouched": a copy with a shader of its own leaves those out)
+		o.keep         = keep[s].data();
+		if ( !pieces[s].empty() ) {
+			o.numSub      = (int)( pieces[s].size() / 3 );
+			o.numSubVerts = (int)( b->subV[s].size() / VRG_SUBVERT_FLOATS );
+			o.subVerts    = b->subV[s].data();
+			o.subIndexes  = pieces[s].data();
+		}
+	}
+	memset( &drGlass, 0, sizeof( drGlass ) );
+	drGlass.numSurfaces     = numSurfs;
+	drGlass.numFleshVerts   = (int)( gxyz.size() / 3 );
+	drGlass.numFleshIndexes = (int)gidx.size();
+	drGlass.fleshXyz        = gxyz.data();
+	drGlass.fleshNormal     = gnrm.data();
+	drGlass.fleshIndexes    = gidx.data();
+	*glass = &drGlass;
 	dr.numFleshVerts   = (int)( xyz.size() / 3 );
 	dr.numFleshIndexes = (int)idx.size();
 	dr.fleshXyz        = xyz.data();
@@ -5684,6 +6096,7 @@ const vrGoreDraw_t *Gore_Draw( int body, const float *pose, const float ambient[
 	}
 	// his bones
 	const int boneBase = (int)( b->fxyz.size() / 3 );
+	b->boneBase = boneBase;
 	const bool spilt = b->spill[0].r > 0 || b->spill[1].r > 0;
 	if ( !vw.bt.empty() ) {
 		const V3 L = gore::norm( ToV3( lightDir ) );
