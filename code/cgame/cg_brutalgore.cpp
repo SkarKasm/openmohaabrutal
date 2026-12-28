@@ -2957,6 +2957,47 @@ CG_BrutalGore_Test_f
 they meet first, as if the server had sent them.
 =================
 */
+// "staggertest <entity> [chest|gut|leg|arm|none]" (cg_ragdollDebug only): as if the player had just
+// shot a living soldier there with a pistol: the server stuns him (fgame "hrstuntest"), the round's
+// path goes through him as a real one's would (BG_Path), so his ragdoll staggers from that wound
+void CG_Ragdoll_StaggerTest_f(void)
+{
+    int         n    = cgi.Argc() > 1 ? atoi(cgi.Argv(1)) : 0;
+    const char *part = cgi.Argc() > 2 ? cgi.Argv(2) : "chest";
+    centity_t  *c;
+    vec3_t      at, dir, far, side;
+
+    if (n <= 0 || n >= MAX_GENTITIES || !(c = &cg_entities[n])->currentValid) {
+        cgi.Printf("staggertest <entity> [chest|gut|leg|arm|none]\n");
+        return;
+    }
+    cgi.SendClientCommand(va("hrstuntest %d", n));
+    if (!Q_stricmp(part, "none")) {
+        return;
+    }
+    VectorCopy(c->lerpOrigin, at);
+    VectorSubtract(at, cg.refdef.vieworg, dir);
+    dir[2] = 0;
+    VectorNormalize(dir);
+    VectorSet(side, -dir[1], dir[0], 0);
+    if (!Q_stricmp(part, "gut")) {
+        at[2] += 36;
+    } else if (!Q_stricmp(part, "leg")) {
+        at[2] += 16;
+        VectorMA(at, 5, side, at);
+    } else if (!Q_stricmp(part, "arm")) {
+        at[2] += 46;
+        VectorMA(at, 9, side, at);
+    } else {
+        at[2] += 48;
+        VectorMA(at, -3, side, at);
+    }
+    VectorSubtract(at, cg.refdef.vieworg, dir);
+    VectorNormalize(dir);
+    VectorMA(at, 60, dir, far);
+    BG_Path(cg.refdef.vieworg, far, 30, BG_CALIBRE_PISTOL);
+}
+
 void CG_BrutalGore_Test_f(void)
 {
     vec3_t  start, end, dir;

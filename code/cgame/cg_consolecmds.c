@@ -542,6 +542,7 @@ static consoleCommand_t commands[] = {
     // Brutal gore
     {"goretest",               &CG_BrutalGore_Test_f       },
     {"handtest",               &CG_Ragdoll_HandTest_f      },
+    {"staggertest",            &CG_Ragdoll_StaggerTest_f   },
     {"prone",                  &CG_Prone_f                 },
     {"rd_deathanims",          &CG_Ragdoll_DumpDeathAnims_f},
     {"organtest",              &CG_Ragdoll_OrganTest_f     },
