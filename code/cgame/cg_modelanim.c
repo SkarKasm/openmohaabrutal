@@ -1403,7 +1403,8 @@ void CG_ModelAnim(centity_t *cent, qboolean bDoShaderTime)
             refEntity_t worldModel = model;
             // first person view
 
-            if (!(cg.predicted_player_state.pm_flags & PMF_CAMERA_VIEW)
+            // Brutally MoHAA: (and not while the kill cam has the view: these put it back at his eyes)
+            if (!(cg.predicted_player_state.pm_flags & PMF_CAMERA_VIEW) && !CG_XRay_Active()
                 && (cg.snap->ps.stats[STAT_HEALTH] <= 0 || cg_animationviewmodel->integer)) {
                 // use world position for this case
                 CG_OffsetFirstPersonView(&model, qtrue);
@@ -1504,7 +1505,7 @@ void CG_ModelAnim(centity_t *cent, qboolean bDoShaderTime)
                 model.renderfx |= RF_DEPTHHACK;
             }
 
-            if (!(cg.predicted_player_state.pm_flags & PMF_CAMERA_VIEW)) {
+            if (!(cg.predicted_player_state.pm_flags & PMF_CAMERA_VIEW) && !CG_XRay_Active()) {
                 if (cg.snap->ps.stats[STAT_HEALTH] > 0 && !cg_animationviewmodel->integer) {
                     CG_OffsetFirstPersonView(&model, qfalse);
                 }
