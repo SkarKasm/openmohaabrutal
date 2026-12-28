@@ -1749,7 +1749,7 @@ static void RD_Gurgle(int num, float volume)
     if (!on->integer || !RD_Mouth(num, at, fwd)) {
         return;
     }
-    h = cgi.S_RegisterSound(va("sound/brutalgore/neck_gurgle%d.wav", 1 + rand() % 4), qfalse);
+    h = cgi.S_RegisterSound(va("sound/brutalgore/neck_gurgle%d.wav", 1 + rand() % 2), qfalse);
     if (h) {
         cgi.S_StartSound(at, num, CHAN_VOICE, h, volume, 160, 0.9f + random() * 0.15f, 1400, qfalse);
     }
@@ -2112,9 +2112,11 @@ static struct {
     int model;   // whose (a number is used again for another man)
 } rdPose[MAX_GENTITIES];
 
+static int rdBorrowTried;
 static void RD_ClearPoses(void)
 {
     memset(rdPose, 0, sizeof(rdPose));
+    rdBorrowTried = 0;
 }
 
 void CG_Ragdoll_SetPose(int entityNum, int pose)
@@ -2389,6 +2391,47 @@ static void RD_PoseOverride(centity_t *cent, refEntity_t *model, int num)
         mirrorOn    = cgi.Cvar_Get("cg_handMirror", "1", CVAR_ARCHIVE);
         surrenderOn = cgi.Cvar_Get("cg_surrenderPose", "1", CVAR_ARCHIVE);
     }
+    if (cg.snap && num == cg.snap->ps.clientNum) {
+        // the player himself (his world model: third person, and what hangs on his tags), lying
+        // prone: the soldiers' prone animations on his bones, as his first-person body has them
+        if (cg.predicted_player_state.stats[STAT_BRUTAL] & STAT_BRUTAL_PRONE) {
+            const float *v   = cg.predicted_player_state.velocity;
+            float        yaw = DEG2RAD(cg.predicted_player_state.viewangles[YAW]);
+            float        fwd = v[0] * cosf(yaw) + v[1] * sinf(yaw), lft = -v[0] * sinf(yaw) + v[1] * cosf(yaw);
+            const char  *a   = "rifle_prone_aim";
+            float        sc  = model->tiki->load_scale * (model->scale > 0 ? model->scale : 1.0f);
+            if (fabs(fwd) > 8 || fabs(lft) > 8) {
+                a = fabs(fwd) >= fabs(lft) ? (fwd > 0 ? "rifle_prone_walk_forward" : "rifle_prone_walk_back")
+                                           : (lft > 0 ? "rifle_prone_walk_left" : "rifle_prone_walk_right");
+            }
+            cgi.TIKI_SetRagdollPose(model->tiki, num, model->scale, NULL, 0);
+            cgi.ForceUpdatePose(model);
+            n = cgi.TIKI_GetSkeleton(model->tiki, num, model->scale, RD_MAX_BONES, rdPoseParents, rdPoseNames, RD_NAME_LEN, rdPoseAnim);
+            if (n > 0 && sc > 0.0001f) {
+                // (to the skeleton's own space, as Gore_GetPose gives bones, and back)
+                for (int i = 0; i < n; i++) {
+                    for (int k = 0; k < 3; k++) {
+                        rdPoseAnim[i * 12 + 9 + k] = rdPoseAnim[i * 12 + 9 + k] / sc - model->tiki->load_origin[k];
+                    }
+                }
+                if (CG_Ragdoll_BorrowPose(model->tiki, rdPoseAnim, n, a, cg.time * 0.001f)) {
+                    for (int i = 0; i < n; i++) {
+                        for (int k = 0; k < 3; k++) {
+                            rdPoseAnim[i * 12 + 9 + k] = (rdPoseAnim[i * 12 + 9 + k] + model->tiki->load_origin[k]) * sc;
+                        }
+                    }
+                    cgi.TIKI_SetRagdollPose(model->tiki, num, model->scale, rdPoseAnim, n);
+                    rdPose[num].set = 1;
+                    return;
+                }
+            }
+        }
+        if (rdPose[num].set) {
+            cgi.TIKI_SetRagdollPose(model->tiki, num, model->scale, NULL, 0);
+            rdPose[num].set = 0;
+        }
+        return;
+    }
     if (pose && !rdPose[num].model) {
         rdPose[num].model = cent->currentState.modelindex;
     }
@@ -2443,7 +2486,7 @@ them) in the soldier's prone animation: its turns, his own bone lengths. 0 if it
 int CG_Ragdoll_BorrowPose(dtiki_t *tiki, float *raw, int n, const char *anim, float secs)
 {
     static dtiki_t *donor;
-    static int      tried;
+    int            &tried = rdBorrowTried;
     static float    dBones[RD_MAX_BONES * 12], mine[RD_MAX_BONES * 12], out[RD_MAX_BONES * 12];
     static int      dParents[RD_MAX_BONES], myParents[RD_MAX_BONES];
     static char     dNames[RD_MAX_BONES * RD_NAME_LEN], myNames[RD_MAX_BONES * RD_NAME_LEN];
@@ -2454,9 +2497,17 @@ int CG_Ragdoll_BorrowPose(dtiki_t *tiki, float *raw, int n, const char *anim, fl
     float           len, s, ds;
 
     if (!tried) {
-        qhandle_t h = cgi.R_RegisterModel("models/human/german_wehrmact_soldier.tik");
+        // ours first: the prone animations on every map (zz_brutalgore.pk3); then a soldier's
+        qhandle_t h = cgi.R_RegisterModel("models/brutalgore/prone_donor.tik");
         donor       = h ? cgi.R_Model_GetHandle(h) : NULL;
-        tried       = 1;
+        if (!donor || cgi.Anim_NumForName(donor, "rifle_prone_aim") < 0) {
+            h     = cgi.R_RegisterModel("models/human/german_wehrmact_soldier.tik");
+            donor = h ? cgi.R_Model_GetHandle(h) : NULL;
+        }
+        tried = 1;
+        if (cg_ragdollDebug->integer) {
+            cgi.Printf("ragdolls: prone animations from %s\n", donor ? donor->name : "nothing");
+        }
     }
     a = donor ? cgi.Anim_NumForName(donor, anim) : -1;
     if (a < 0 && donor && !Q_stricmpn(anim, "rifle_", 6)) {

@@ -1,15 +1,11 @@
 Neck-wound gurgles (no speech), made for Brutal gore from these CC0 1.0 sounds
-(pitched down, low-passed, mixed and limited):
+(pitched down, low-passed and limited):
 
   neck_gurgle1.wav  from 80-CC0-creature-SFX/burble_01.ogg
   neck_gurgle2.wav  from 80-CC0-creature-SFX/burble_02.ogg
-  neck_gurgle3.wav  from 40-cc0-water-splash-slime-sfx/bubble_01.ogg
-                    and 80-CC0-creature-SFX/breath.ogg
-  neck_gurgle4.wav  from 40-cc0-water-splash-slime-sfx/bubble_03.ogg
 
 Taken from https://github.com/lavenderdotpet/CC0-Public-Domain-Sounds
 (commit f2b6264f9ab89fabc266914c3654685d68c5a39b), which releases its sounds under
 CC0 1.0 Universal (its LICENSE file): https://creativecommons.org/publicdomain/zero/1.0/
-The folder names match the "80 CC0 creature SFX" and "40 CC0 water / splash / slime SFX"
-packs published on OpenGameArt as CC0; that origin isn't stated in the repository itself.
-These four files are dedicated to the public domain under CC0 1.0 too.
+The folder name matches the "80 CC0 creature SFX" pack published on OpenGameArt as CC0; that origin isn't stated in the repository itself.
+These two files are dedicated to the public domain under CC0 1.0 too.
