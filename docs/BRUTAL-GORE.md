@@ -158,12 +158,19 @@ lean, use and prone on our keys, and prone has a line of its own in the menu. A 
 
 ## The sniper kill cam (flat screen, single player)
 
-- A kill with a scoped rifle from at least `cg_xrayMinDist` (250) units stops the clock (`com_killCam`, common.c) and follows the
-  bullet to him; his skin turns to glass, and it goes through his skeleton and organs, boring its hole (`cg_xray.cpp`, `Gore_XRay`).
-  Then the wound is cut as any other and he falls in slow motion. Fire, use or jump skips it.
+- A kill with a scoped rifle from at least `cg_xrayMinDist` (250) units stops the clock (`com_killCam`, common.c) and is
+  shown in cuts (`cg_xray.cpp`): the player from in front of his rifle as it fires, the bullet from its side, from behind it, then
+  from beside the man as it comes in. He is seen through, and it goes through his skeleton and organs, boring its hole (`Gore_XRay`),
+  while the camera goes round from where it went in to where it came out. Then the wound is cut as any other and he falls in slow
+  motion. Fire, use or jump skips it. With no room in front of the rifle the first shot is left out.
+- The clock stops before the rifle's fire animation has been seen, so its sound is played by the kill cam (`CG_EntitySoundCommands`),
+  and what that animation does is left out when the clock goes on (`CG_XRay_Mutes`).
+- The player's model and rifle in the first shot: `PB_Stand`, cg_playerbody.cpp.
 - The server marks the shot (`BG_CALIBRE_XRAY`, `BrutalGore_XRay` in weaputils.cpp); the caption names the organ on the bullet's path.
 - The bullet is the lead of the game's own Springfield round, read from the player's files when it is first needed and rounded off.
-  None of it is in this repository; without the model a plain round takes its place.
+  None of it is in this repository; without the model a plain round takes its place. Its copper
+  is made by `make_brutalgore_pk3.py`.
+- In a shader, `rgbGen const r g b` takes no brackets: with them the renderer drops the whole shader.
 - `cg_xrayKill 0` turns it off, `cg_xrayChance` (0 to 1) is how many kills have it, `cg_xraySpeed` how fast it goes.
 - **The organs lie inside the ribs.** They came from other models than the skeleton, and some stuck out between the ribs. As they are
   loaded they are drawn in to what the ribs leave free (`HoldInRibs`, cg_gore.cpp).

@@ -40,7 +40,7 @@ brutalgore/inside
 	cull back
 	{
 		map $whiteimage
-		rgbGen const ( 0.14 0.0085 0.0065 )
+		rgbGen const 0.14 0.0085 0.0065
 	}
 }
 
@@ -97,8 +97,12 @@ brutalgore/bloodpool
 	}
 }
 
-// the sniper kill cam (cg_xray.cpp). The man seen through: the far side of his skin, dark, behind
-// everything in him; his bones and organs, lit by the cgame; and the near side, only its edges
+// (A colour here is written without brackets: with them the renderer drops the whole shader, and
+// draws whatever asked for it as if it had none.)
+
+// the sniper kill cam (cg_xray.cpp). The man seen through: the far side of his skin and clothes,
+// dark, behind everything in him; his bones and organs, lit by the cgame; and the near side, no
+// more than a sheen at its edges
 brutalgore/xrayback
 {
 	nopicmip
@@ -106,8 +110,8 @@ brutalgore/xrayback
 	{
 		map $whiteimage
 		blendFunc blend
-		rgbGen const ( 0.02 0.055 0.12 )
-		alphaGen const 0.72
+		rgbGen const 0.055 0.012 0.012
+		alphaGen const 0.80
 	}
 }
 
@@ -127,34 +131,50 @@ brutalgore/xray
 	{
 		map textures/brutalgore/xray.tga
 		blendFunc GL_ONE GL_ONE
-		alphaGen oneMinusDot 0.0 0.6
+		alphaGen oneMinusDot 0.0 0.5
 	}
 }
 
-// its bullet: the texture the game's own .30-06 round has (it is in the player's pak files, not
-// here). That is a dark one: three times over, then the light on the metal
+// its bullet: a copper jacket with the rifling's marks (make_brutalgore_pk3.py), then the light on it
 brutalgore/bullet
 {
 	nopicmip
+	nomipmaps
 	cull none
 	{
-		map textures/models/weapons/m1garand/m1clip.tga
-		rgbGen exactVertex
-	}
-	{
-		map textures/models/weapons/m1garand/m1clip.tga
-		blendFunc GL_ONE GL_ONE
-		rgbGen exactVertex
-	}
-	{
-		map textures/models/weapons/m1garand/m1clip.tga
-		blendFunc GL_ONE GL_ONE
+		map textures/brutalgore/bullet.tga
 		rgbGen exactVertex
 	}
 	{
 		map $whiteimage
 		blendFunc GL_SRC_ALPHA GL_ONE
-		rgbGen const ( 1.0 0.84 0.62 )
+		rgbGen const 1.0 0.86 0.68
+		alphaGen vertex
+	}
+}
+
+// the air behind it
+brutalgore/bullettrail
+{
+	nopicmip
+	cull none
+	{
+		clampmap textures/brutalgore/bullettrail.tga
+		blendFunc blend
+		rgbGen vertex
+		alphaGen vertex
+	}
+}
+
+// his rifle going off
+brutalgore/muzzleflash
+{
+	nopicmip
+	cull none
+	{
+		clampmap textures/brutalgore/muzzleflash.tga
+		blendFunc GL_SRC_ALPHA GL_ONE
+		rgbGen vertex
 		alphaGen vertex
 	}
 }

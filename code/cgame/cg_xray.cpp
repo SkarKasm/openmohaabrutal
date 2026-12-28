@@ -3,12 +3,19 @@
 Brutally MoHAA: the sniper kill cam (cg_xrayKill)
 
 A shot of the player's from a scoped rifle that kills an enemy (the server says so: BG_CALIBRE_XRAY
-in the hit) stops the clock: the camera leaves the rifle with the bullet, follows it to the man,
-swings to his side, and he is seen through, his bones and what is in him (Gore_XRay), as it goes
-in and out. Then his wound is really cut, slow motion for a moment, and back to the scope.
+in the hit) stops the clock, and is shown as a film would, in cuts:
+  XR_MUZZLE  the player himself, from in front of his rifle, as it goes off
+  XR_FLY1    the bullet from its side, the ground tearing past behind it
+  XR_FLY2    from behind it, the man it is meant for coming nearer
+  XR_NEAR    from beside him, wherever there is a clear sight of him, as it comes in
+  XR_BODY    he is seen through, his bones and what is in him (Gore_XRay), as it goes in and out
+  XR_LINGER  still seen through, and round to where it came out
+  XR_AFTER   his wound really cut, in slow motion; and back to the scope.
 
 The time: com_killCam (common.c), how fast the game's clock goes. Everything here runs on the real one.
-The bullet: the shape and the texture of the lead in the game's own .30-06 round, the one put into the
+The clock stops before the game has shown the shot itself, so the rifle's sound is played here, and
+what its fire animation does is left out when the clock goes on (CG_XRay_Mutes).
+The bullet: the shape of the lead in the game's own .30-06 round, the one put into the
 Springfield (models/ammo/springfieldclip), read when it is first needed: nothing of it is in here.
 ===========================================================================
 */
@@ -19,21 +26,34 @@ Springfield (models/ammo/springfieldclip), read when it is first needed: nothing
 
 #include <math.h>
 
-enum { XR_OFF, XR_FLY, XR_BODY, XR_AFTER };
+enum { XR_OFF, XR_MUZZLE, XR_FLY1, XR_FLY2, XR_NEAR, XR_BODY, XR_LINGER, XR_AFTER };
 
 #define XR_BEFORE   18.0f   // the bullet is this far short of where it hit him when he's first seen through
-#define XR_BEHIND   27.0f   // and this far past it when he isn't any more
-#define XR_BODY_S   2.6f    // seconds that takes
-#define XR_AFTER_S  1.7f    // seconds of slow motion after it
-#define XR_SLOW     0.12f   // how slow
-#define XR_CHIPS    160
-#define XR_SIDES    20
-#define XR_RINGS    12
+#define XR_BEHIND   27.0f   // and this far past it when it's out of him
+#define XR_SLOW     0.12f   // how slow the clock goes at the end
+#define XR_FIRES    0.12f   // into XR_MUZZLE: the shot
+#define XR_CHIPS    260
+#define XR_PUFFS    90
+#define XR_SIDES    28
+#define XR_ALONG    22      // rings it is drawn with
+#define XR_RINGS    12      // and those its shape is kept in
+
+// seconds each takes
+static const float xrSeconds[] = {0, 1.45f, 1.25f, 1.25f, 0.75f, 2.3f, 1.3f, 1.4f};
+
+enum { CHIP_BONE, CHIP_MEAT, CHIP_STREAK, CHIP_SPARK };
+
+typedef struct {
+    vec3_t pos, vel;
+    float  life, life0, size, grow, drag, turn, alpha;
+    byte   rgb[3];
+} xrPuff_t;
 
 typedef struct {
     vec3_t pos, vel, axis;
     float  life, size, spin;
     byte   rgb[3];
+    int    kind;
 } xrChip_t;
 
 static struct {
@@ -53,6 +73,11 @@ static struct {
     // as of this frame
     vec3_t   bullet;
     float    spin;
+    vec3_t   muzzle;        // of his rifle, as his own model holds it
+    float    muzzleSide;    // which side of that the camera is on
+    qboolean fired, entered, left;
+    float    camAlong, camSide, camUp;  // where the camera stands to watch him be hit
+    float    lastHit;       // how far along the last thing it went through was
     float    bored;     // how far past the start of the X-ray the bullet had got last frame
     int      flash;
     char     caption[64];
@@ -60,6 +85,13 @@ static struct {
 
 static xrChip_t xrChips[XR_CHIPS];
 static int      xrNextChip;
+static xrPuff_t xrPuffs[XR_PUFFS];
+static int      xrNextPuff;
+
+// the rifle's own fire animation, shown here already
+static struct {
+    int entity, until, lastFire;
+} xrMute;
 
 static cvar_t *cg_xrayKill, *cg_xrayChance, *cg_xrayMinDist, *cg_xraySpeed;
 
@@ -68,7 +100,7 @@ static struct {
     int       rings;
     float     z[XR_RINGS], r[XR_RINGS], v[XR_RINGS]; // along it (units, the tip forward), how thick, its texture's row
     float     u0, u1;
-    qhandle_t shader, glow, white, mist;
+    qhandle_t shader, glow, white, mist, trail, flash;
 } xrBullet;
 
 /*
@@ -252,7 +284,11 @@ void CG_XRay_Init(void)
     xrBullet.glow   = cgi.R_RegisterShader("brutalgore/bulletglow");
     xrBullet.white  = cgi.R_RegisterShader("brutalgore/bloodrope");
     xrBullet.mist   = cgi.R_RegisterShader("brutalgore/bloodmist");
+    xrBullet.trail  = cgi.R_RegisterShader("brutalgore/bullettrail");
+    xrBullet.flash  = cgi.R_RegisterShader("brutalgore/muzzleflash");
     memset(&xr, 0, sizeof(xr));
+    memset(&xrMute, 0, sizeof(xrMute));
+    xrMute.entity = ENTITYNUM_NONE;
     cgi.Cvar_Set("com_killCam", "0");
 }
 
@@ -261,8 +297,10 @@ void CG_XRay_Stop(void)
     if (xr.phase == XR_OFF) {
         return;
     }
-    xr.phase = XR_OFF;
+    xr.phase     = XR_OFF;
+    xrMute.until = cg.time + 300;
     memset(xrChips, 0, sizeof(xrChips));
+    memset(xrPuffs, 0, sizeof(xrPuffs));
     cgi.Cvar_Set("com_killCam", "0");
 }
 
@@ -274,7 +312,29 @@ qboolean CG_XRay_Active(void)
 // the clock is stopped, the bullet on its way: what the game shows where it hit him waits
 qboolean CG_XRay_Holds(void)
 {
-    return xr.phase == XR_FLY || xr.phase == XR_BODY ? qtrue : qfalse;
+    return xr.phase != XR_OFF && xr.phase != XR_AFTER ? qtrue : qfalse;
+}
+
+// the shot from in front of his rifle: his own model is drawn, all of it (cg_playerbody.cpp)
+qboolean CG_XRay_ShowsPlayer(void)
+{
+    return xr.phase == XR_MUZZLE ? qtrue : qfalse;
+}
+
+// an entity's animation is about to do something: is it the shot that was shown here?
+qboolean CG_XRay_Mutes(int entityNum, dtiki_t *tiki, int anim, qboolean entry)
+{
+    if (!tiki || entityNum < 0 || entityNum >= MAX_GENTITIES || !cg.snap
+        || cg_entities[entityNum].currentState.parent != cg.snap->ps.clientNum || cgi.Anim_NumForName(tiki, "fire") != anim) {
+        return qfalse;
+    }
+    if (xrMute.entity == entityNum && (xr.phase != XR_OFF || (cg.time < xrMute.until && cg.time > xrMute.until - 2000))) {
+        return qtrue;
+    }
+    if (entry) {
+        xrMute.lastFire = cgi.Milliseconds();
+    }
+    return qfalse;
 }
 
 static int XR_Buttons(void)
@@ -296,6 +356,60 @@ static void XR_Sound(const char *name, float volume, float pitch)
     }
 }
 
+// how much of the way between two points is clear
+static float XR_Clear(const vec3_t from, const vec3_t to, float size)
+{
+    vec3_t  mins, maxs;
+    trace_t tr;
+
+    VectorSet(mins, -size, -size, -size);
+    VectorSet(maxs, size, size, size);
+    CG_Trace(&tr, from, mins, maxs, to, xr.entityNum, MASK_SOLID | CONTENTS_FENCE, qfalse, qfalse, "kill cam");
+    return tr.startsolid ? 0 : tr.fraction;
+}
+
+// where the camera stands from something: along the shot, to the side, up
+static void XR_At(const vec3_t from, float along, float side, float up, vec3_t out)
+{
+    VectorMA(from, along, xr.dir, out);
+    VectorMA(out, side, xr.side, out);
+    VectorMA(out, up, xr.up, out);
+}
+
+// from where he is seen best: either side of him, level or from above, nothing between
+static void XR_PickPlace(void)
+{
+    static const float ups[] = {5, 13, -4}, alongs[] = {0, 12, -13};
+    float              best = -1, first = random() < 0.5f ? 1 : -1;
+    int                u, a, s;
+
+    for (u = 0; u < 3; u++) {
+        for (a = 0; a < 3; a++) {
+            for (s = 0; s < 2; s++) {
+                vec3_t eye, at;
+                float  side = (s ? -first : first) * 31, score = -0.12f * u - 0.1f * a - 0.02f * s;
+
+                XR_At(xr.hit, alongs[a], side, ups[u], eye);
+                score += 3 * XR_Clear(xr.hit, eye, 3);
+                XR_At(xr.hit, -XR_BEFORE, 0, 0, at);
+                score += XR_Clear(eye, at, 0.5f);
+                XR_At(xr.hit, 15, 0, 0, at);
+                score += XR_Clear(eye, at, 0.5f);
+                XR_At(xr.hit, 0, 0, 8, at);
+                score += 0.5f * XR_Clear(eye, at, 0.5f);
+                XR_At(xr.hit, 0, 0, -9, at);
+                score += 0.5f * XR_Clear(eye, at, 0.5f);
+                if (score > best) {
+                    best        = score;
+                    xr.camAlong = alongs[a];
+                    xr.camSide  = side;
+                    xr.camUp    = ups[u];
+                }
+            }
+        }
+    }
+}
+
 /*
 =================
 CG_XRay_Begin
@@ -306,10 +420,8 @@ cut into him there and then as any other.
 */
 qboolean CG_XRay_Begin(int entityNum, const vec3_t point, const vec3_t dir, int damage, int location, int calibre)
 {
-    vec3_t  d, end[2], from, mins = {-3, -3, -3}, maxs = {3, 3, 3};
-    trace_t tr;
-    float   room[2];
-    int     i;
+    vec3_t d, eye, head;
+    int    i;
 
     if (xr.phase != XR_OFF || !cg_xrayKill || !cg_xrayKill->integer || !cg.snap || cgs.gametype != GT_SINGLE_PLAYER
         || cg.demoPlayback || cg.snap->ps.stats[STAT_HEALTH] <= 0
@@ -323,6 +435,7 @@ qboolean CG_XRay_Begin(int entityNum, const vec3_t point, const vec3_t dir, int 
     }
     memset(&xr, 0, sizeof(xr));
     memset(xrChips, 0, sizeof(xrChips));
+    memset(xrPuffs, 0, sizeof(xrPuffs));
     XR_LoadBullet();
     VectorCopy(point, xr.point);
     VectorCopy(point, xr.hit);
@@ -336,7 +449,6 @@ qboolean CG_XRay_Begin(int entityNum, const vec3_t point, const vec3_t dir, int 
     VectorMA(xr.hit, -xr.dist, xr.dir, xr.start);
     VectorCopy(xr.start, xr.bullet);
 
-    // which side of him to watch from: the one with more room
     VectorSet(d, 0, 0, 1);
     if (fabs(xr.dir[2]) > 0.95f) {
         VectorCopy(cg.refdef.viewaxis[2], d);
@@ -344,21 +456,26 @@ qboolean CG_XRay_Begin(int entityNum, const vec3_t point, const vec3_t dir, int 
     CrossProduct(xr.dir, d, xr.side);
     VectorNormalize(xr.side);
     CrossProduct(xr.side, xr.dir, xr.up);
-    VectorMA(xr.hit, -12, xr.dir, from);
-    for (i = 0; i < 2; i++) {
-        VectorMA(from, i ? -46 : 46, xr.side, end[i]);
-        CG_Trace(&tr, from, mins, maxs, end[i], entityNum, MASK_SOLID, qfalse, qfalse, "kill cam");
-        room[i] = tr.startsolid ? 0 : tr.fraction;
-    }
-    if (room[1] > room[0] + 0.05f || (fabs(room[1] - room[0]) <= 0.05f && rand() & 1)) {
-        VectorNegate(xr.side, xr.side);
-    }
+    XR_PickPlace();
     CG_BrutalGore_XRayCaption(entityNum, xr.hit, xr.dir, location, xr.caption, sizeof(xr.caption));
     Q_strcat(xr.caption, sizeof(xr.caption), va("   %d m", (int)((xr.dist + 30) * 0.0254f * 0.75f + 0.5f)));
     xr.heldButtons = XR_Buttons();
     xr.lastMs      = cgi.Milliseconds();
-    xr.phase       = XR_FLY;
-    XR_Sound("sound/brutalgore/xray_fly.wav", 0.8f, 1.0f);
+
+    // his rifle's sound, if the game didn't get to it before the clock stopped
+    xrMute.entity = CG_PlayerBody_Rifle();
+    xr.phase      = XR_FLY1;
+    if (CG_PlayerBody_Muzzle(xr.muzzle)) {
+        // the side of him with room to stand (his left first: the bolt hand isn't in the way)
+        for (i = 0; i < 2 && xr.phase == XR_FLY1; i++) {
+            xr.muzzleSide = i ? 1 : -1;
+            XR_At(xr.muzzle, 24, 30 * xr.muzzleSide, 5, eye);
+            XR_At(xr.muzzle, -26, 0, 2, head);
+            if (XR_Clear(xr.muzzle, eye, 2) > 0.98f && XR_Clear(eye, head, 0.5f) > 0.75f) {
+                xr.phase = XR_MUZZLE;
+            }
+        }
+    }
     return qtrue;
 }
 
@@ -366,12 +483,6 @@ static float XR_Smooth(float t)
 {
     t = t < 0 ? 0 : t > 1 ? 1 : t;
     return t * t * (3 - 2 * t);
-}
-
-static float XR_FlySeconds(void)
-{
-    float s = 1.5f + xr.dist / 2600.0f;
-    return s > 3.0f ? 3.0f : s;
 }
 
 static void XR_Wound(void)
@@ -382,34 +493,64 @@ static void XR_Wound(void)
     }
 }
 
-// where the camera stands from the bullet or the man: along the shot, to the side, up
-static void XR_Offset(float along, float side, float up, vec3_t out)
+static void XR_Chip(const vec3_t at, int kind)
 {
-    VectorScale(xr.dir, along, out);
-    VectorMA(out, side, xr.side, out);
-    VectorMA(out, up, xr.up, out);
-}
-
-static void XR_Chip(const vec3_t at, qboolean bone)
-{
+    static const byte rgb[4][3] = {{232, 214, 186}, {146, 20, 16}, {128, 10, 8}, {255, 196, 110}};
+    static const float out[4] = {26, 16, 22, 30};
     xrChip_t *c = &xrChips[xrNextChip++ % XR_CHIPS];
-    float     s = 0.7f + 0.3f * random(), out = bone ? 26 : 16;
+    float     s = 0.7f + 0.3f * random();
     int       k;
 
     VectorCopy(at, c->pos);
     // (most of it goes on with the bullet, some comes back out at us)
-    VectorScale(xr.dir, (random() < 0.8f ? 1.0f : -0.5f) * (8 + 34 * random()), c->vel);
+    VectorScale(xr.dir, (kind == CHIP_SPARK || random() < 0.8f ? 1.0f : -0.5f) * (8 + (kind == CHIP_SPARK ? 90 : 34) * random()), c->vel);
     for (k = 0; k < 3; k++) {
-        c->vel[k] += crandom() * out;
+        c->vel[k] += crandom() * out[kind];
         c->axis[k] = crandom();
+        c->rgb[k]  = (byte)(rgb[kind][k] * s);
     }
     VectorNormalize(c->axis);
-    c->life = 1.6f + random() * 1.6f;
-    c->size = bone ? 0.16f + 0.5f * random() * random() : 0.12f + 0.3f * random();
+    c->kind = kind;
+    c->life = kind == CHIP_SPARK ? 0.25f + 0.35f * random() : 1.6f + random() * 1.8f;
+    c->size = kind == CHIP_BONE ? 0.14f + 0.5f * random() * random() : kind == CHIP_MEAT ? 0.12f + 0.3f * random() : 0.05f + 0.07f * random();
     c->spin = crandom() * 9;
-    c->rgb[0] = (byte)((bone ? 236 : 150) * s);
-    c->rgb[1] = (byte)((bone ? 222 : 22) * s);
-    c->rgb[2] = (byte)((bone ? 200 : 18) * s);
+}
+
+static xrPuff_t *XR_Puff(const vec3_t at, float r, float g, float b, float alpha, float size, float grow, float life)
+{
+    xrPuff_t *p = &xrPuffs[xrNextPuff++ % XR_PUFFS];
+
+    memset(p, 0, sizeof(*p));
+    VectorCopy(at, p->pos);
+    p->rgb[0] = (byte)r;
+    p->rgb[1] = (byte)g;
+    p->rgb[2] = (byte)b;
+    p->alpha  = alpha;
+    p->size   = size;
+    p->grow   = grow;
+    p->life = p->life0 = life;
+    p->drag            = 3;
+    p->turn            = random() * 360;
+    return p;
+}
+
+// blood thrown out of him where the bullet went in, or came out
+static void XR_Burst(float along, qboolean out)
+{
+    vec3_t at;
+    int    i, k;
+
+    VectorMA(xr.hit, along, xr.dir, at);
+    for (i = 0; i < (out ? 9 : 5); i++) {
+        xrPuff_t *p = XR_Puff(at, 122 + 30 * random(), 8, 6, out ? 0.34f : 0.28f, 0.5f + 0.7f * random(), out ? 5 + 4 * random() : 3 + 3 * random(), 0.7f + 0.7f * random());
+        VectorScale(xr.dir, (out ? 1.0f : -0.7f) * (6 + 34 * random()), p->vel);
+        for (k = 0; k < 3; k++) {
+            p->vel[k] += crandom() * 8;
+        }
+    }
+    for (i = 0; i < (out ? 46 : 22); i++) {
+        XR_Chip(at, CHIP_STREAK);
+    }
 }
 
 // the bullet went into a bone (or an organ) this far along
@@ -422,12 +563,65 @@ void CG_XRay_Struck(float along, qboolean bone)
         return;
     }
     VectorMA(xr.hit, along - XR_BEFORE, xr.dir, at);
-    for (i = 0; i < (bone ? 26 : 14); i++) {
-        XR_Chip(at, bone);
+    xr.lastHit = Q_max(xr.lastHit, along - XR_BEFORE);
+    for (i = 0; i < (bone ? 26 : 12); i++) {
+        XR_Chip(at, bone ? CHIP_BONE : CHIP_MEAT);
     }
+    for (i = 0; i < 12; i++) {
+        XR_Chip(at, CHIP_STREAK);
+    }
+    XR_Puff(at, 120, 9, 7, 0.4f, 0.8f, 5, 0.9f);
     if (bone && !xr.flash) {
         xr.flash = 1;
         XR_Sound("sound/brutalgore/xray_hit.wav", 1.0f, 0.95f + 0.1f * random());
+    }
+}
+
+// the shot: its sound, the powder's flash and smoke
+static void XR_Fire(void)
+{
+    int i, k;
+
+    xr.fired = qtrue;
+    if (cgi.Milliseconds() - xrMute.lastFire > 400) {
+        CG_PlayerBody_RifleSound(xr.muzzle);
+    }
+    if (xr.phase != XR_MUZZLE) {
+        XR_Sound("sound/brutalgore/xray_fly.wav", 0.8f, 1.0f);
+        return;
+    }
+    for (i = 0; i < 26; i++) {
+        float     g = 150 + 60 * random();
+        vec3_t    at;
+        xrPuff_t *p;
+        VectorMA(xr.muzzle, 1 + 7 * random(), xr.dir, at);
+        p = XR_Puff(at, g, g * 0.97f, g * 0.92f, 0.13f + 0.10f * random(), 0.6f + 0.8f * random(), 4 + 4 * random(), 0.9f + 1.0f * random());
+        // (most of it forward, a ring of it out to the sides)
+        VectorScale(xr.dir, i & 3 ? 20 + 90 * random() : 6, p->vel);
+        for (k = 0; k < 3; k++) {
+            p->vel[k] += crandom() * (i & 3 ? 9 : 34);
+        }
+        p->drag = 4;
+    }
+    for (i = 0; i < 26; i++) {
+        XR_Chip(xr.muzzle, CHIP_SPARK);
+    }
+}
+
+static void XR_Next(void)
+{
+    xr.phase++;
+    xr.t = 0;
+    switch (xr.phase) {
+    case XR_FLY1:
+        XR_Sound("sound/brutalgore/xray_fly.wav", 0.8f, 1.0f);
+        break;
+    case XR_NEAR:
+        XR_Sound("sound/brutalgore/xray_fly.wav", 0.7f, 0.72f);
+        break;
+    case XR_AFTER:
+        XR_Wound();
+        break;
     }
 }
 
@@ -436,14 +630,14 @@ void CG_XRay_Struck(float along, qboolean bone)
 CG_XRay_Frame
 
 Once a frame, with the player's own view worked out: the bullet moves on, and the view is taken
-from behind it.
+to wherever it is seen from.
 =================
 */
 void CG_XRay_Frame(void)
 {
-    vec3_t  eye, look, off, off2, from, mins = {-3, -3, -3}, maxs = {3, 3, 3}, fwd;
+    vec3_t  eye, look, from, mins = {-2.5f, -2.5f, -2.5f}, maxs = {2.5f, 2.5f, 2.5f}, fwd;
     trace_t tr;
-    float   dt, f, fov, scale;
+    float   dt, f, e, fov, roll = 0, nearLen, side;
     int     now, buttons, k;
 
     if (xr.phase == XR_OFF) {
@@ -462,6 +656,9 @@ void CG_XRay_Frame(void)
         || (cg.snap->ps.pm_flags & (PMF_CAMERA_VIEW | PMF_INTERMISSION)) || !CG_BrutalGore_XRayReady(xr.entityNum)
         || (xr.total > 0.25f && (buttons & ~xr.heldButtons))) {
         // over with, or he has seen enough (fire, use or jump)
+        if (!xr.fired) {
+            XR_Fire();
+        }
         XR_Wound();
         CG_XRay_Stop();
         return;
@@ -471,57 +668,86 @@ void CG_XRay_Frame(void)
     xr.total += dt;
     xr.spin += dt * 14;
 
-    if (xr.phase == XR_FLY && xr.t >= XR_FlySeconds()) {
-        xr.phase = XR_BODY;
-        xr.t     = 0;
-        xr.bored = 0;
+    if (!xr.fired && (xr.phase != XR_MUZZLE || xr.t >= XR_FIRES)) {
+        XR_Fire();
     }
-    if (xr.phase == XR_BODY && xr.t >= XR_BODY_S) {
-        xr.phase = XR_AFTER;
-        xr.t     = 0;
-        XR_Wound();
-        XR_Sound("sound/brutalgore/xray_out.wav", 1.0f, 1.0f);
-    }
-    if (xr.phase == XR_AFTER && xr.t >= XR_AFTER_S) {
-        CG_XRay_Stop();
-        return;
+    if (xr.t >= xrSeconds[xr.phase]) {
+        if (xr.phase == XR_AFTER) {
+            CG_XRay_Stop();
+            return;
+        }
+        XR_Next();
     }
 
     // the bullet, the camera and what it looks at
-    if (xr.phase == XR_FLY) {
-        f = xr.t / XR_FlySeconds();
-        VectorMA(xr.start, (1 - pow(1 - f, 2.1f)) * (xr.dist - XR_BEFORE), xr.dir, xr.bullet);
-        // beside it as it leaves, round behind it, and out to his side as it gets there
-        XR_Offset(-5, 11, 2, off);
-        XR_Offset(-13, 3.5f, 2.6f, off2);
-        scale = XR_Smooth(f / 0.32f);
-        for (k = 0; k < 3; k++) {
-            off[k] += (off2[k] - off[k]) * scale;
+    f       = xr.t / xrSeconds[xr.phase];
+    nearLen = Q_min(75.0f, xr.dist * 0.3f);
+    side    = xr.camSide > 0 ? 1 : -1;
+    switch (xr.phase) {
+    case XR_MUZZLE:
+        // (out of the barrel at once, then hanging in the air in front of it)
+        e = (xr.t - XR_FIRES) / (xrSeconds[XR_MUZZLE] - XR_FIRES);
+        e = e < 0 ? 0 : e;
+        VectorMA(xr.muzzle, 13 * (1 - exp(-7 * e)) + 40 * e * e, xr.dir, xr.bullet);
+        XR_At(xr.muzzle, 24 + 6 * f, (30 - 4 * f) * xr.muzzleSide, 5 - 1.5f * f, eye);
+        XR_At(xr.muzzle, -13 + 17 * XR_Smooth(e), 0, 0, look);
+        if (xr.fired) {
+            // the shot shakes it
+            float shake = 0.9f * exp(-7 * (xr.t - XR_FIRES));
+            XR_At(look, 0, shake * sin(xr.t * 71), shake * sin(xr.t * 93 + 1), look);
         }
-        XR_Offset(-10, 29, 5, off2);
-        scale = XR_Smooth((f - 0.62f) / 0.38f);
-        for (k = 0; k < 3; k++) {
-            off[k] += (off2[k] - off[k]) * scale;
-        }
+        VectorCopy(xr.muzzle, from);
+        fov = 52 - 5 * f;
+        break;
+    case XR_FLY1:
+        // from its side: it draws past us
+        VectorMA(xr.start, xr.dist * (0.05f + 0.42f * f), xr.dir, xr.bullet);
+        XR_At(xr.bullet, 11 - 25 * f, (11 - 2 * f) * side, 0.5f + 1.5f * f, eye);
+        XR_At(xr.bullet, 0.5f - 2 * f, 0, 0, look);
         VectorCopy(xr.bullet, from);
-        VectorAdd(xr.bullet, off, eye);
-        VectorMA(xr.bullet, 3 + 8 * scale, xr.dir, look);
-        fov = 58 - 8 * scale;
-    } else {
-        float s = xr.phase == XR_BODY ? XR_Smooth(xr.t / XR_BODY_S) : 1, a = xr.phase == XR_AFTER ? XR_Smooth(xr.t / XR_AFTER_S) : 0;
-        if (xr.phase == XR_BODY) {
-            // slowest in the middle of him
-            f = xr.t / XR_BODY_S;
-            f = 0.5f + 0.5f * (0.45f * (2 * f - 1) + 0.55f * (2 * f - 1) * (2 * f - 1) * (2 * f - 1));
-            VectorMA(xr.hit, -XR_BEFORE + f * (XR_BEFORE + XR_BEHIND), xr.dir, xr.bullet);
-        } else {
-            VectorMA(xr.hit, XR_BEHIND + 900 * xr.t, xr.dir, xr.bullet);
+        fov = 46;
+        break;
+    case XR_FLY2:
+        // from behind it, and in on him
+        VectorMA(xr.start, xr.dist * 0.47f + (xr.dist * 0.53f - nearLen) * (0.35f * f + 0.65f * f * f), xr.dir, xr.bullet);
+        XR_At(xr.bullet, -15 + 5 * f, (4.5f - 2.5f * f) * side, 3.4f - 1.4f * f, eye);
+        XR_At(xr.bullet, 26, 0, 0, look);
+        VectorCopy(xr.bullet, from);
+        fov  = 64 - 14 * XR_Smooth(f);
+        roll = 5 * sin(f * 2.4f) * side;
+        break;
+    default:
+        {
+            // beside him and a little before him, where it goes in; then slowly round towards where it comes out
+            float s     = xr.phase == XR_NEAR ? 0 : xr.phase == XR_BODY ? 0.62f * f * f : xr.phase == XR_LINGER ? 0.62f + 0.38f * (1 - (1 - f) * (1 - f)) : 1;
+            float a     = xr.phase == XR_AFTER ? XR_Smooth(f) : 0;
+            float angle = DEG2RAD(-46 + 118 * s), away = fabs(xr.camSide) * (1 + 0.8f * a);
+
+            if (xr.phase == XR_NEAR) {
+                VectorMA(xr.hit, -XR_BEFORE - (nearLen - XR_BEFORE) * (1 - f) * (1 - 0.35f * f), xr.dir, xr.bullet);
+            } else if (xr.phase == XR_BODY) {
+                // slowest in the middle of him
+                e = 0.5f + 0.5f * (0.45f * (2 * f - 1) + 0.55f * (2 * f - 1) * (2 * f - 1) * (2 * f - 1));
+                VectorMA(xr.hit, -XR_BEFORE + e * (XR_BEFORE + XR_BEHIND), xr.dir, xr.bullet);
+            } else {
+                VectorMA(xr.hit, XR_BEHIND + (xr.phase == XR_LINGER ? 260 * xr.t * xr.t : 1000), xr.dir, xr.bullet);
+            }
+            XR_At(xr.hit, xr.camAlong + away * sin(angle), away * cos(angle) * side, xr.camUp + 5 * a, eye);
+            XR_At(xr.hit, xr.phase == XR_NEAR ? -7 + 4 * f : -3 + 7 * s, 0, 0, look);
+            VectorCopy(xr.hit, from);
+            fov = 50 - 5 * s + 9 * a;
         }
-        XR_Offset(-XR_BEFORE - 10 + 20 * s + 14 * a, 29 + 22 * a, 5 + 6 * a, off);
-        VectorCopy(xr.hit, from);
-        VectorAdd(xr.hit, off, eye);
-        VectorMA(xr.hit, -XR_BEFORE + 11 + 9 * s + 4 * a, xr.dir, look);
-        fov = 50 + 6 * a;
+        break;
+    }
+    if (xr.phase == XR_BODY && !xr.entered && DotProduct(xr.bullet, xr.dir) >= DotProduct(xr.hit, xr.dir)) {
+        xr.entered = qtrue;
+        XR_Burst(-0.5f, qfalse);
+    }
+    if (xr.entered && !xr.left
+        && (xr.phase != XR_BODY || DotProduct(xr.bullet, xr.dir) > DotProduct(xr.hit, xr.dir) + Q_max(xr.lastHit, 5.0f) + 3)) {
+        xr.left = qtrue;
+        XR_Burst(Q_max(xr.lastHit, 5.0f) + 1.5f, qtrue);
+        XR_Sound("sound/brutalgore/xray_out.wav", 1.0f, 1.0f);
     }
 
     // not through a wall: nearer, if there is one
@@ -538,7 +764,7 @@ void CG_XRay_Frame(void)
     {
         vec3_t angles;
         vectoangles(fwd, angles);
-        angles[ROLL] = 0;
+        angles[ROLL] = roll;
         AnglesToAxis(angles, cg.refdef.viewaxis);
     }
     CG_XRay_SetFov(fov);
@@ -560,6 +786,16 @@ void CG_XRay_Frame(void)
             c->vel[2] -= 9 * dt;
         }
     }
+    for (k = 0; k < XR_PUFFS; k++) {
+        xrPuff_t *p = &xrPuffs[k];
+        if (p->life > 0) {
+            float drag = 1 - p->drag * dt;
+            p->life -= dt;
+            p->size += p->grow * dt * (0.3f + 0.7f * Q_max(p->life, 0.0f) / p->life0);
+            VectorMA(p->pos, dt, p->vel, p->pos);
+            VectorScale(p->vel, drag < 0 ? 0 : drag, p->vel);
+        }
+    }
 }
 
 /*
@@ -573,14 +809,14 @@ qboolean CG_XRay_Body(int entityNum, vec3_t from, vec3_t dir, float *len, vec3_t
 {
     vec3_t d;
 
-    if (xr.phase == XR_OFF || xr.phase == XR_AFTER || entityNum != xr.entityNum
-        || (xr.phase == XR_FLY && xr.t < XR_FlySeconds() - 0.45f)) {
+    if (entityNum != xr.entityNum || xr.phase < XR_NEAR || xr.phase > XR_LINGER
+        || (xr.phase == XR_NEAR && xr.t < xrSeconds[XR_NEAR] - 0.4f)) {
         return qfalse;
     }
     VectorMA(xr.hit, -XR_BEFORE, xr.dir, from);
     VectorCopy(xr.dir, dir);
     VectorSubtract(xr.bullet, from, d);
-    *len = xr.phase == XR_BODY ? DotProduct(d, xr.dir) : 0;
+    *len = xr.phase == XR_NEAR ? 0 : Q_min(DotProduct(d, xr.dir), XR_BEFORE + XR_BEHIND + 20);
     // lit from over the camera's shoulder
     VectorScale(cg.refdef.viewaxis[0], -0.7f, light);
     VectorMA(light, 0.6f, cg.refdef.viewaxis[2], light);
@@ -599,13 +835,28 @@ void CG_XRay_BodyDone(float len)
 =================
 CG_XRay_Add
 
-The bullet, the air it leaves behind it, and the bits of bone, into the scene.
+The bullet, the air it leaves behind it, the bits of bone, the smoke and the blood, into the scene.
 =================
 */
+// how thick the bullet is this far from its tip (z: 0 there, less behind it)
+static float XR_Thick(float z)
+{
+    int i;
+
+    for (i = 1; i < xrBullet.rings; i++) {
+        if (z <= xrBullet.z[i] && xrBullet.z[i] > xrBullet.z[i - 1]) {
+            float f = (z - xrBullet.z[i - 1]) / (xrBullet.z[i] - xrBullet.z[i - 1]);
+            return xrBullet.r[i - 1] + (f < 0 ? 0 : f) * (xrBullet.r[i] - xrBullet.r[i - 1]);
+        }
+    }
+    return 0;
+}
+
 static void XR_AddBullet(void)
 {
-    static vec3_t pts[XR_RINGS][XR_SIDES + 1];
-    static byte   rgba[XR_RINGS][XR_SIDES + 1][4];
+    static vec3_t pts[XR_ALONG][XR_SIDES + 1];
+    static byte   rgba[XR_ALONG][XR_SIDES + 1][4];
+    float         z[XR_ALONG], r[XR_ALONG], back = xrBullet.z[0];
     vec3_t        light, half, toEye, a, b;
     polyVert_t    verts[4];
     int           i, j, k;
@@ -620,39 +871,44 @@ static void XR_AddBullet(void)
     VectorNormalize(half);
     VectorCopy(xr.side, a);
     VectorCopy(xr.up, b);
-    for (i = 0; i < xrBullet.rings; i++) {
+    // its rings: the flat back, then evenly to the tip, closer together near that
+    z[0] = back;
+    r[0] = 0;
+    for (i = 1; i < XR_ALONG; i++) {
+        float f = (i - 1) / (float)(XR_ALONG - 2);
+        z[i]    = back * (1 - f) * (1 - 0.35f * f);
+        r[i]    = i == 1 ? xrBullet.r[1] : XR_Thick(z[i]);
+    }
+    for (i = 0; i < XR_ALONG; i++) {
         // which way its side leans: the rings before and after it
-        int   lo = i > 0 ? i - 1 : 0, hi = i < xrBullet.rings - 1 ? i + 1 : i;
-        float slope = (xrBullet.r[lo] - xrBullet.r[hi]) / Q_max(xrBullet.z[hi] - xrBullet.z[lo], 0.02f);
+        int   lo = i > 1 ? i - 1 : 1, hi = i < XR_ALONG - 1 ? i + 1 : i;
+        float slope = (r[lo] - r[hi]) / Q_max(z[hi] - z[lo], 0.02f);
         for (j = 0; j <= XR_SIDES; j++) {
-            float  ang = xr.spin + j * 2 * M_PI / XR_SIDES, d, s, shade;
+            float  ang = xr.spin + j * 2 * M_PI / XR_SIDES, d, s, rim, shade;
             vec3_t out, n;
-            // the rifling's marks: four, slanting along the shank
-            int    groove = ((j % (XR_SIDES / 4)) == 0) && xrBullet.r[i] > 0.75f * xrBullet.r[2] && i > 1;
             VectorScale(a, cos(ang), out);
             VectorMA(out, sin(ang), b, out);
-            VectorMA(xr.bullet, xrBullet.z[i], xr.dir, pts[i][j]);
-            VectorMA(pts[i][j], xrBullet.r[i], out, pts[i][j]);
-            VectorMA(out, i < 2 ? -3.0f : i == xrBullet.rings - 1 ? 3.0f : slope, xr.dir, n);
+            VectorMA(xr.bullet, z[i], xr.dir, pts[i][j]);
+            VectorMA(pts[i][j], r[i], out, pts[i][j]);
+            VectorMA(out, i < 1 ? -9.0f : i == XR_ALONG - 1 ? 3.0f : slope, xr.dir, n);
             VectorNormalize(n);
             d     = DotProduct(n, light);
             s     = DotProduct(n, half);
-            shade = (0.34f + 0.66f * (d > 0 ? d : 0)) * (groove ? 0.55f : 1.0f);
-            rgba[i][j][0] = (byte)(255 * shade);
-            rgba[i][j][1] = (byte)(222 * shade);
-            rgba[i][j][2] = (byte)(182 * shade);
-            rgba[i][j][3] = (byte)(230 * pow(s > 0 ? s : 0, 26) * (groove ? 0.4f : 1.0f));
+            rim   = 1 - fabs(DotProduct(n, toEye));
+            shade = 0.36f + 0.64f * (d > 0 ? d : 0);
+            shade = Q_min(shade + 0.25f * rim * rim * rim, 1.0f);
+            rgba[i][j][0] = rgba[i][j][1] = rgba[i][j][2] = (byte)(255 * shade);
+            rgba[i][j][3] = (byte)(210 * pow(s > 0 ? s : 0, 34));
         }
     }
-    for (i = 0; i + 1 < xrBullet.rings; i++) {
+    for (i = 0; i + 1 < XR_ALONG; i++) {
         for (j = 0; j < XR_SIDES; j++) {
             static const int ci[4] = {0, 1, 1, 0}, cj[4] = {0, 0, 1, 1};
             for (k = 0; k < 4; k++) {
-                int   ri = i + ci[k], rj = j + cj[k];
-                float u = fabs(((rj * 2) % (XR_SIDES * 2)) / (float)XR_SIDES - 1); // (there and back: no seam)
+                int ri = i + ci[k], rj = j + cj[k];
                 VectorCopy(pts[ri][rj], verts[k].xyz);
-                verts[k].st[0] = xrBullet.u0 + u * (xrBullet.u1 - xrBullet.u0);
-                verts[k].st[1] = xrBullet.v[ri];
+                verts[k].st[0] = rj / (float)XR_SIDES;
+                verts[k].st[1] = ri == 0 ? 0.01f : 0.02f + 0.97f * (1 - z[ri] / back);
                 memcpy(verts[k].modulate, rgba[ri][rj], 4);
             }
             cgi.R_AddPolyToScene(xrBullet.shader, 4, verts, 0);
@@ -669,10 +925,10 @@ static void XR_AddBullet(void)
                 }
                 if (DotProduct(n, toEye) > 0) {
                     for (k = 0; k < 4; k++) {
-                        const byte *c   = rgba[i + ci[k]][j + cj[k]];
-                        verts[k].modulate[0] = (byte)(c[0] * 0.55f + c[3] * 0.35f);
-                        verts[k].modulate[1] = (byte)(c[1] * 0.38f + c[3] * 0.30f);
-                        verts[k].modulate[2] = (byte)(c[2] * 0.22f + c[3] * 0.22f);
+                        const byte *c        = rgba[i + ci[k]][j + cj[k]];
+                        verts[k].modulate[0] = (byte)(c[0] * 0.38f + c[3] * 0.25f);
+                        verts[k].modulate[1] = (byte)(c[1] * 0.21f + c[3] * 0.20f);
+                        verts[k].modulate[2] = (byte)(c[2] * 0.11f + c[3] * 0.14f);
                         verts[k].modulate[3] = 255;
                     }
                     cgi.R_AddPolyToScene(xrBullet.glow, 4, verts, 0);
@@ -682,18 +938,19 @@ static void XR_AddBullet(void)
     }
 }
 
-// the air torn open behind it: a ribbon that faces us, and rings of it let go as it went
+// the air torn open behind it: a thin ribbon that faces us, gone in a couple of yards
 static void XR_AddTrail(void)
 {
-    vec3_t     back, toEye, side;
-    polyVert_t verts[4];
-    float      len, step = 5;
-    int        i, k;
+    vec3_t        back, toEye, side;
+    polyVert_t    verts[4];
+    const float  *from = xr.phase == XR_MUZZLE ? xr.muzzle : xr.start;
+    float         len, step = 2.5f, thick = xrBullet.rings > 2 ? xrBullet.r[2] : 0.2f;
+    int           i, k;
 
-    VectorSubtract(xr.bullet, xr.start, back);
-    len = Q_min(DotProduct(back, xr.dir), 70.0f);
+    VectorSubtract(xr.bullet, from, back);
+    len = Q_min(DotProduct(back, xr.dir), 48.0f);
     for (i = 0; i * step < len; i++) {
-        float  at[2] = {2.4f + i * step, 2.4f + Q_min((i + 1) * step, len)};
+        float  at[2] = {2.2f + i * step, 2.2f + Q_min((i + 1) * step, len)};
         vec3_t p[2];
         for (k = 0; k < 2; k++) {
             VectorMA(xr.bullet, -at[k], xr.dir, p[k]);
@@ -705,53 +962,135 @@ static void XR_AddTrail(void)
         }
         for (k = 0; k < 4; k++) {
             int   e = k == 1 || k == 2, s = k < 2 ? 1 : -1;
-            float t = at[e], w = 0.12f + 0.012f * t + 0.05f * sin(t * 0.9f + xr.spin);
+            float t = at[e], w = thick * (1.1f + 0.045f * t) + 0.03f * sin(t * 0.7f + xr.spin), fade = 1 - Q_min(t / 50.0f, 1);
             VectorMA(p[e], s * w, side, verts[k].xyz);
-            verts[k].st[0] = verts[k].st[1] = 0.5f;
-            verts[k].modulate[0] = 214;
-            verts[k].modulate[1] = 226;
-            verts[k].modulate[2] = 238;
-            verts[k].modulate[3] = (byte)(70 * (1 - Q_min(t / 72.0f, 1)));
+            verts[k].st[0]       = 0.5f;
+            verts[k].st[1]       = s > 0 ? 0.02f : 0.98f;
+            verts[k].modulate[0] = 206;
+            verts[k].modulate[1] = 212;
+            verts[k].modulate[2] = 220;
+            verts[k].modulate[3] = (byte)(74 * fade * fade);
         }
-        cgi.R_AddPolyToScene(xrBullet.white, 4, verts, 0);
+        cgi.R_AddPolyToScene(xrBullet.trail, 4, verts, 0);
+    }
+}
+
+// a picture that faces us
+static void XR_AddSprite(qhandle_t shader, const vec3_t at, float size, float turn, const byte *rgb, float alpha)
+{
+    polyVert_t verts[4];
+    int        k;
+
+    for (k = 0; k < 4; k++) {
+        float a = DEG2RAD(turn + 45 + 90 * k);
+        VectorMA(at, size * 1.414f * cos(a), cg.refdef.viewaxis[1], verts[k].xyz);
+        VectorMA(verts[k].xyz, size * 1.414f * sin(a), cg.refdef.viewaxis[2], verts[k].xyz);
+        verts[k].st[0] = k == 0 || k == 3 ? 1 : 0;
+        verts[k].st[1] = k < 2 ? 0 : 1;
+        VectorCopy(rgb, verts[k].modulate);
+        verts[k].modulate[3] = (byte)(255 * (alpha < 0 ? 0 : alpha > 1 ? 1 : alpha));
+    }
+    cgi.R_AddPolyToScene(shader, 4, verts, 0);
+}
+
+static void XR_AddFlash(void)
+{
+    static const byte hot[3] = {255, 214, 150}, white[3] = {255, 246, 224};
+    float             t = xr.t - XR_FIRES, f = 1 - t / 0.2f;
+    vec3_t            at;
+
+    if (xr.phase != XR_MUZZLE || !xr.fired || f <= 0) {
+        return;
+    }
+    VectorMA(xr.muzzle, 2.5f, xr.dir, at);
+    XR_AddSprite(xrBullet.flash, at, 12 + 6 * (1 - f), 17, hot, f);
+    XR_AddSprite(xrBullet.flash, at, 6 + 3 * (1 - f), 61, white, f);
+    VectorMA(at, 6, xr.dir, at);
+    XR_AddSprite(xrBullet.flash, at, 7, 101, hot, f * 0.8f);
+    cgi.R_AddLightToScene(at, 60 + 190 * f, 1.0f, 0.78f, 0.45f, 0);
+}
+
+static void XR_AddChip(const xrChip_t *c)
+{
+    polyVert_t verts[3];
+    vec3_t     p[4], u, v, n, to;
+    float      a, turn = c->spin * c->life, alpha = Q_min(c->life * 2, 1.0f);
+    int        i, k;
+
+    if (c->kind == CHIP_STREAK || c->kind == CHIP_SPARK) {
+        // drawn out the way it flies
+        float speed = VectorNormalize2(c->vel, u), len = 0.25f + speed * (c->kind == CHIP_SPARK ? 0.05f : 0.035f);
+        VectorSubtract(cg.refdef.vieworg, c->pos, to);
+        CrossProduct(u, to, v);
+        if (VectorNormalize(v) < 0.001f) {
+            return;
+        }
+        VectorMA(c->pos, c->size, v, verts[0].xyz);
+        VectorMA(c->pos, -c->size, v, verts[1].xyz);
+        VectorMA(c->pos, -len, u, verts[2].xyz);
+        for (k = 0; k < 3; k++) {
+            verts[k].st[0] = verts[k].st[1] = 0.5f;
+            VectorCopy(c->rgb, verts[k].modulate);
+            verts[k].modulate[3] = (byte)(255 * alpha);
+        }
+        cgi.R_AddPolyToScene(xrBullet.white, 3, verts, 0);
+        return;
+    }
+    // a splinter: four sides, each with its own light
+    PerpendicularVector(u, c->axis);
+    CrossProduct(c->axis, u, v);
+    for (k = 0; k < 3; k++) {
+        static const float reach[3] = {1.0f, 0.55f, 0.8f};
+        a = turn + k * 2.1f;
+        VectorMA(c->pos, c->size * reach[k] * cos(a), u, p[k]);
+        VectorMA(p[k], c->size * reach[k] * sin(a), v, p[k]);
+    }
+    VectorMA(c->pos, c->size * 0.7f, c->axis, p[3]);
+    for (i = 0; i < 4; i++) {
+        float lit;
+        for (k = 0; k < 3; k++) {
+            VectorCopy(p[(i + k) & 3], verts[k].xyz);
+        }
+        VectorSubtract(verts[1].xyz, verts[0].xyz, n);
+        VectorSubtract(verts[2].xyz, verts[0].xyz, to);
+        CrossProduct(n, to, n);
+        VectorNormalize(n);
+        lit = 0.4f + 0.6f * fabs(DotProduct(n, cg.refdef.viewaxis[2]) * 0.7f + DotProduct(n, cg.refdef.viewaxis[1]) * 0.7f);
+        for (k = 0; k < 3; k++) {
+            verts[k].st[0] = verts[k].st[1] = 0.5f;
+            verts[k].modulate[0] = (byte)(c->rgb[0] * lit);
+            verts[k].modulate[1] = (byte)(c->rgb[1] * lit);
+            verts[k].modulate[2] = (byte)(c->rgb[2] * lit);
+            verts[k].modulate[3] = (byte)(255 * alpha);
+        }
+        cgi.R_AddPolyToScene(xrBullet.white, 3, verts, 0);
     }
 }
 
 void CG_XRay_Add(void)
 {
-    int i, k;
+    int i;
 
     if (xr.phase == XR_OFF) {
         return;
     }
-    if (xr.phase != XR_AFTER || xr.t < 0.4f) {
+    if (xr.fired && xr.phase != XR_AFTER) {
         XR_AddTrail();
         XR_AddBullet();
     }
-    for (i = 0; i < XR_CHIPS; i++) {
-        const xrChip_t *c = &xrChips[i];
-        polyVert_t      verts[3];
-        vec3_t          u, v;
-        float           a, turn;
-        if (c->life <= 0) {
-            continue;
+    for (i = 0; i < XR_PUFFS; i++) {
+        const xrPuff_t *p = &xrPuffs[i];
+        if (p->life > 0) {
+            float f = p->life / p->life0;
+            XR_AddSprite(xrBullet.mist, p->pos, p->size, p->turn, p->rgb, p->alpha * Q_min(f * 1.6f, 1.0f));
         }
-        turn = c->spin * c->life;
-        PerpendicularVector(u, c->axis);
-        CrossProduct(c->axis, u, v);
-        for (k = 0; k < 3; k++) {
-            static const float reach[3] = {1.0f, 0.55f, 0.8f};
-            a = turn + k * 2.1f;
-            VectorMA(c->pos, c->size * reach[k] * cos(a), u, verts[k].xyz);
-            VectorMA(verts[k].xyz, c->size * reach[k] * sin(a), v, verts[k].xyz);
-            verts[k].st[0] = verts[k].st[1] = 0.5f;
-            verts[k].modulate[0] = c->rgb[0];
-            verts[k].modulate[1] = c->rgb[1];
-            verts[k].modulate[2] = c->rgb[2];
-            verts[k].modulate[3] = (byte)(255 * Q_min(c->life * 2, 1.0f));
-        }
-        cgi.R_AddPolyToScene(xrBullet.white, 3, verts, 0);
     }
+    for (i = 0; i < XR_CHIPS; i++) {
+        if (xrChips[i].life > 0) {
+            XR_AddChip(&xrChips[i]);
+        }
+    }
+    XR_AddFlash();
 }
 
 /*
@@ -768,19 +1107,17 @@ qboolean CG_XRay_Draw2D(void)
     if (xr.phase == XR_OFF) {
         return qfalse;
     }
-    bar = h * 0.1f * XR_Smooth(xr.total / 0.35f);
+    bar = h * 0.1f * XR_Smooth(xr.total / 0.25f);
     cgi.R_SetColor(black);
     cgi.R_DrawBox(0, 0, w, bar);
     cgi.R_DrawBox(0, h - bar, w, bar);
-    if (cgs.media.objectiveFont && xr.phase != XR_FLY) {
-        float c[4] = {0.92f, 0.94f, 0.97f, 0}, x, y;
-        c[3] = xr.phase == XR_BODY ? XR_Smooth((xr.t - 0.9f) / 0.4f) : 1;
-        x    = (w - cgi.UI_FontStringWidth(cgs.media.objectiveFont, xr.caption, -1) * cgs.uiHiResScale[0]) * 0.5f;
-        y    = h - bar * 0.72f;
+    if (cgs.media.objectiveFont && xr.phase >= XR_BODY) {
+        float c[4] = {0.92f, 0.94f, 0.97f, 0}, x, y, scale[2] = {cgs.uiHiResScale[0] * 1.9f, cgs.uiHiResScale[1] * 1.9f};
+        c[3] = xr.phase == XR_BODY ? XR_Smooth((xr.t - 1.1f) / 0.4f) : 1;
+        x    = (w - cgi.UI_FontStringWidth(cgs.media.objectiveFont, xr.caption, -1) * scale[0]) * 0.5f;
+        y    = h - bar * 0.78f;
         cgi.R_SetColor(c);
-        cgi.R_DrawString(
-            cgs.media.objectiveFont, xr.caption, x / cgs.uiHiResScale[0], y / cgs.uiHiResScale[1], -1, cgs.uiHiResScale
-        );
+        cgi.R_DrawString(cgs.media.objectiveFont, xr.caption, x / scale[0], y / scale[1], -1, scale);
     }
     cgi.R_SetColor(NULL);
     return qtrue;

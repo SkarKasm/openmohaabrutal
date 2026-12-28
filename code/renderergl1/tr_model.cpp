@@ -1383,6 +1383,11 @@ void RB_SkelMesh(skelSurfaceGame_t *sf)
             }
             return;
         }
+        if (goreMode == GORE_DRAW_SKIN && backEnd.currentEntity->e.customShader && goreSurf >= 0
+            && goreSurf < gd->numSurfaces && gd->surf[goreSurf].numKeep < 0) {
+            // the inside of his skin: only of what has a hole in it (not his helmet, his pouches)
+            return;
+        }
     }
 
     //

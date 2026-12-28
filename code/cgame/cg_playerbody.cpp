@@ -36,6 +36,11 @@ static int      pbNumBones;             // 0: not a man we know, not drawn
 static int      pbFold[PB_MAX_BONES];   // 0 kept, 1 the head, 2 and 3 the arms from the collarbones on
 static int      pbJoint[4];             // the neck, and the bone each arm starts at
 static int      pbChest;                // the arms fold in between this and the neck
+static int      pbHand;                 // tag_weapon_right: what he holds hangs on it (-1: none)
+
+// his model as the server has it, this frame's or the last one's (the kill cam's first shot)
+static refEntity_t pbWorld;
+static int         pbWorldFrame;
 
 void CG_PlayerBody_Init(void)
 {
@@ -43,6 +48,8 @@ void CG_PlayerBody_Init(void)
     cg_playerBodyBack = cgi.Cvar_Get("cg_playerBodyBack", "10", CVAR_ARCHIVE);
     cg_playerBodyBehind = cgi.Cvar_Get("cg_playerBodyBehind", "15", CVAR_ARCHIVE);
     pbTiki            = NULL;
+    memset(&pbWorld, 0, sizeof(pbWorld));
+    pbWorldFrame = -1000;
 }
 
 static void PB_Learn(dtiki_t *tiki, float scale)
@@ -77,8 +84,172 @@ static void PB_Learn(dtiki_t *tiki, float scale)
             pbFold[i] = j == pbJoint[1] ? 1 : j == pbJoint[2] ? 2 : j == pbJoint[3] ? 3 : 0;
         }
     }
+    pbHand = -1;
+    for (i = 0; i < n; i++) {
+        if (!Q_stricmp(names + i * 32, "tag_weapon_right")) {
+            pbHand = i;
+        }
+    }
     pbChest = parents[pbJoint[1]] >= 0 ? parents[pbJoint[1]] : pbJoint[1];
     pbNumBones = n;
+}
+
+/*
+The kill cam's first shot (cg_xray.cpp): the player from outside, all of him, aiming where he aims,
+with his rifle in his hands.
+*/
+
+// the rifle he holds: the entity in his right hand that has a fire animation
+int CG_PlayerBody_Rifle(void)
+{
+    int i;
+
+    for (i = 0; cg.snap && i < cg.snap->numEntities; i++) {
+        const entityState_t *s = &cg.snap->entities[i];
+        dtiki_t             *tiki;
+        if (s->parent == cg.snap->ps.clientNum && s->modelindex > 0 && (tiki = cgi.R_Model_GetHandle(cgs.model_draw[s->modelindex])) != NULL
+            && cgi.Anim_NumForName(tiki, "fire") >= 0) {
+            return s->number;
+        }
+    }
+    return ENTITYNUM_NONE;
+}
+
+// a bone of a model posed there (12 floats a bone: a matrix by rows, then where it is), in the world
+static void PB_BoneInWorld(const refEntity_t *e, const float *bone, vec3_t origin, vec3_t axis[3])
+{
+    float s = e->tiki->load_scale * (e->scale > 0 ? e->scale : 1.0f);
+    int   r, k;
+
+    VectorCopy(e->origin, origin);
+    for (k = 0; k < 3; k++) {
+        VectorMA(origin, (bone[9 + k] + e->tiki->load_origin[k]) * s, e->axis[k], origin);
+    }
+    for (r = 0; axis && r < 3; r++) {
+        VectorClear(axis[r]);
+        for (k = 0; k < 3; k++) {
+            VectorMA(axis[r], bone[k * 3 + r], e->axis[k], axis[r]);
+        }
+    }
+}
+
+static qboolean PB_Stand(refEntity_t *body, float *pose, refEntity_t *rifle, vec3_t muzzle)
+{
+    static int    parents[PB_MAX_BONES];
+    static char   names[PB_MAX_BONES * 32];
+    static float  bones[PB_MAX_BONES * 12];
+    const entityState_t *s;
+    vec3_t        yaw;
+    int           i, n, num = CG_PlayerBody_Rifle();
+
+    if (!pbWorld.tiki || cg.clientFrame - pbWorldFrame > 5 || num == ENTITYNUM_NONE) {
+        return qfalse;
+    }
+    *body              = pbWorld;
+    body->reType       = RT_MODEL;
+    body->entityNumber = ENTITYNUM_NONE;
+    body->renderfx &= ~(RF_FIRST_PERSON | RF_THIRD_PERSON | RF_DEPTHHACK);
+    body->goreDraw  = NULL;
+    body->goreMode  = GORE_DRAW_NONE;
+    body->goreBones = NULL;
+    // (his bone controllers kept: they are what leans him into his aim, up or down)
+    VectorSet(yaw, 0, cg.refdefViewAngles[YAW], 0);
+    AnglesToAxis(yaw, body->axis);
+    VectorCopy(cg.predicted_player_state.origin, body->origin);
+    VectorCopy(body->origin, body->oldorigin);
+    n = cgi.Gore_GetPose(body, pose, PB_MAX_BONES);
+    if (n <= 0) {
+        return qfalse;
+    }
+    if (pbTiki != body->tiki) {
+        PB_Learn(body->tiki, body->scale);
+    }
+    if (pbNumBones != n || pbHand < 0) {
+        return qfalse;
+    }
+    if (cg.predicted_player_state.stats[STAT_BRUTAL] & STAT_BRUTAL_PRONE) {
+        if (!CG_Ragdoll_BorrowPose(body->tiki, pose, pbNumBones, "rifle_prone_aim", cg.time * 0.001f)) {
+            return qfalse;
+        }
+    }
+
+    s = &cg_entities[num].currentState;
+    memset(rifle, 0, sizeof(*rifle));
+    rifle->reType       = RT_MODEL;
+    rifle->hModel       = cgs.model_draw[s->modelindex];
+    rifle->tiki         = cgi.R_Model_GetHandle(rifle->hModel);
+    rifle->entityNumber = ENTITYNUM_NONE;
+    rifle->scale        = (s->scale > 0 ? s->scale : 1.0f) * (body->scale > 0 ? body->scale : 1.0f);
+    rifle->parentEntity = ENTITYNUM_NONE;
+    memset(rifle->shaderRGBA, 255, 4);
+    i                             = cgi.Anim_NumForName(rifle->tiki, "idle");
+    rifle->frameInfo[0].index     = i >= 0 ? i : 0;
+    rifle->frameInfo[0].weight    = 1;
+    rifle->actionWeight           = 1;
+    rifle->bone_tag               = NULL;
+    rifle->bone_quat              = NULL;
+    PB_BoneInWorld(body, pose + pbHand * 12, rifle->origin, rifle->axis);
+    {
+        // (as CG_AttachEntity hangs it there)
+        vec3_t own[3], hand[3];
+        AxisCopy(rifle->axis, hand);
+        for (i = 0; i < 3; i++) {
+            VectorMA(rifle->origin, s->attach_offset[i], hand[i], rifle->origin);
+        }
+        AnglesToAxis(s->angles, own);
+        if (s->attach_use_angles) {
+            MatrixMultiply(own, hand, rifle->axis);
+        } else {
+            AxisCopy(own, rifle->axis);
+        }
+    }
+    VectorCopy(rifle->origin, rifle->oldorigin);
+    VectorCopy(rifle->origin, rifle->lightingOrigin);
+
+    // its muzzle
+    n = cgi.TIKI_GetSkeleton(rifle->tiki, ENTITYNUM_NONE, rifle->scale, PB_MAX_BONES, parents, names, 32, bones);
+    for (i = 0; i < n && i < PB_MAX_BONES; i++) {
+        if (!Q_stricmp(names + i * 32, "tag_barrel")) {
+            if (cgi.Gore_GetPose(rifle, bones, PB_MAX_BONES) != n) {
+                return qfalse;
+            }
+            PB_BoneInWorld(rifle, bones + i * 12, muzzle, NULL);
+            return qtrue;
+        }
+    }
+    return qfalse;
+}
+
+qboolean CG_PlayerBody_Muzzle(vec3_t muzzle)
+{
+    static float pose[PB_MAX_BONES * 12];
+    refEntity_t  body, rifle;
+    vec3_t       d;
+
+    if (!PB_Stand(&body, pose, &rifle, muzzle)) {
+        return qfalse;
+    }
+    // (somewhere near him, or something in there isn't what it was taken for)
+    VectorSubtract(muzzle, cg.predicted_player_state.origin, d);
+    return VectorLength(d) < 160 ? qtrue : qfalse;
+}
+
+void CG_PlayerBody_RifleSound(const vec3_t origin)
+{
+    refEntity_t e;
+    int         num = CG_PlayerBody_Rifle();
+
+    if (num == ENTITYNUM_NONE) {
+        return;
+    }
+    memset(&e, 0, sizeof(e));
+    e.hModel       = cgs.model_draw[cg_entities[num].currentState.modelindex];
+    e.tiki         = cgi.R_Model_GetHandle(e.hModel);
+    e.entityNumber = num;
+    e.scale        = 1;
+    VectorCopy(origin, e.origin);
+    AxisClear(e.axis);
+    CG_EntitySoundCommands(cgi.Anim_NumForName(e.tiki, "fire"), num, &e, &cg_entities[num]);
 }
 
 void CG_PlayerBody_Add(centity_t *cent, const refEntity_t *worldModel, qboolean armsShown)
@@ -90,6 +261,23 @@ void CG_PlayerBody_Add(centity_t *cent, const refEntity_t *worldModel, qboolean 
     vec3_t        yaw, joint[4];
     qboolean      zoomed;
     int           i;
+
+    if (worldModel->tiki && worldModel->tiki != cg.pPlayerFPSModel) {
+        pbWorld      = *worldModel;
+        pbWorldFrame = cg.clientFrame;
+    }
+    if (CG_XRay_ShowsPlayer()) {
+        refEntity_t rifle;
+        vec3_t      muzzle;
+        if (PB_Stand(&body, pose, &rifle, muzzle)) {
+            memcpy(whole, pose, sizeof(float) * 12 * pbNumBones);
+            body.goreBones = pose;
+            CG_BrutalGore_Player(cent, &body, pose, whole, pbNumBones, qfalse);
+            cgi.R_AddRefEntityToScene(&body, ENTITYNUM_NONE);
+            cgi.R_AddRefEntityToScene(&rifle, ENTITYNUM_NONE);
+        }
+        return;
+    }
 
     if (!cg_playerBody || !cg_playerBody->integer || !worldModel->tiki || !cg.snap
         || (cg.snap->ps.pm_flags & (PMF_CAMERA_VIEW | PMF_TURRET | PMF_SPECTATING | PMF_INTERMISSION))

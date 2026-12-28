@@ -3829,8 +3829,8 @@ const vrGoreDraw_t *Gore_XRay( int body, const float *pose, const float from[3],
 	hole.a    = ToV3( from ) * METRES;
 	hole.d    = gore::norm( ToV3( dir ) );
 	hole.len  = std::max( len, 0.0f ) * METRES;
-	hole.r0   = 0.014f;
-	hole.r1   = 0.026f;
+	hole.r0   = 0.020f;
+	hole.r1   = 0.038f;
 	hole.seed = (unsigned)body * 7919u + 3;
 	BoreCut cut( hole );
 	xyz.clear();
@@ -3842,10 +3842,26 @@ const vrGoreDraw_t *Gore_XRay( int body, const float *pose, const float from[3],
 		const V3 p = v.p * ( 1.0f / METRES );
 		xyz.insert( xyz.end(), { p.x, p.y, p.z } );
 		nrm.insert( nrm.end(), { v.n.x, v.n.y, v.n.z } );
+		// torn and bloodied round the bullet's way through him, as far as it has got
+		float torn = 0;
+		if ( hole.len > 0 ) {
+			const V3 to = v.p - hole.a;
+			const float s = gore::dot( to, hole.d ), off = gore::len( to - hole.d * s );
+			const float r = hole.r0 + ( hole.r1 - hole.r0 ) * std::min( 1.0f, std::max( 0.0f, s / 0.8f ) );
+			const float ragged = 0.012f * sinf( v.p.x * 190 + v.p.y * 130 ) + 0.010f * sinf( v.p.z * 230 - v.p.y * 170 );
+			torn = std::max( 0.0f, std::min( 1.0f, 1.0f - ( off + ragged - r ) / 0.050f ) );
+			torn *= std::max( 0.0f, std::min( 1.0f, ( hole.len - s ) / 0.03f + 1.0f ) ) * 0.93f;
+		}
+		if ( !v.organ ) {
+			// the inside of a bone, seen through the hole in it: wet and dark
+			torn = std::max( torn, std::min( 0.85f, std::max( 0.0f, -gore::dot( v.n, L ) - 0.25f ) * 2.5f ) );
+		}
 		const float d = gore::dot( v.n, L ), lit = 0.42f + 0.58f * std::max( 0.0f, d ), wet = v.organ ? 0.25f * powf( std::max( 0.0f, d ), 14.0f ) : 0.0f;
 		static const float film[3] = { 0.93f, 0.97f, 1.06f };       // (bone: a little of the plate's blue)
 		for ( int c = 0; c < 3; c++ ) {
-			const float q = 255.0f * ( v.rgb[c] * ( v.organ ? 1.35f : 1.12f * film[c] ) * lit + wet );
+			static const float blood[3] = { 0.36f, 0.022f, 0.016f };
+			const float own = v.rgb[c] * ( v.organ ? 1.2f : 1.04f * film[c] );
+			const float q = 255.0f * ( ( own + ( blood[c] - own ) * torn ) * lit + wet + 0.12f * torn * powf( std::max( 0.0f, d ), 20.0f ) );
 			rgba.push_back( (unsigned char)( q > 255 ? 255 : ( q < 0 ? 0 : q ) ) );
 		}
 		rgba.push_back( 255 );
