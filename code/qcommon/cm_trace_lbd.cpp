@@ -969,9 +969,12 @@ void SV_TraceDeep(
 
     if (SV_DeepByMesh(iShooter)) {
         const int met = SV_MeshTrace(results, vStart, vEnd, iBrushMask, touch);
-        if (met >= 0) {
-            return; // (hit or missed, by his real shape)
+        if (met > 0) {
+            return; // (hit, by his real shape)
         }
+        // missed his drawn shape: the stock balls still count, so the player's round is never lost to the mesh test
+        // (a man running, or far off, is drawn a moment later than he was posed here, and a round that the game
+        // has always counted as a hit went through him to the wall behind)
     }
 
     // subtract the origin

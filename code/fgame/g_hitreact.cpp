@@ -891,6 +891,13 @@ static void HR_OrganShot(int num, int kinds)
     s->organs |= kinds;
     s->dieBy  = hrShots[num].by;
     s->dieMod = hrShots[num].mod;
+    if (s->pending > 0 && !kinds) {
+        // flesh alone: no organ to decide it, so the round does what it always did to his health (far off,
+        // a round in the flesh did nothing but bleed him, and he seemed not to be hit at all)
+        s->bled += hrShots[num].blood;
+        HR_Held(self, s);
+        return;
+    }
     if (s->pending > 0) {
         // (carved: from here on it is what it hit that counts, and the blood he loses by it)
         s->pending = 0;
@@ -1761,6 +1768,41 @@ qboolean G_HitReact_ClientCommand(gentity_t *ent, const char *cmd)
             hrShots[n].mod   = MOD_BULLET;
             hrShots[n].rifle = gi.Argc() >= 4 ? atoi(gi.Argv(3)) : 1;
             HR_OrganShot(n, atoi(gi.Argv(2)));
+        }
+        return qtrue;
+    }
+    if (!Q_stricmp(cmd, "hrfiretest")) {
+        // (g_hitreact_debug only: the player's gun fires once, as from the fire button)
+        if (g_hitreact_debug->integer && ent && ent->entity && ent->entity->IsSubclassOfPlayer()) {
+            Player *pl = (Player *)ent->entity;
+            Weapon *w  = pl->GetActiveWeapon(WEAPON_MAIN);
+            gi.Printf("FIRETEST: %s\n", w ? w->getName().c_str() : "no weapon");
+            if (w) {
+                w->Fire(FIRE_PRIMARY);
+            }
+        }
+        return qtrue;
+    }
+    if (!Q_stricmp(cmd, "hrtracetest")) {
+        // (g_hitreact_debug only: a round from the player's eye at an entity's middle, as BulletAttack traces it)
+        int first = gi.Argc() >= 2 ? atoi(gi.Argv(1)) : 0, n;
+        for (n = first ? first : 1; n < (first ? first + 1 : globals.num_entities); n++) {
+        Entity *t = n > 0 && n < globals.num_entities ? G_GetEntity(n) : NULL;
+        if (!first && (!t || !t->IsSubclassOfActor())) {
+            continue;
+        }
+        if (g_hitreact_debug->integer && ent && ent->entity && t && ent->entity->IsSubclassOfPlayer()) {
+            Player *pl = (Player *)ent->entity;
+            Vector  from = pl->EyePosition(), dir = t->centroid - from, to;
+            float   dist = dir.normalize();
+            trace_t tr;
+            to = from + dir * (dist + 2048);
+            gi.DeepShooter(pl->entnum);
+            tr = G_Trace(from, vec_zero, vec_zero, to, pl, MASK_SHOT_TRIG, false, "hrtracetest", true);
+            gi.DeepShooter(-1);
+            gi.Printf("TRACETEST: at %d, %.0f units: hit %d (%s) at %.0f units, location %d\n", n, dist, tr.entityNum,
+                      tr.ent && tr.ent->entity ? tr.ent->entity->getClassname() : "-", tr.fraction * (dist + 2048), tr.location);
+        }
         }
         return qtrue;
     }

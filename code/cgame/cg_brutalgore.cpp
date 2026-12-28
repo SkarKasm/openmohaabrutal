@@ -1660,8 +1660,19 @@ static void BG_Shot(int entityNum, const vec3_t where, const vec3_t dir, int dam
     }
     k = small ? Gore_ShotSmall(e->body, e->pose, p, d, rIn, energy, &r)
               : Gore_Shot(e->body, e->pose, p, d, rIn, rOut, energy, &r);
-    if (!k && BG_IsPlayer(entityNum) && BG_AimAt(e, point, dir, point)) {
-        // (the body he sees stands straighter than the one the server shot at: into the nearest of it)
+    if (!k) {
+        // (the server's point lies on his skin as it had him; a little before it, the round still finds him
+        // where he is drawn now)
+        vec3_t back;
+        VectorNormalize2(dir, back);
+        VectorMA(point, -8.0f, back, back);
+        BG_ToModel(e->origin, e->axis, e->scale, back, p, qfalse);
+        k = small ? Gore_ShotSmall(e->body, e->pose, p, d, rIn, energy, &r)
+                  : Gore_Shot(e->body, e->pose, p, d, rIn, rOut, energy, &r);
+    }
+    if (!k && BG_AimAt(e, point, dir, point)) {
+        // (the body drawn stands otherwise than the one the server shot at, his own, or a man far off or
+        // running: into the nearest of it, so no round that hit him goes uncarved)
         BG_ToModel(e->origin, e->axis, e->scale, point, p, qfalse);
         k = small ? Gore_ShotSmall(e->body, e->pose, p, d, rIn, energy, &r)
                   : Gore_Shot(e->body, e->pose, p, d, rIn, rOut, energy, &r);
