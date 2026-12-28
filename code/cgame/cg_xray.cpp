@@ -12,6 +12,10 @@ in the hit) stops the clock, and is shown as a film would, in cuts:
   XR_LINGER  still seen through, and round to where it came out
   XR_AFTER   his wound really cut, in slow motion; and back to the scope.
 
+A bullet that goes on and kills another behind him: after the first one's XR_BODY it is followed out of
+him (XR_FLY2 again if the next is some way off) into the next, XR_NEAR and XR_BODY, and so on; the
+last one has the rest.
+
 The time: com_killCam (common.c), how fast the game's clock goes. Everything here runs on the real one.
 The clock stops before the game has shown the shot itself, so the rifle's sound is played here, and
 what its fire animation does is left out when the clock goes on (CG_XRay_Mutes).
@@ -32,6 +36,8 @@ enum { XR_OFF, XR_MUZZLE, XR_FLY1, XR_FLY2, XR_NEAR, XR_BODY, XR_LINGER, XR_AFTE
 #define XR_BEHIND   27.0f   // and this far past it when it's out of him
 #define XR_SLOW     0.12f   // how slow the clock goes at the end
 #define XR_FIRES    0.12f   // into XR_MUZZLE: the shot
+#define XR_MEN      4       // the most one bullet is followed through
+#define XR_FAR      150.0f  // the next one is further off than this: the bullet is seen on its way
 #define XR_CHIPS    260
 #define XR_PUFFS    90
 #define XR_SIDES    28
@@ -56,8 +62,23 @@ typedef struct {
     int    kind;
 } xrChip_t;
 
+// one the bullet killed
+typedef struct {
+    int      entityNum;
+    vec3_t   point, shotDir;
+    int      damage, location, calibre;
+    qboolean wounded;
+    float    gap;           // from where it hit the one before
+    char     caption[64];
+} xrMan_t;
+
 static struct {
     int      phase;
+    xrMan_t  men[XR_MEN];
+    int      numMen, man;   // how many, and which it has got to
+    // the way to him, from where it hits him: seen from behind from there on, from beside him, and
+    // him seen through; and how far past that it's out of him
+    float    chase, near, before, behind;
     int      entityNum;
     vec3_t   start, hit, dir, side, up;
     float    dist;      // start to hit
@@ -66,10 +87,6 @@ static struct {
     int      lastMs;
     int      heldButtons;
     qboolean released;
-    // the hit itself, for when the bullet gets there
-    vec3_t   point, shotDir;
-    int      damage, location, calibre;
-    qboolean wounded;
     // as of this frame
     vec3_t   bullet;
     float    spin;
@@ -80,7 +97,6 @@ static struct {
     float    lastHit;       // how far along the last thing it went through was
     float    bored;     // how far past the start of the X-ray the bullet had got last frame
     int      flash;
-    char     caption[64];
 } xr;
 
 static xrChip_t xrChips[XR_CHIPS];
@@ -325,7 +341,14 @@ qboolean CG_XRay_ShowsPlayer(void)
 // the man it is about: drawn as finely as can be, however many others are near
 qboolean CG_XRay_IsTarget(int entityNum)
 {
-    return xr.phase != XR_OFF && entityNum == xr.entityNum ? qtrue : qfalse;
+    int i;
+
+    for (i = 0; xr.phase != XR_OFF && i < xr.numMen; i++) {
+        if (xr.men[i].entityNum == entityNum) {
+            return qtrue;
+        }
+    }
+    return qfalse;
 }
 
 // an entity's animation is about to do something: is it the shot that was shown here?
@@ -387,14 +410,14 @@ static void XR_At(const vec3_t from, float along, float side, float up, vec3_t o
 static void XR_PickPlace(void)
 {
     static const float ups[] = {5, 13, -4}, alongs[] = {0, 12, -13};
-    float              best = -1, first = random() < 0.5f ? 1 : -1;
+    float              best = -1, first = xr.man ? (xr.camSide > 0 ? 1 : -1) : random() < 0.5f ? 1 : -1;
     int                u, a, s;
 
     for (u = 0; u < 3; u++) {
         for (a = 0; a < 3; a++) {
             for (s = 0; s < 2; s++) {
                 vec3_t eye, at;
-                float  side = (s ? -first : first) * 31, score = -0.12f * u - 0.1f * a - 0.02f * s;
+                float  side = (s ? -first : first) * 31, score = -0.12f * u - 0.1f * a - (xr.man ? 0.5f : 0.02f) * s; // (the same side of the line from one man to the next)
 
                 XR_At(xr.hit, alongs[a], side, ups[u], eye);
                 score += 3 * XR_Clear(xr.hit, eye, 3);
@@ -417,6 +440,84 @@ static void XR_PickPlace(void)
     }
 }
 
+// the bullet's next man: how it gets to him, and where he is watched from
+static void XR_Take(int i)
+{
+    const xrMan_t *m    = &xr.men[i];
+    float          left = xr.dist, room;
+
+    xr.man = i;
+    if (i) {
+        left = Q_max(m->gap - xr.behind, 4.0f); // (from where it was left, out of the last one)
+    }
+    xr.entityNum = m->entityNum;
+    VectorCopy(m->point, xr.hit);
+    if (!i) {
+        xr.chase = left * 0.53f;
+        xr.near  = Q_min(75.0f, left * 0.3f);
+    } else if (left > XR_FAR) {
+        xr.chase = left - 14;
+        xr.near  = Q_min(75.0f, left * 0.3f);
+    } else {
+        xr.chase = xr.near = left;
+    }
+    xr.before = Q_min(XR_BEFORE, xr.near * 0.65f);
+    // (one close behind him: he has his share of the room between them)
+    room      = i + 1 < xr.numMen ? xr.men[i + 1].gap * 0.6f : XR_BEHIND;
+    xr.behind = Q_min(XR_BEHIND, room);
+    xr.entered = xr.left = qfalse;
+    xr.lastHit = xr.bored = 0;
+    xr.flash              = 0;
+    XR_PickPlace();
+}
+
+static void XR_AddMan(int entityNum, const vec3_t point, const vec3_t dir, int damage, int location, int calibre)
+{
+    static const char *kills[XR_MEN] = {"", "DOUBLE KILL   ", "TRIPLE KILL   ", "QUADRUPLE KILL   "};
+    xrMan_t *m = &xr.men[xr.numMen];
+    char     what[48];
+    vec3_t   d;
+
+    memset(m, 0, sizeof(*m));
+    m->entityNum = entityNum;
+    m->damage    = damage;
+    m->location  = location;
+    m->calibre   = calibre;
+    VectorCopy(point, m->point);
+    VectorCopy(dir, m->shotDir);
+    if (xr.numMen) {
+        VectorSubtract(point, xr.men[xr.numMen - 1].point, d);
+        m->gap = DotProduct(d, xr.dir);
+    }
+    CG_BrutalGore_XRayCaption(entityNum, point, xr.dir, location, what, sizeof(what));
+    VectorSubtract(point, xr.start, d);
+    Com_sprintf(m->caption, sizeof(m->caption), "%s%s   %d m", kills[xr.numMen], what,
+        (int)((VectorLength(d) + 30) * 0.0254f * 0.75f + 0.5f));
+    xr.numMen++;
+}
+
+// the same bullet, gone on into another: is he one more to follow it through?
+static qboolean XR_Another(int entityNum, const vec3_t point, const vec3_t dir, int damage, int location, int calibre)
+{
+    vec3_t d;
+    float  gap;
+
+    // (all it hit is told of at once, before a frame of the kill cam has been shown)
+    if (xr.phase == XR_OFF || xr.total > 0 || xr.numMen >= XR_MEN || CG_XRay_IsTarget(entityNum)
+        || !CG_BrutalGore_XRayReady(entityNum)) {
+        return qfalse;
+    }
+    VectorSubtract(point, xr.men[xr.numMen - 1].point, d);
+    gap = DotProduct(d, xr.dir);
+    VectorMA(d, -gap, xr.dir, d);
+    if (gap < 6 || VectorLength(d) > 4 + gap * 0.05f) {
+        return qfalse;
+    }
+    XR_AddMan(entityNum, point, dir, damage, location, calibre);
+    XR_Take(0); // (what is behind the first of them has changed)
+    return qtrue;
+}
+
 /*
 =================
 CG_XRay_Begin
@@ -430,7 +531,10 @@ qboolean CG_XRay_Begin(int entityNum, const vec3_t point, const vec3_t dir, int 
     vec3_t d, eye, head;
     int    i;
 
-    if (xr.phase != XR_OFF || !cg_xrayKill || !cg_xrayKill->integer || !cg.snap || cgs.gametype != GT_SINGLE_PLAYER
+    if (xr.phase != XR_OFF) {
+        return XR_Another(entityNum, point, dir, damage, location, calibre);
+    }
+    if (!cg_xrayKill || !cg_xrayKill->integer || !cg.snap || cgs.gametype != GT_SINGLE_PLAYER
         || cg.demoPlayback || cg.snap->ps.stats[STAT_HEALTH] <= 0
         || (cg.snap->ps.pm_flags & (PMF_CAMERA_VIEW | PMF_INTERMISSION)) || random() >= cg_xrayChance->value
         || !CG_BrutalGore_XRayReady(entityNum)) {
@@ -444,14 +548,8 @@ qboolean CG_XRay_Begin(int entityNum, const vec3_t point, const vec3_t dir, int 
     memset(xrChips, 0, sizeof(xrChips));
     memset(xrPuffs, 0, sizeof(xrPuffs));
     XR_LoadBullet();
-    VectorCopy(point, xr.point);
     VectorCopy(point, xr.hit);
-    VectorCopy(dir, xr.shotDir);
     VectorNormalize2(dir, xr.dir);
-    xr.entityNum = entityNum;
-    xr.damage    = damage;
-    xr.location  = location;
-    xr.calibre   = calibre;
     xr.dist      = VectorLength(d) - 30;
     VectorMA(xr.hit, -xr.dist, xr.dir, xr.start);
     VectorCopy(xr.start, xr.bullet);
@@ -463,9 +561,8 @@ qboolean CG_XRay_Begin(int entityNum, const vec3_t point, const vec3_t dir, int 
     CrossProduct(xr.dir, d, xr.side);
     VectorNormalize(xr.side);
     CrossProduct(xr.side, xr.dir, xr.up);
-    XR_PickPlace();
-    CG_BrutalGore_XRayCaption(entityNum, xr.hit, xr.dir, location, xr.caption, sizeof(xr.caption));
-    Q_strcat(xr.caption, sizeof(xr.caption), va("   %d m", (int)((xr.dist + 30) * 0.0254f * 0.75f + 0.5f)));
+    XR_AddMan(entityNum, point, dir, damage, location, calibre);
+    XR_Take(0);
     xr.heldButtons = XR_Buttons();
     xr.lastMs      = cgi.Milliseconds();
 
@@ -492,11 +589,17 @@ static float XR_Smooth(float t)
     return t * t * (3 - 2 * t);
 }
 
-static void XR_Wound(void)
+// the wounds of those it has been through, up to and with this one, really cut
+static void XR_Wound(int upTo)
 {
-    if (!xr.wounded) {
-        xr.wounded = qtrue;
-        CG_BrutalGore_XRayWound(xr.entityNum, xr.point, xr.shotDir, xr.damage, xr.location, xr.calibre);
+    int i;
+
+    for (i = 0; i < xr.numMen && i <= upTo; i++) {
+        xrMan_t *m = &xr.men[i];
+        if (!m->wounded) {
+            m->wounded = qtrue;
+            CG_BrutalGore_XRayWound(m->entityNum, m->point, m->shotDir, m->damage, m->location, m->calibre);
+        }
     }
 }
 
@@ -615,10 +718,45 @@ static void XR_Fire(void)
     }
 }
 
+static void XR_Out(void)
+{
+    xr.left = qtrue;
+    XR_Burst(Q_max(xr.lastHit, 5.0f) + 1.5f, qtrue);
+    XR_Sound("sound/brutalgore/xray_out.wav", 1.0f, 1.0f);
+}
+
+static float XR_Seconds(void)
+{
+    // (hardly any way to the next one: he is there at once)
+    return xr.phase == XR_NEAR && xr.near < 45 ? 0.4f : xrSeconds[xr.phase];
+}
+
 static void XR_Next(void)
 {
-    xr.phase++;
+    int next = xr.man + 1;
+
     xr.t = 0;
+    if (xr.phase == XR_BODY && next < xr.numMen) {
+        // out of him, and on into the one behind
+        if (xr.entered && !xr.left) {
+            XR_Out();
+        }
+        XR_Wound(xr.man);
+        while (next < xr.numMen && !CG_BrutalGore_XRayReady(xr.men[next].entityNum)) {
+            XR_Wound(next);
+            if (next + 1 < xr.numMen) {
+                xr.men[next + 1].gap += xr.men[next].gap;
+            }
+            next++;
+        }
+        if (next < xr.numMen) {
+            XR_Take(next);
+            xr.phase = xr.chase > xr.near ? XR_FLY2 : XR_NEAR;
+            XR_Sound("sound/brutalgore/xray_fly.wav", 0.7f, 0.85f);
+            return;
+        }
+    }
+    xr.phase++;
     switch (xr.phase) {
     case XR_FLY1:
         XR_Sound("sound/brutalgore/xray_fly.wav", 0.8f, 1.0f);
@@ -627,7 +765,7 @@ static void XR_Next(void)
         XR_Sound("sound/brutalgore/xray_fly.wav", 0.7f, 0.72f);
         break;
     case XR_AFTER:
-        XR_Wound();
+        XR_Wound(xr.numMen);
         break;
     }
 }
@@ -644,7 +782,7 @@ void CG_XRay_Frame(void)
 {
     vec3_t  eye, look, from, mins = {-2.5f, -2.5f, -2.5f}, maxs = {2.5f, 2.5f, 2.5f}, fwd;
     trace_t tr;
-    float   dt, f, e, fov, roll = 0, nearLen, side;
+    float   dt, f, e, fov, roll = 0, side;
     int     now, buttons, k;
 
     if (xr.phase == XR_OFF) {
@@ -666,7 +804,7 @@ void CG_XRay_Frame(void)
         if (!xr.fired) {
             XR_Fire();
         }
-        XR_Wound();
+        XR_Wound(xr.numMen);
         CG_XRay_Stop();
         return;
     }
@@ -678,7 +816,7 @@ void CG_XRay_Frame(void)
     if (!xr.fired && (xr.phase != XR_MUZZLE || xr.t >= XR_FIRES)) {
         XR_Fire();
     }
-    if (xr.t >= xrSeconds[xr.phase]) {
+    if (xr.t >= XR_Seconds()) {
         if (xr.phase == XR_AFTER) {
             CG_XRay_Stop();
             return;
@@ -687,9 +825,8 @@ void CG_XRay_Frame(void)
     }
 
     // the bullet, the camera and what it looks at
-    f       = xr.t / xrSeconds[xr.phase];
-    nearLen = Q_min(75.0f, xr.dist * 0.3f);
-    side    = xr.camSide > 0 ? 1 : -1;
+    f    = xr.t / XR_Seconds();
+    side = xr.camSide > 0 ? 1 : -1;
     switch (xr.phase) {
     case XR_MUZZLE:
         // (out of the barrel at once, then hanging in the air in front of it)
@@ -716,7 +853,7 @@ void CG_XRay_Frame(void)
         break;
     case XR_FLY2:
         // from behind it, and in on him
-        VectorMA(xr.start, xr.dist * 0.47f + (xr.dist * 0.53f - nearLen) * (0.35f * f + 0.65f * f * f), xr.dir, xr.bullet);
+        VectorMA(xr.hit, -xr.chase + (xr.chase - xr.near) * (0.35f * f + 0.65f * f * f), xr.dir, xr.bullet);
         XR_At(xr.bullet, -15 + 5 * f, (4.5f - 2.5f * f) * side, 3.4f - 1.4f * f, eye);
         XR_At(xr.bullet, 26, 0, 0, look);
         VectorCopy(xr.bullet, from);
@@ -729,18 +866,21 @@ void CG_XRay_Frame(void)
             float s     = xr.phase == XR_NEAR ? 0 : xr.phase == XR_BODY ? 0.62f * f * f : xr.phase == XR_LINGER ? 0.62f + 0.38f * (1 - (1 - f) * (1 - f)) : 1;
             float a     = xr.phase == XR_AFTER ? XR_Smooth(f) : 0;
             float angle = DEG2RAD(-46 + 118 * s), away = fabs(xr.camSide) * (1 + 0.8f * a);
+            // the one before him falls too: further off, to see them both
+            float both = xr.man && xr.men[xr.man].gap < 160 ? xr.men[xr.man].gap * a : 0;
+            away += both * 0.7f;
 
             if (xr.phase == XR_NEAR) {
-                VectorMA(xr.hit, -XR_BEFORE - (nearLen - XR_BEFORE) * (1 - f) * (1 - 0.35f * f), xr.dir, xr.bullet);
+                VectorMA(xr.hit, -xr.before - (xr.near - xr.before) * (1 - f) * (1 - 0.35f * f), xr.dir, xr.bullet);
             } else if (xr.phase == XR_BODY) {
                 // slowest in the middle of him
                 e = 0.5f + 0.5f * (0.45f * (2 * f - 1) + 0.55f * (2 * f - 1) * (2 * f - 1) * (2 * f - 1));
-                VectorMA(xr.hit, -XR_BEFORE + e * (XR_BEFORE + XR_BEHIND), xr.dir, xr.bullet);
+                VectorMA(xr.hit, -xr.before + e * (xr.before + xr.behind), xr.dir, xr.bullet);
             } else {
-                VectorMA(xr.hit, XR_BEHIND + (xr.phase == XR_LINGER ? 260 * xr.t * xr.t : 1000), xr.dir, xr.bullet);
+                VectorMA(xr.hit, xr.behind + (xr.phase == XR_LINGER ? 260 * xr.t * xr.t : 1000), xr.dir, xr.bullet);
             }
             XR_At(xr.hit, xr.camAlong + away * sin(angle), away * cos(angle) * side, xr.camUp + 5 * a, eye);
-            XR_At(xr.hit, xr.phase == XR_NEAR ? -7 + 4 * f : -3 + 7 * s, 0, 0, look);
+            XR_At(xr.hit, (xr.phase == XR_NEAR ? -7 + 4 * f : -3 + 7 * s) - both * 0.5f, 0, 0, look);
             VectorCopy(xr.hit, from);
             fov = 50 - 5 * s + 9 * a;
         }
@@ -752,9 +892,7 @@ void CG_XRay_Frame(void)
     }
     if (xr.entered && !xr.left
         && (xr.phase != XR_BODY || DotProduct(xr.bullet, xr.dir) > DotProduct(xr.hit, xr.dir) + Q_max(xr.lastHit, 5.0f) + 3)) {
-        xr.left = qtrue;
-        XR_Burst(Q_max(xr.lastHit, 5.0f) + 1.5f, qtrue);
-        XR_Sound("sound/brutalgore/xray_out.wav", 1.0f, 1.0f);
+        XR_Out();
     }
 
     // not through a wall: nearer, if there is one
@@ -817,13 +955,13 @@ qboolean CG_XRay_Body(int entityNum, vec3_t from, vec3_t dir, float *len, vec3_t
     vec3_t d;
 
     if (entityNum != xr.entityNum || xr.phase < XR_NEAR || xr.phase > XR_LINGER
-        || (xr.phase == XR_NEAR && xr.t < xrSeconds[XR_NEAR] - 0.4f)) {
+        || (xr.phase == XR_NEAR && xr.t < XR_Seconds() - 0.4f)) {
         return qfalse;
     }
     VectorMA(xr.hit, -XR_BEFORE, xr.dir, from);
     VectorCopy(xr.dir, dir);
     VectorSubtract(xr.bullet, from, d);
-    *len = xr.phase == XR_NEAR ? 0 : Q_min(DotProduct(d, xr.dir), XR_BEFORE + XR_BEHIND + 20);
+    *len = xr.phase == XR_NEAR ? 0 : Q_max(Q_min(DotProduct(d, xr.dir), XR_BEFORE + XR_BEHIND + 20), 0.0f);
     // lit from over the camera's shoulder
     VectorScale(cg.refdef.viewaxis[0], -0.7f, light);
     VectorMA(light, 0.6f, cg.refdef.viewaxis[2], light);
@@ -1121,10 +1259,10 @@ qboolean CG_XRay_Draw2D(void)
     if (cgs.media.objectiveFont && xr.phase >= XR_BODY) {
         float c[4] = {0.92f, 0.94f, 0.97f, 0}, x, y, scale[2] = {cgs.uiHiResScale[0] * 1.9f, cgs.uiHiResScale[1] * 1.9f};
         c[3] = xr.phase == XR_BODY ? XR_Smooth((xr.t - 1.1f) / 0.4f) : 1;
-        x    = (w - cgi.UI_FontStringWidth(cgs.media.objectiveFont, xr.caption, -1) * scale[0]) * 0.5f;
+        x    = (w - cgi.UI_FontStringWidth(cgs.media.objectiveFont, xr.men[xr.man].caption, -1) * scale[0]) * 0.5f;
         y    = h - bar * 0.78f;
         cgi.R_SetColor(c);
-        cgi.R_DrawString(cgs.media.objectiveFont, xr.caption, x / scale[0], y / scale[1], -1, scale);
+        cgi.R_DrawString(cgs.media.objectiveFont, xr.men[xr.man].caption, x / scale[0], y / scale[1], -1, scale);
     }
     cgi.R_SetColor(NULL);
     return qtrue;

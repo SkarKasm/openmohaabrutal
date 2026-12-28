@@ -2240,6 +2240,7 @@ float BulletAttack(
     float    throughThingFrac;
     float    oldfrac;
     int      bulletbits;
+    bool     bKilledScoped; // Brutal gore: it just killed an enemy, from a rifle with a scope
 
     lastSurfaceFlags = 0;
     iNumHit          = 0;
@@ -2393,6 +2394,8 @@ float BulletAttack(
                     ent = NULL;
                 }
 
+                bKilledScoped = false;
+
                 if (ent && ent != world && ent != owner) {
                     if (ent->takedamage) {
                         if (g_gametype->integer == GT_SINGLE_PLAYER && !iNumHit) {
@@ -2422,6 +2425,9 @@ float BulletAttack(
 
                         damage_total += original_value - ent->health;
 
+                        bKilledScoped = g_gametype->integer == GT_SINGLE_PLAYER
+                                     && BrutalGore_XRay(owner, weap, ent, original_value, meansofdeath);
+
                         // Brutal gore: the client carves the wound into the body (cg_brutalgore.cpp)
                         if (g_gametype->integer == GT_SINGLE_PLAYER && ent->IsSubclassOfSentient()
                             && !(trace.contents & CONTENTS_CLAYPIDGEON)) {
@@ -2438,7 +2444,7 @@ float BulletAttack(
                             gi.MSG_WriteShort((int)(newdamage < 0 ? 0 : (newdamage > 32767 ? 32767 : newdamage)));
                             gi.MSG_WriteByte(
                                 BrutalGore_Calibre(weap, meansofdeath, damage) | (BrutalGore_Spared(ent) ? BG_CALIBRE_SPARED : 0)
-                                | (BrutalGore_XRay(owner, weap, ent, original_value, meansofdeath) ? BG_CALIBRE_XRAY : 0)
+                                | (bKilledScoped ? BG_CALIBRE_XRAY : 0)
                             );
                             gi.MSG_EndCGM();
                         }
@@ -2489,6 +2495,7 @@ float BulletAttack(
                     if (trace.surfaceFlags & (SURF_FOLIAGE | SURF_GLASS | SURF_PUDDLE | SURF_PAPER)
                         || trace.contents & (CONTENTS_CLAYPIDGEON | CONTENTS_WATER)
                         || (g_protocol < protocol_e::PROTOCOL_MOHTA && trace.startsolid)
+                        || bKilledScoped // Brutal gore: a sniper's round goes on into whoever is behind him
                         || (bulletlarge && trace.ent
                             && (g_protocol < protocol_e::PROTOCOL_MOHTA || (trace.ent->r.contents & CONTENTS_BBOX))
                             && !trace.ent->r.bmodel && trace.ent->entity->takedamage)

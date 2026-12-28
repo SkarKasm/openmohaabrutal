@@ -163,6 +163,8 @@ lean, use and prone on our keys, and prone has a line of its own in the menu. A 
   from beside the man as it comes in. He is seen through, and it goes through his skeleton and organs, boring its hole (`Gore_XRay`),
   while the camera goes round from where it went in to where it came out. Then the wound is cut as any other and he falls in slow
   motion. Fire, use or jump skips it. With no room in front of the rifle the first shot is left out.
+- One bullet, several kills (up to `XR_MEN`, 4): a scoped round that kills goes on into whoever is behind (`bKilledScoped`, `BulletAttack`),
+  and the kill cam follows it out of each into the next. All the hits of a shot come in one message, before its first frame (`XR_Another`).
 - The clock stops before the rifle's fire animation has been seen, so its sound is played by the kill cam (`CG_EntitySoundCommands`),
   and what that animation does is left out when the clock goes on (`CG_XRay_Mutes`).
 - The player's model and rifle in the first shot: `PB_Stand`, cg_playerbody.cpp.
