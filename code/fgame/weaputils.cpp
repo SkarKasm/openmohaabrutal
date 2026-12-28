@@ -2404,9 +2404,11 @@ float BulletAttack(
             while (trace.fraction < 1.0f) {
                 Vector vDeltaTrace;
 
+                gi.DeepShooter(owner && owner->IsSubclassOfPlayer() ? owner->entnum : -1);
                 trace = G_Trace(
                     vTraceStart, vec_zero, vec_zero, vTraceEnd, newowner, MASK_SHOT_TRIG, false, "BulletAttack", true
                 );
+                gi.DeepShooter(-1);
 
                 vTmpEnd = trace.endpos;
 
@@ -2571,6 +2573,20 @@ float BulletAttack(
                                 !BrutalGore_Maybe(owner, weap, ent, meansofdeath) ? 0
                                 : BG_HIT_MAYBE | (G_HitReact_WouldBeLast(ent) ? BG_HIT_MAYBELAST : 0)
                             );
+                            {
+                                // (where on him, on which bone: he has moved on by the time the client has this)
+                                int   bone = -1;
+                                float at[3];
+                                if (!gi.DeepHit(ent->entnum, &bone, at)) {
+                                    bone = -1;
+                                }
+                                gi.MSG_WriteShort(bone);
+                                if (bone >= 0) {
+                                    gi.MSG_WriteFloat(at[0]);
+                                    gi.MSG_WriteFloat(at[1]);
+                                    gi.MSG_WriteFloat(at[2]);
+                                }
+                            }
                             gi.MSG_EndCGM();
                         }
                     }

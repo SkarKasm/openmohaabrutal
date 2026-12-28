@@ -228,6 +228,19 @@ lean, use and prone on our keys, and prone has a line of its own in the menu. A 
   played what an animation does first in every frame of its first hundredth of a second: the cry begun over and over, with another voice and
   pitch each time. He cries out with a plain sound now, and the client does an animation's first commands once (`CG_ModelAnim`).
 
+## What is drawn is what is hit (`sv_meshHits` 1)
+
+The stock game tests a round against two balls for each of 19 parts, up to nine units across the radius: nearly a third of its hits, for shots aimed around a man's outline, touch nothing of him. In single player the player's own rounds are tested against the model's triangles instead (`SV_MeshTrace`, `qcommon/cm_trace_lbd.cpp`), 0.4 units of a round's thickness allowed.
+
+- Where he was seen: the client draws everybody between the last two server frames, so the server keeps the last four (`SV_DeepRemember`, after each `RunFrame`) and puts him back to the time of the player's last command (`SV_DeepShown`). A living ragdoll is hit in the ragdoll's pose.
+- The hit message carries the bone and the point on it (`gi.DeepHit`), and the client puts the wound there on him as he is by then.
+- Which part it was: the triangle's bone for a limb, `cm_bodypart.h` for the rest. The helmet and dogs' parts by the balls, as before.
+- Everybody else's rounds still go by the balls, so the enemies' aim is as it was. `gi.DeepShooter` says whose round it is, also after it has gone through someone.
+
+## Getting up (`cg_getUpAnim` 1)
+
+A man knocked down gets up with the game's own animations (`RD_GetUpAnimBegin`, `cgame/cg_ragdoll.cpp`) instead of HitReact's physics: on his back `<weapon>_pain_floortoknees` and `<weapon>_pain_kneestostand`, on his front `<weapon>_pronetocrouch`. They play where he lies, turned the way he lies, blended at the joints out of the ragdoll's pose and at the end into what the server has him doing. The client says how long it takes (`hrgetupyaw`), and the server holds him that long. Shot on the way up, the physics takes him over from the pose he's drawn in (`HR_BodyFromBones`). A model without these animations gets up as physics.
+
 ## Saves and changed level scripts
 
 A save keeps the place each level script had got to in its code. Loading one after a mod changed that script went on from

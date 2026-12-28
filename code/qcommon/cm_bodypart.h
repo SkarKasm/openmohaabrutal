@@ -70,8 +70,10 @@ static float BP_Capsule(const float *s, const float *d, const float *a, const fl
 }
 
 // from: outside him; dir: a unit vector. up: the way the head's bone points (to the crown), face: the way he faces.
-// Returns the hit location (HITLOC_*, 1 for the helmet's), -1 if it passes well clear of all of them.
-static int BP_Find(const float *from, const float *dir, const float j[BP_JOINTS][3], const float *up, const float *face)
+// Returns the hit location (HITLOC_*, 1 for the helmet's), -1 if it passes further than slack from all of them.
+// limbs 0: his arms and legs left out.
+static int BP_Find(const float *from, const float *dir, const float j[BP_JOINTS][3], const float *up, const float *face,
+                   float slack = 6, int limbs = 1)
 {
     float side[3], hips[3], toes[3], best = 1e9f, near_ = 1e9f, l;
     int   k, found = -1, nearest = -1;
@@ -125,7 +127,7 @@ static int BP_Find(const float *from, const float *dir, const float j[BP_JOINTS]
         BP_TRY(5, k ? 4.6f : 5.4f, BP_ON(BP_SPINE1, side, k * 3.4f), BP_ON(BP_SPINE, hips, k * 3.4f))
         BP_TRY(6, k ? 4.8f : 5.4f, BP_ON(BP_SPINE, hips, k * 3.4f), BP_ON(BP_PELVIS, hips, k * 3.6f))
     }
-    for (k = 0; k < 2; k++) {
+    for (k = 0; k < 2 && limbs; k++) {
         BP_TRY(7 + k, 2.8f, BP_MIX(BP_RUPPERARM + k, BP_RFOREARM + k, 0.12f, side, 0), BP_AT(BP_RFOREARM + k, 0, 0, 0))
         BP_TRY(9 + k, 4.0f, BP_AT(BP_RTHIGH + k, 0, 0, 0), BP_AT(BP_RCALF + k, 0, 0, 0))
         BP_TRY(11 + k, 2.2f, BP_AT(BP_RFOREARM + k, 0, 0, 0), BP_AT(BP_RHAND + k, 0, 0, 0))
@@ -136,7 +138,7 @@ static int BP_Find(const float *from, const float *dir, const float j[BP_JOINTS]
     if (found >= 0) {
         return found;
     }
-    return near_ < 6 ? nearest : -1;
+    return near_ < slack ? nearest : -1;
 #undef BP_TRY
 #undef BP_AT
 #undef BP_ON

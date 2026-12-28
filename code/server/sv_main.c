@@ -1133,6 +1133,7 @@ void SV_Frame( int msec ) {
 
 			// let everything in the world think and move
 			ge->RunFrame( svs.time, frameMsec );
+			SV_DeepRemember(); // Brutal gore: how everybody stands now, as the player will see it (cm_trace_lbd.cpp)
 
 			err = ge->errorMessage;
 			if( err )

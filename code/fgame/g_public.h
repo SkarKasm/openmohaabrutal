@@ -503,6 +503,13 @@ typedef struct gameImport_s {
 
     cvar_t *fsDebug;
 
+    /**
+     * Brutal gore: which bone of him the player's round met last, and where on it (cm_trace_lbd.cpp)
+     */
+    qboolean (*DeepHit)(int entnum, int *bone, float *local);
+    // whose round is being traced, -1 when it's done
+    void (*DeepShooter)(int entnum);
+
 } game_import_t;
 
 typedef struct gameExport_s {

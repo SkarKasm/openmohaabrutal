@@ -173,6 +173,15 @@ typedef struct {
     // a flinch (cg_ragdollFlinchHits): alive, a moment in the physics
     bool flinch;
     int  flinchStart;
+
+    // getting up with the game's animations (RD_GetUpAnimBegin)
+    int    guAnim[2];                     // the second -1: only the one
+    float  guFrom[2], guSpeed[2];
+    int    guMs[2], guOut;
+    float  guYaw;                         // radians
+    vec3_t guOrigin;
+    vec3_t guAxis[RD_MAX_BONES][3];       // the pose he lay in, world
+    vec3_t guPos[RD_MAX_BONES];
 } ragdoll_t;
 
 typedef struct {
@@ -1338,6 +1347,9 @@ The frame
 */
 
 // what HitReact tells the game about the living (the dead have no events): to the server
+static int  RD_GetUpAnimBegin(void *user);
+static void RD_GetUpAnimAbort(void *user);
+
 static void RD_HostEvent(void *user, int event, const float *args)
 {
     ragdoll_t *rd = (ragdoll_t *)user;
@@ -1355,8 +1367,10 @@ void CG_Ragdoll_Init(void)
     memset(&host, 0, sizeof(host));
     host.print = RD_HostPrint;
     host.event = RD_HostEvent;
-    // (trace NULL: HitReact traces the level it was given; getUpPose NULL: he gets up into the
-    // pose his body was made in, standing, as he was hit)
+    // (trace NULL: HitReact traces the level it was given; getUpPose NULL: with no animation for it
+    // he gets up as physics, into the pose his body was made in, standing, as he was hit)
+    host.getUpAnimBegin = RD_GetUpAnimBegin;
+    host.getUpAnimAbort = RD_GetUpAnimAbort;
     HR_SetHost(&host);
     RD_Options();
     memset(rdBlasts, 0, sizeof(rdBlasts));
@@ -2038,6 +2052,373 @@ static void RD_TrackStill(rdTrack_t *t, centity_t *cent, refEntity_t *model)
 
 /*
 =================
+Getting up off the floor (cg_getUpAnim)
+
+With the game's own animations: on his back, the wounded man's "floortoknees" and then
+"kneestostand" for the weapon in his hands; on his front, "pronetocrouch", then up into what he
+does next. Played where he lies, turned the way he lies (HitReact's getUpProne, getUpSitYaw),
+from the pose the ragdoll left him in, joint by joint.
+=================
+*/
+#define RD_GU_IN_MS     600    // out of the ragdoll's pose, into the animation
+#define RD_GU_CROSS_MS  200    // from one animation into the next (they all but meet)
+#define RD_GU_OUT_MS    450    // and into what the server has him doing
+#define RD_GU_OUTLOW_MS 700    // ...from a crouch
+
+static void RD_M3Mul(const float *a, const float *b, float *o);
+static void RD_M3T(const float *a, float *o);
+static void RD_V3M(const float *v, const float *m, float *o);
+
+static float RD_Smooth(float f)
+{
+    f = f < 0 ? 0 : (f > 1 ? 1 : f);
+    return f * f * (3 - 2 * f);
+}
+
+// a turn (rows) eased from a to b, the short way round
+static void RD_TurnBetween(const float *a, const float *b, float f, float *out)
+{
+    float  at[9], d[9], turn[9], q[4], half, s, c;
+    vec3_t v;
+
+    RD_M3T(a, at);
+    RD_M3Mul(at, b, d); // (out = a * d^f)
+    // (by its biggest part: near a half turn the others are all but nothing)
+    if (d[0] + d[4] + d[8] > 0) {
+        q[3] = 1 + d[0] + d[4] + d[8];
+        q[0] = d[5] - d[7];
+        q[1] = d[6] - d[2];
+        q[2] = d[1] - d[3];
+    } else if (d[0] >= d[4] && d[0] >= d[8]) {
+        q[0] = 1 + d[0] - d[4] - d[8];
+        q[1] = d[1] + d[3];
+        q[2] = d[2] + d[6];
+        q[3] = d[5] - d[7];
+    } else if (d[4] >= d[8]) {
+        q[0] = d[1] + d[3];
+        q[1] = 1 - d[0] + d[4] - d[8];
+        q[2] = d[5] + d[7];
+        q[3] = d[6] - d[2];
+    } else {
+        q[0] = d[2] + d[6];
+        q[1] = d[5] + d[7];
+        q[2] = 1 - d[0] - d[4] + d[8];
+        q[3] = d[1] - d[3];
+    }
+    if (q[3] < 0) {
+        for (int k = 0; k < 4; k++) {
+            q[k] = -q[k];
+        }
+    }
+    VectorCopy(q, v);
+    s = VectorNormalize(v);
+    if (s < 1e-6f) {
+        memcpy(out, a, sizeof(float) * 9);
+        return;
+    }
+    half = atan2f(s, q[3]) * f;
+    s    = sinf(half);
+    c    = cosf(half);
+    v[0] *= s;
+    v[1] *= s;
+    v[2] *= s;
+    turn[0] = 1 - 2 * (v[1] * v[1] + v[2] * v[2]);
+    turn[1] = 2 * (v[0] * v[1] + c * v[2]);
+    turn[2] = 2 * (v[0] * v[2] - c * v[1]);
+    turn[3] = 2 * (v[0] * v[1] - c * v[2]);
+    turn[4] = 1 - 2 * (v[0] * v[0] + v[2] * v[2]);
+    turn[5] = 2 * (v[1] * v[2] + c * v[0]);
+    turn[6] = 2 * (v[0] * v[2] + c * v[1]);
+    turn[7] = 2 * (v[1] * v[2] - c * v[0]);
+    turn[8] = 1 - 2 * (v[0] * v[0] + v[1] * v[1]);
+    RD_M3Mul(a, turn, out);
+}
+
+// a whole pose eased from a to b at the joints: every bone keeps its length on the way
+static void RD_BlendPose(const float *a, const float *b, float f, const int *parents, int n, float *out)
+{
+    static float na[RD_MAX_BONES * 12], nb[RD_MAX_BONES * 12], no[RD_MAX_BONES * 12];
+    static float len[RD_MAX_BONES];
+
+    for (int i = 0; i < n; i++) {
+        const float la = VectorLength(a + i * 12), lb = VectorLength(b + i * 12);
+        for (int k = 0; k < 9; k++) {
+            na[i * 12 + k] = la > 1e-5f ? a[i * 12 + k] / la : 0;
+            nb[i * 12 + k] = lb > 1e-5f ? b[i * 12 + k] / lb : 0;
+        }
+        for (int k = 9; k < 12; k++) {
+            na[i * 12 + k] = a[i * 12 + k];
+            nb[i * 12 + k] = b[i * 12 + k];
+        }
+        len[i] = la + (lb - la) * f;
+    }
+    for (int i = 0; i < n; i++) {
+        const int p = parents[i];
+        float    *o = no + i * 12;
+
+        if (p < 0 || p >= i) {
+            RD_TurnBetween(na + i * 12, nb + i * 12, f, o);
+            for (int k = 9; k < 12; k++) {
+                o[k] = na[i * 12 + k] + (nb[i * 12 + k] - na[i * 12 + k]) * f;
+            }
+            continue;
+        }
+        float at[9], bt[9], la[9], lb[9], l[9];
+        float d[3], oa[3], ob[3];
+        RD_M3T(na + p * 12, at);
+        RD_M3T(nb + p * 12, bt);
+        RD_M3Mul(na + i * 12, at, la);
+        RD_M3Mul(nb + i * 12, bt, lb);
+        RD_TurnBetween(la, lb, f, l);
+        RD_M3Mul(l, no + p * 12, o);
+        VectorSubtract(na + i * 12 + 9, na + p * 12 + 9, d);
+        RD_V3M(d, at, oa);
+        VectorSubtract(nb + i * 12 + 9, nb + p * 12 + 9, d);
+        RD_V3M(d, bt, ob);
+        for (int k = 0; k < 3; k++) {
+            oa[k] += (ob[k] - oa[k]) * f;
+        }
+        RD_V3M(oa, no + p * 12, d);
+        VectorAdd(no + p * 12 + 9, d, o + 9);
+    }
+    for (int i = 0; i < n; i++) {
+        for (int k = 0; k < 9; k++) {
+            out[i * 12 + k] = no[i * 12 + k] * len[i];
+        }
+        VectorCopy(no + i * 12 + 9, out + i * 12 + 9);
+    }
+}
+
+static int rdGuParents[RD_MAX_BONES];
+
+// one of his animations at a time (seconds), in its own space, on a skeleton of its own
+static bool RD_GetUpSample(const ragdoll_t *rd, int anim, float secs, float *out)
+{
+    static char names[RD_MAX_BONES * RD_NAME_LEN];
+    refEntity_t pose;
+    const float len = cgi.Anim_Time(rd->tiki, anim);
+
+    memset(&pose, 0, sizeof(pose));
+    pose.tiki                = rd->tiki;
+    pose.entityNumber        = ENTITYNUM_NONE;
+    pose.scale               = rd->scale;
+    pose.actionWeight        = 1;
+    pose.frameInfo[0].index  = anim;
+    pose.frameInfo[0].time   = secs < 0 ? 0 : (secs > len - 0.01f ? len - 0.01f : secs);
+    pose.frameInfo[0].weight = 1;
+    cgi.TIKI_SetRagdollPose(rd->tiki, ENTITYNUM_NONE, rd->scale, NULL, 0);
+    cgi.ForceUpdatePose(&pose);
+    return cgi.TIKI_GetSkeleton(rd->tiki, ENTITYNUM_NONE, rd->scale, RD_MAX_BONES, rdGuParents, names, RD_NAME_LEN, out)
+        == rd->numBones;
+}
+
+// what he holds, as his animations are named
+static int RD_GetUpAnimFor(const ragdoll_t *rd, const char *what)
+{
+    static const char *weapons[] = {"rifle", "mp40", "mp44", "thompson", "bar", "pistol", "grenade", "unarmed"};
+    const entityState_t *s = &cg_entities[rd->entityNum].currentState;
+    int                  a;
+
+    for (int i = 0; i < MAX_FRAMEINFOS; i++) {
+        const char *now = s->frameInfo[i].weight > 0 ? cgi.Anim_NameForNum(rd->tiki, s->frameInfo[i].index) : NULL;
+        for (int k = 0; now && k < (int)ARRAY_LEN(weapons); k++) {
+            const int l = strlen(weapons[k]);
+            if (!Q_stricmpn(now, weapons[k], l) && now[l] == '_') {
+                a = cgi.Anim_NumForName(rd->tiki, va("%s_%s", weapons[k], what));
+                if (a >= 0) {
+                    return a;
+                }
+            }
+        }
+    }
+    for (int k = 0; k < (int)ARRAY_LEN(weapons); k++) {
+        a = cgi.Anim_NumForName(rd->tiki, va("%s_%s", weapons[k], what));
+        if (a >= 0) {
+            return a;
+        }
+    }
+    return -1;
+}
+
+static int RD_GetUpAnimBegin(void *user)
+{
+    static float first[RD_MAX_BONES * 12];
+    static cvar_t *cg_getUpAnim;
+    ragdoll_t   *rd = (ragdoll_t *)user;
+    const int    key = rd ? rd->segKeyBone[HR_S_TORSO] : -1;
+    float        yaw, s, c;
+
+    if (!cg_getUpAnim) {
+        cg_getUpAnim = cgi.Cvar_Get("cg_getUpAnim", "1", CVAR_ARCHIVE);
+    }
+    if (!cg_getUpAnim->integer || !rd || !rd->inUse || !rd->living || key < 0 || key >= rd->numBones) {
+        return 0;
+    }
+    if (rd->hb.getUpProne) {
+        rd->guAnim[0]  = RD_GetUpAnimFor(rd, "pronetocrouch");
+        rd->guAnim[1]  = -1;
+        rd->guFrom[0]  = 0;
+        rd->guSpeed[0] = 0.75f;
+    } else {
+        rd->guAnim[0]  = RD_GetUpAnimFor(rd, "pain_floortoknees");
+        rd->guAnim[1]  = RD_GetUpAnimFor(rd, "pain_kneestostand");
+        rd->guFrom[0]  = 0.3f; // (it lies there a while first: he has already)
+        rd->guSpeed[0] = 1.5f;
+        rd->guSpeed[1] = 1.2f;
+        if (rd->guAnim[1] < 0) {
+            return 0;
+        }
+    }
+    if (rd->guAnim[0] < 0 || !RD_GetUpSample(rd, rd->guAnim[0], rd->guFrom[0], first)) {
+        return 0; // (none on this model: he gets up as physics)
+    }
+    rd->guMs[0] = (int)(1000 * Q_max(0.3f, (cgi.Anim_Time(rd->tiki, rd->guAnim[0]) - rd->guFrom[0]) / rd->guSpeed[0]));
+    rd->guMs[1] = rd->guAnim[1] >= 0 ? (int)(1000 * Q_max(0.3f, cgi.Anim_Time(rd->tiki, rd->guAnim[1]) / rd->guSpeed[1])) : 0;
+    rd->guOut   = rd->guAnim[1] >= 0 ? RD_GU_OUT_MS : RD_GU_OUTLOW_MS;
+    rd->hb.getUpMs = rd->guMs[0] + rd->guMs[1] + (rd->guAnim[1] >= 0 ? 0 : rd->guOut);
+
+    // where he stands for that: the animation's hips over his own
+    yaw = DEG2RAD(rd->hb.getUpSitYaw);
+    s   = sinf(yaw);
+    c   = cosf(yaw);
+    rd->guYaw       = yaw;
+    rd->guOrigin[0] = rd->bonePos[key][0] - (first[key * 12 + 9] * c - first[key * 12 + 10] * s);
+    rd->guOrigin[1] = rd->bonePos[key][1] - (first[key * 12 + 9] * s + first[key * 12 + 10] * c);
+    memcpy(rd->guAxis, rd->boneAxis, sizeof(rd->guAxis));
+    memcpy(rd->guPos, rd->bonePos, sizeof(rd->guPos));
+
+    // his game body there with him, held till he's up
+    cgi.SendClientCommand(va(
+        "hrgetupyaw %d %.0f %.1f %.1f %d", rd->entityNum, AngleNormalize360(rd->hb.getUpSitYaw), rd->guOrigin[0], rd->guOrigin[1],
+        rd->hb.getUpMs
+    ));
+    if (cg_ragdollDebug->integer) {
+        cgi.Printf(
+            "ragdolls: %d gets up with %s, %d ms\n", rd->entityNum, cgi.Anim_NameForNum(rd->tiki, rd->guAnim[0]), rd->hb.getUpMs
+        );
+    }
+    return 1;
+}
+
+// killed or knocked down on his way up: the physics has him, from the pose he's drawn in
+static void RD_GetUpAnimAbort(void *user)
+{
+    ragdoll_t *rd = (ragdoll_t *)user;
+    float      axis[HRP_MAX_PARTS * 9], pos[HRP_MAX_PARTS * 3], axis0[HRP_MAX_PARTS * 9], pos0[HRP_MAX_PARTS * 3];
+    bool       have[HRP_MAX_PARTS] = {false};
+
+    if (!rd || !rd->inUse || !rd->hb.getUpAnimated) {
+        return;
+    }
+    for (int s = 0; s < HR_S_COUNT; s++) {
+        const int part = rd->hb.segPart[s], key = rd->segKeyBone[s];
+        if (!rd->hb.segValid[s] || part < 0 || part >= rd->hb.numParts || key < 0 || key >= rd->numBones || have[part]) {
+            continue;
+        }
+        have[part] = true;
+        memcpy(axis + part * 9, rd->boneAxis[key], sizeof(float) * 9);
+        memcpy(axis0 + part * 9, rd->bone0Axis[key], sizeof(float) * 9);
+        VectorCopy(rd->bonePos[key], pos + part * 3);
+        VectorCopy(rd->bone0Pos[key], pos0 + part * 3);
+    }
+    for (int j = 0; j < rd->hb.numParts; j++) {
+        if (!have[j]) {
+            return;
+        }
+    }
+    HR_BodyFromBones(&rd->hb, axis, pos, axis0, pos0);
+}
+
+// a pose of the animation, from its own space into the model's as it's drawn this frame
+static void RD_GetUpPlace(const ragdoll_t *rd, const refEntity_t *model, const vec3_t origin, float *bones)
+{
+    const float s = sinf(rd->guYaw), c = cosf(rd->guYaw);
+
+    for (int i = 0; i < rd->numBones; i++) {
+        for (int k = 0; k < 4; k++) {
+            float *v = bones + i * 12 + k * 3;
+            vec3_t w;
+            w[0] = v[0] * c - v[1] * s;
+            w[1] = v[0] * s + v[1] * c;
+            w[2] = v[2];
+            if (k == 3) {
+                VectorAdd(w, origin, w);
+                VectorSubtract(w, model->origin, w);
+            }
+            RD_ToModel(model, w, v);
+        }
+    }
+}
+
+static bool RD_DrawGetUp(ragdoll_t *rd, centity_t *cent, refEntity_t *model)
+{
+    static float from[RD_MAX_BONES * 12], pose[RD_MAX_BONES * 12], next[RD_MAX_BONES * 12];
+    static int   parents[RD_MAX_BONES];
+    static char  names[RD_MAX_BONES * RD_NAME_LEN];
+    const int    num = cent->currentState.number;
+    const int    ms  = cg.time - rd->hb.getUpStart;
+    const float  over = RD_Smooth(ms / (float)rd->hb.getUpMs);
+    float        f;
+    vec3_t       origin;
+
+    // the animation
+    if (rd->guAnim[1] < 0 || ms < rd->guMs[0]) {
+        if (!RD_GetUpSample(rd, rd->guAnim[0], rd->guFrom[0] + ms * 0.001f * rd->guSpeed[0], pose)) {
+            return false;
+        }
+    } else {
+        if (!RD_GetUpSample(rd, rd->guAnim[1], (ms - rd->guMs[0]) * 0.001f * rd->guSpeed[1], pose)) {
+            return false;
+        }
+        f = (ms - rd->guMs[0]) / (float)RD_GU_CROSS_MS;
+        if (f < 1 && RD_GetUpSample(rd, rd->guAnim[0], 1000, next)) {
+            RD_BlendPose(next, pose, RD_Smooth(f), rdGuParents, rd->numBones, pose);
+        }
+    }
+    // (where he lay, and by the end where his game body stands: it may not have fitted there)
+    origin[0] = rd->guOrigin[0] + (cent->lerpOrigin[0] - rd->guOrigin[0]) * over;
+    origin[1] = rd->guOrigin[1] + (cent->lerpOrigin[1] - rd->guOrigin[1]) * over;
+    origin[2] = cent->lerpOrigin[2];
+    RD_GetUpPlace(rd, model, origin, pose);
+
+    // out of the pose the ragdoll left him in
+    if (ms < RD_GU_IN_MS) {
+        for (int i = 0; i < rd->numBones; i++) {
+            vec3_t rel;
+            for (int k = 0; k < 3; k++) {
+                RD_ToModel(model, rd->guAxis[i][k], from + i * 12 + k * 3);
+            }
+            VectorSubtract(rd->guPos[i], model->origin, rel);
+            RD_ToModel(model, rel, from + i * 12 + 9);
+        }
+        RD_BlendPose(from, pose, RD_Smooth(ms / (float)RD_GU_IN_MS), rdGuParents, rd->numBones, pose);
+    }
+
+    // and into what the server has him doing
+    f = 1 - (rd->hb.getUpMs - ms) / (float)rd->guOut;
+    if (f > 0) {
+        cgi.TIKI_SetRagdollPose(model->tiki, num, model->scale, NULL, 0);
+        cgi.ForceUpdatePose(model);
+        if (cgi.TIKI_GetSkeleton(model->tiki, num, model->scale, RD_MAX_BONES, parents, names, RD_NAME_LEN, next) == rd->numBones) {
+            RD_BlendPose(pose, next, RD_Smooth(f), parents, rd->numBones, pose);
+        }
+    }
+
+    // (in the world too: what lights him, and where the physics takes him over if he's shot now)
+    for (int i = 0; i < rd->numBones; i++) {
+        for (int k = 0; k < 3; k++) {
+            RD_ToWorld(model, pose + i * 12 + k * 3, rd->boneAxis[i][k]);
+        }
+        RD_ToWorld(model, pose + i * 12 + 9, rd->bonePos[i]);
+        VectorAdd(rd->bonePos[i], model->origin, rd->bonePos[i]);
+    }
+    cgi.TIKI_SetRagdollPose(model->tiki, num, model->scale, pose, rd->numBones);
+    RD_LightingOrigin(rd, model);
+    return true;
+}
+
+/*
+=================
 RD_DrawLiving
 
 A living body drawn from the physics; coming to on his feet, or at the end of getting up off
@@ -2059,6 +2440,10 @@ static qboolean RD_DrawLiving(ragdoll_t *rd, centity_t *cent, refEntity_t *model
         rd->facingYaw = cent->lerpAngles[YAW];
     }
     VectorCopy(cent->lerpOrigin, rd->deathOrigin); // (the tether: his game body, which the server moves)
+
+    if (!rd->flinch && rd->hb.getUpStart && rd->hb.getUpAnimated && RD_DrawGetUp(rd, cent, model)) {
+        return qtrue;
+    }
 
     if (rd->flinch) {
         RD_DeathAnimSample(rd, model); // (where his animation has him: the flinch chases it)

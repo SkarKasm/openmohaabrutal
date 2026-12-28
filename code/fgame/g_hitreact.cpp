@@ -49,6 +49,7 @@ typedef struct {
     int   upAt;         // got up then (the get-up runs HR_GETUP_MS from here)
     int   getUpHold;    // held facing getUpYaw until then (the client's get-up turned him)
     float getUpYaw;
+    int   getUpLen;     // how long this get-up takes, as the client said (0: HR_GETUP_MS)
     int   nextSay;      // cries out again no sooner than this
     int   passable;     // down: the player walks through his game body (his ragdoll is on the floor)
     int   spawnId;      // which actor this slot is for (an entity number is reused)
@@ -1296,12 +1297,17 @@ bool G_HitReact_Downed(Actor *self)
     return s && s->downedAt && !s->upAt;
 }
 
+static int HR_GetUpMs(const hrState_t *s)
+{
+    return s->getUpLen ? s->getUpLen + 100 : HR_GETUP_MS;
+}
+
 // knocked off his feet: on the floor a few seconds, then up again
 static void HR_KnockDown(Actor *self, hrState_t *s)
 {
     int now = HR_Now();
 
-    if (g_hitreact->integer < 2 || s->downedAt || (s->upAt && now < s->upAt + HR_GETUP_MS + HR_DOWN_AGAIN)) {
+    if (g_hitreact->integer < 2 || s->downedAt || (s->upAt && now < s->upAt + HR_GetUpMs(s) + HR_DOWN_AGAIN)) {
         return;
     }
     s->downedAt     = now;
@@ -1319,7 +1325,7 @@ static void HR_Stun(Actor *self, hrState_t *s)
 {
     int now = HR_Now(), until;
 
-    if (s->downedAt || (s->upAt && now < s->upAt + HR_GETUP_MS)) {
+    if (s->downedAt || (s->upAt && now < s->upAt + HR_GetUpMs(s))) {
         return; // (on the floor or getting up: the client's physics already has him)
     }
     if (s->stunUntil <= now) {
@@ -1464,7 +1470,7 @@ bool G_HitReact_Holding(Actor *self)
     }
     // (every time is 0 when not set: level time starts at 0, so "now < 0 + slack" must not count)
     return (s->stunUntil && now < s->stunUntil + HR_SLACK) || (s->staggerUntil && now < s->staggerUntil + HR_SLACK)
-        || (s->downedAt && !s->upAt) || (s->upAt && now < s->upAt + HR_GETUP_MS)
+        || (s->downedAt && !s->upAt) || (s->upAt && now < s->upAt + HR_GetUpMs(s))
         || (s->getUpHold && now < s->getUpHold);
 }
 
@@ -1542,10 +1548,11 @@ void G_HitReact_Think(Actor *self)
     // time to get up: the client stands him up (HitReact's get-up), still held meanwhile
     if (s->downedAt && !s->upAt && now >= s->getUpAt) {
         s->upAt      = now;
-        s->getUpHold = now + HR_GETUP_MS + 2000; // (the client may wait for him to lie still first)
+        s->getUpHold = now + HR_GETUP_MS + 2000;
+        s->getUpLen  = 0; // (the client may wait for him to lie still first)
         HR_Debug(self, "getting up");
     }
-    if (s->upAt && now >= s->upAt + HR_GETUP_MS && now >= s->getUpHold) {
+    if (s->upAt && now >= s->upAt + HR_GetUpMs(s) && now >= s->getUpHold) {
         s->downedAt = s->getUpAt = s->upAt = s->getUpHold = 0;
         HR_Debug(self, "up");
     }
@@ -1607,7 +1614,7 @@ Client commands from the cgame's HitReact (cg_hitreact.cpp)
 "hrdownpos <entity> <x> <y> <z>"  his body staggered, fell or was thrown to there: his game body
                                goes with it
 "hrstagger <entity>"           the stun is over but he's still reeling: hold him a moment
-"hrgetupyaw <entity> <yaw>"    getting up he faces this way
+"hrgetupyaw <entity> <yaw> [<x> <y> <ms>]"  getting up he faces this way, there, for that long
 
 Single player only: in multiplayer every client runs its own ragdolls, and their positions
 would fight. There the server's timers alone decide.
@@ -1840,7 +1847,12 @@ qboolean G_HitReact_ClientCommand(gentity_t *ent, const char *cmd)
                 s->upAt = now;
             }
             s->getUpYaw  = AngleNormalize360(atof(gi.Argv(2)));
-            s->getUpHold = now + HR_GETUP_MS - 400;
+            if (gi.Argc() >= 6) {
+                // (by one of his animations: held till it's done)
+                s->getUpLen = atoi(gi.Argv(5));
+                s->getUpLen = s->getUpLen < 1000 ? 1000 : s->getUpLen > 8000 ? 8000 : s->getUpLen;
+            }
+            s->getUpHold = now + HR_GetUpMs(s) - (s->getUpLen ? 0 : 400);
             a->setAngles(Vector(0, s->getUpYaw, 0));
             if (gi.Argc() >= 5) {
                 HR_MoveTo(a, atof(gi.Argv(3)), atof(gi.Argv(4)), 96);

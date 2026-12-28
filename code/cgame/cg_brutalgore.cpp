@@ -2550,6 +2550,35 @@ void CG_BrutalGore_ParseHit(void)
     damage    = cgi.MSG_ReadShort();
     calibre   = cgi.MSG_ReadByte();
     maybe     = cgi.MSG_ReadByte();
+    {
+        // where on which bone it met him: there he is hit, wherever he is by now
+        int      bone = cgi.MSG_ReadShort();
+        float    at[3];
+        vec3_t   p, moved;
+        bgEnt_t *e;
+
+        if (bone >= 0) {
+            at[0] = cgi.MSG_ReadFloat();
+            at[1] = cgi.MSG_ReadFloat();
+            at[2] = cgi.MSG_ReadFloat();
+            e     = BG_Ent(entityNum);
+            if (e && cg.time - e->lastSeen < 300 && e->model >= 0 && e->model < BG_MAX_MODELS && bgModels[e->model].tiki == e->tiki
+                && bone < bgModels[e->model].numBones) {
+                e->numBones = bgModels[e->model].numBones;
+                if (BG_Pose(e)) {
+                    const float *b = e->pose + bone * 12;
+                    for (int k = 0; k < 3; k++) {
+                        p[k] = b[9 + k] + b[k * 3] * at[0] + b[k * 3 + 1] * at[1] + b[k * 3 + 2] * at[2];
+                    }
+                    BG_ToWorld(e->origin, e->axis, e->scale, p, p, qfalse);
+                    VectorSubtract(p, point, moved);
+                    if (VectorLength(moved) < 64) {
+                        VectorCopy(p, point);
+                    }
+                }
+            }
+        }
+    }
     if ((maybe & BG_HIT_MAYBE) && CG_BrutalGore_XRayFatal(entityNum, point, dir, location, calibre & 7)) {
         // (still on his feet as the server has it, but he won't live through this)
         calibre = (calibre & ~BG_CALIBRE_LIVES) | BG_CALIBRE_XRAY | (maybe & BG_HIT_MAYBELAST ? BG_CALIBRE_LAST : 0);

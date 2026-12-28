@@ -1949,6 +1949,8 @@ void SV_InitGameProgs( void ) {
 	import.KickClientForReason			= SV_GameKickClientForReason;
 
     import.Cvar_Find                    = Cvar_FindVar;
+    import.DeepHit                      = SV_DeepHit;
+    import.DeepShooter                  = SV_DeepShooter;
     
     import.Client_NumPendingCommands	= PF_SV_Client_NumPendingCommands;
     import.Client_MaxPendingCommands	= PF_SV_Client_MaxPendingCommands;
