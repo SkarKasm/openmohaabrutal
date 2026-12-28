@@ -1417,6 +1417,7 @@ void Sentient::ArmorDamage(Event *ev)
     }
 
     G_HitReact_ShotBy(this, attacker, meansofdeath);
+    damage = G_HitReact_Limb(this, attacker, location, meansofdeath, damage);
     if (damage < health) {
         G_HitReact_Hand(this, attacker, location, meansofdeath);
     }

@@ -42,7 +42,7 @@ qboolean CG_BrutalGore_XRayReady(int entityNum);
 void     CG_BrutalGore_BlastsHeld(qboolean forget);
 qboolean CG_BrutalGore_Where(int entityNum, vec3_t at);
 void     CG_BrutalGore_XRayWound(int entityNum, const vec3_t point, const vec3_t dir, int damage, int location, int calibre);
-void     CG_BrutalGore_XRayCaption(int entityNum, const vec3_t hit, const vec3_t dir, int location, char *out, int size);
+void     CG_BrutalGore_XRayCaption(int entityNum, const vec3_t hit, const vec3_t dir, int location, qboolean lives, char *out, int size);
 
 #ifdef __cplusplus
 }

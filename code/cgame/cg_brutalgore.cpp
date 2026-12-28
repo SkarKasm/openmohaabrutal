@@ -340,6 +340,18 @@ void CG_BrutalGore_Init(void)
         if (buf) {
             cgi.FS_FreeFile(buf);
         }
+        // and the dogs' own, a dog's
+        buf = NULL;
+        len = cgi.FS_ReadFile("models/brutalgore/dog.obj", &buf, qtrue);
+        if (len > 0 && buf) {
+            int n = Gore_SetDog((const char *)buf, (int)len);
+            if (cg_goreDebug->integer) {
+                cgi.Printf("brutal gore: the dogs: %d bones and organs\n", n);
+            }
+        }
+        if (buf) {
+            cgi.FS_FreeFile(buf);
+        }
     }
     // a round that goes through a skull leaves a hole in it (0: the skull is always whole)
     Gore_SkullOpens(cgi.Cvar_Get("cg_goreSkullOpens", "1", CVAR_ARCHIVE)->integer);
@@ -1304,6 +1316,7 @@ HR_OrganShot), the ragdolls show it (CG_Ragdoll_Organ).
 #define BG_ORG_KIDNEY_R 256
 #define BG_ORG_SPLEEN 512
 #define BG_ORG_GUT    1024 // the stomach or the intestines
+#define BG_ORG_BALLS  2048
 static void BG_Organs(int entityNum, bgEnt_t *e, bgModel_t *m, const goreShot_t *r, int location)
 {
     static cvar_t *g_organDamage;
@@ -1338,13 +1351,16 @@ static void BG_Organs(int entityNum, bgEnt_t *e, bgModel_t *m, const goreShot_t 
             kinds |= BG_ORG_KIDNEY_R;
         } else if (!Q_stricmp(nm, "spleen")) {
             kinds |= BG_ORG_SPLEEN;
-        } else if (Q_stristr(nm, "intestine") || !Q_stricmp(nm, "stomach")) {
+        } else if (Q_stristr(nm, "intestine") || !Q_stricmp(nm, "stomach") || !Q_stricmp(nm, "bladder")) {
             kinds |= BG_ORG_GUT;
+        } else if (!Q_stricmp(nm, "testicles")) {
+            kinds |= BG_ORG_BALLS;
         }
     }
     // the neck: through its bone (the spine) or beside it (an artery)
     bone = Gore_NearBone(e->body, e->pose, r->entry);
-    neck = location == HITLOC_NECK || (bone >= 0 && bone < m->numBones && Q_stristr(m->names[bone], "Neck"));
+    // (the server's word for it where there is one: the nearest bone to the top of his breastbone is his neck's)
+    neck = location == HITLOC_NECK || (location < 0 && bone >= 0 && bone < m->numBones && Q_stristr(m->names[bone], "Neck"));
     if (neck && !(kinds & BG_ORG_BRAIN)) {
         kinds |= r->boneCells > 0 ? BG_ORG_SPINE : BG_ORG_NECK;
     }
@@ -2212,22 +2228,24 @@ void CG_BrutalGore_XRayWound(int entityNum, const vec3_t point, const vec3_t dir
     e->dead = dead;
 }
 
-void CG_BrutalGore_XRayCaption(int entityNum, const vec3_t hit, const vec3_t dir, int location, char *out, int size)
+void CG_BrutalGore_XRayCaption(int entityNum, const vec3_t hit, const vec3_t dir, int location, qboolean lives, char *out, int size)
 {
     static const struct {
         const char *organ, *says;
     } organs[] = {
+        {"testicles", "TESTICLE SHOT"},
         {"brain",     "HEADSHOT"   },
         {"heart",     "HEART SHOT" },
         {"liver",     "LIVER SHOT" },
         {"kidney",    "KIDNEY SHOT"},
         {"lung",      "LUNG SHOT"  },
         {"spleen",    "SPLEEN SHOT"},
+        {"bladder",   "BLADDER SHOT"},
         {"stomach",   "GUT SHOT"   },
         {"intestine", "GUT SHOT"   },
     };
     bgEnt_t    *e    = BG_Ent(entityNum);
-    const char *says = "KILL";
+    const char *says = lives ? "WOUNDED" : "KILL";
     vec3_t      a, b;
     int         i, n, mask;
 
@@ -2235,7 +2253,32 @@ void CG_BrutalGore_XRayCaption(int entityNum, const vec3_t hit, const vec3_t dir
         says = "HEADSHOT";
     } else if (location == HITLOC_NECK) {
         says = "NECK SHOT";
-    } else if (e && e->body && BG_Pose(e)) {
+    } else {
+        switch (location) {
+        case HITLOC_R_ARM_UPPER:
+        case HITLOC_L_ARM_UPPER:
+        case HITLOC_R_ARM_LOWER:
+        case HITLOC_L_ARM_LOWER:
+            says = lives ? "ARM SHOT   DISARMED" : "ARM SHOT";
+            break;
+        case HITLOC_R_HAND:
+        case HITLOC_L_HAND:
+            says = lives ? "HAND SHOT   DISARMED" : "HAND SHOT";
+            break;
+        case HITLOC_R_LEG_UPPER:
+        case HITLOC_L_LEG_UPPER:
+        case HITLOC_R_LEG_LOWER:
+        case HITLOC_L_LEG_LOWER:
+        case HITLOC_R_FOOT:
+        case HITLOC_L_FOOT:
+            says = lives ? "LEG SHOT   CRIPPLED" : "LEG SHOT";
+            break;
+        default:
+            break;
+        }
+    }
+    // (or what it went on into: an arm shot from the side is often a lung as well)
+    if (location != HITLOC_HEAD && location != HITLOC_HELMET && location != HITLOC_NECK && e && e->body && BG_Pose(e)) {
         VectorMA(hit, -6, dir, a);
         VectorMA(hit, 24, dir, b);
         BG_ToModel(e->origin, e->axis, e->scale, a, a, qfalse);
@@ -2328,6 +2371,7 @@ void CG_BrutalGore_ParseHit(void)
             return;
         }
     }
+    calibre &= ~BG_CALIBRE_LIVES;
     if (calibre & BG_CALIBRE_SPARED) {
         BG_Hold(entityNum, point, dir, damage, location, calibre & ~BG_CALIBRE_SPARED);
     } else {

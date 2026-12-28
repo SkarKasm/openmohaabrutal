@@ -56,6 +56,8 @@ int         Gore_SetSkeleton( const char *text, int size );
 // the organs that go in with them: models/brutalgore/organs.obj's text (NULL: none), in the
 // skeleton's space. After Gore_SetSkeleton, before any model is loaded. Returns how many.
 int         Gore_SetOrgans( const char *text, int size );
+// the dogs' own skeleton and organs (dog.obj), after both of those. Returns how many pieces.
+int         Gore_SetDog( const char *text, int size );
 
 // may a round that goes through a skull leave a hole in it (1), or is the skull always whole (0)
 void        Gore_SkullOpens( int on );

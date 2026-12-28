@@ -24,6 +24,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include "g_phys.h"
 #include "g_spawn.h"
+#include "g_hitreact.h"
 #include "weaputils.h"
 #include "specialfx.h"
 #include "sentient.h"
@@ -2190,10 +2191,11 @@ static bool BrutalGore_Spared(Entity *ent)
     return ent->IsSubclassOfActor() && ent->health > 0 && ((Sentient *)ent)->m_Team == TEAM_AMERICAN;
 }
 
-// Brutal gore: the player's round from a rifle with a scope killed an enemy (cg_xray.cpp)
+// Brutal gore: the player's round from a rifle with a scope killed an enemy, or cost him an arm or a leg (cg_xray.cpp)
 static bool BrutalGore_XRay(Entity *owner, const Weapon *weap, Entity *ent, float before, int mod)
 {
-    if (!owner || !weap || !owner->IsSubclassOfPlayer() || !ent->IsSubclassOfActor() || before <= 0 || ent->health > 0
+    if (!owner || !weap || !owner->IsSubclassOfPlayer() || !ent->IsSubclassOfActor() || before <= 0
+        || (ent->health > 0 && !G_HitReact_JustMaimed(ent))
         || mod == MOD_SHOTGUN || !((Weapon *)weap)->GetZoom() || ((Sentient *)ent)->m_Team == TEAM_AMERICAN) {
         return false;
     }
@@ -2342,6 +2344,7 @@ float BulletAttack(
     float    oldfrac;
     int      bulletbits;
     bool     bKilledScoped; // Brutal gore: it just killed an enemy, from a rifle with a scope
+    bool     bScoped = false; // that, or it maimed him
 
     lastSurfaceFlags = 0;
     iNumHit          = 0;
@@ -2495,7 +2498,7 @@ float BulletAttack(
                     ent = NULL;
                 }
 
-                bKilledScoped = false;
+                bKilledScoped = bScoped = false;
 
                 if (ent && ent != world && ent != owner) {
                     if (ent->takedamage) {
@@ -2530,8 +2533,9 @@ float BulletAttack(
 
                         damage_total += original_value - ent->health;
 
-                        bKilledScoped = g_gametype->integer == GT_SINGLE_PLAYER
-                                     && BrutalGore_XRay(owner, weap, ent, original_value, meansofdeath);
+                        bScoped = g_gametype->integer == GT_SINGLE_PLAYER
+                               && BrutalGore_XRay(owner, weap, ent, original_value, meansofdeath);
+                        bKilledScoped = bScoped && ent->health <= 0;
 
                         // Brutal gore: the client carves the wound into the body (cg_brutalgore.cpp)
                         if (g_gametype->integer == GT_SINGLE_PLAYER && ent->IsSubclassOfSentient()
@@ -2549,7 +2553,7 @@ float BulletAttack(
                             gi.MSG_WriteShort((int)(newdamage < 0 ? 0 : (newdamage > 32767 ? 32767 : newdamage)));
                             gi.MSG_WriteByte(
                                 BrutalGore_Calibre(weap, meansofdeath, damage) | (BrutalGore_Spared(ent) ? BG_CALIBRE_SPARED : 0)
-                                | (bKilledScoped ? BG_CALIBRE_XRAY : 0)
+                                | (bScoped ? BG_CALIBRE_XRAY : 0) | (bScoped && !bKilledScoped ? BG_CALIBRE_LIVES : 0)
                             );
                             gi.MSG_EndCGM();
                         }

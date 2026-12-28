@@ -68,6 +68,7 @@ typedef struct {
     vec3_t   point, shotDir;
     int      damage, location, calibre;
     qboolean wounded;
+    qboolean lives;         // it only cost him an arm or a leg
     float    gap;           // from where it hit the one before
     char     caption[64];
 } xrMan_t;
@@ -504,21 +505,26 @@ static void XR_AddMan(int entityNum, const vec3_t point, const vec3_t dir, int d
     xrMan_t *m = &xr.men[xr.numMen];
     char     what[48];
     vec3_t   d;
+    int      i, killed = 0;
 
     memset(m, 0, sizeof(*m));
     m->entityNum = entityNum;
     m->damage    = damage;
     m->location  = location;
-    m->calibre   = calibre;
+    m->lives     = calibre & BG_CALIBRE_LIVES ? qtrue : qfalse;
+    m->calibre   = calibre & ~BG_CALIBRE_LIVES;
+    for (i = 0; i < xr.numMen; i++) {
+        killed += !xr.men[i].lives;
+    }
     VectorCopy(point, m->point);
     VectorCopy(dir, m->shotDir);
     if (xr.numMen) {
         VectorSubtract(point, xr.men[xr.numMen - 1].point, d);
         m->gap = DotProduct(d, xr.dir);
     }
-    CG_BrutalGore_XRayCaption(entityNum, point, xr.dir, location, what, sizeof(what));
+    CG_BrutalGore_XRayCaption(entityNum, point, xr.dir, location, m->lives, what, sizeof(what));
     VectorSubtract(point, xr.start, d);
-    Com_sprintf(m->caption, sizeof(m->caption), "%s%s   %d m", kills[xr.numMen], what,
+    Com_sprintf(m->caption, sizeof(m->caption), "%s%s   %d m", m->lives ? "" : kills[killed], what,
         (int)((VectorLength(d) + 30) * 0.0254f * 0.75f + 0.5f));
     xr.numMen++;
 }

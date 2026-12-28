@@ -8,8 +8,10 @@ Human Reference Atlas 3D Reference Object Library (HuBMAP), male, CC BY 4.0
   Schlehlein, Heidi, Bruce W. Herr II, Ellen M. Quardokus, Andreas Bueckle, and Katy Borner.
   HuBMAP CCF 3D Reference Object Library.
 
-The stomach: BodyParts3D, (c) The Database Center for Life Science licensed under CC Attribution 4.0 International
-  https://dbarchive.biosciencedbc.jp/en/bodyparts3d/ , isa_BP3D_4.0_obj_99.zip: FJ2564 (stomach);
+The stomach, the bladder and the testicles: BodyParts3D, (c) The Database Center for Life Science licensed under CC Attribution 4.0 International
+  https://dbarchive.biosciencedbc.jp/en/bodyparts3d/ , isa_BP3D_4.0_obj_99.zip: FJ2564 (stomach), FJ3138 and FJ3142 (testes),
+  FJ3136 and FJ3141 (epididymides), FJ3149 (bladder), FJ3139 (prostate), FJ3137 and FJ3143 (seminal vesicles),
+  FJ3135 and FJ3140 (deferent ducts);
   FJ3145, FJ3147 and FJ2561 (kidneys, spleen) only to place it
 
 Changed: outer surfaces only, far fewer triangles, coloured, scaled and fitted to a skeleton.

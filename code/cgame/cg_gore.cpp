@@ -1925,6 +1925,7 @@ struct SkelPiece {
 	bool shell = false;             // the skull: only its surface is bone (the brains stay inside)
 	int organ = 0;                  // 1 up: an organ, not a bone (skelPieces has them last)
 	int room = 0;                   // an organ: 1 the guts, 2 what the ribs hold in (OrganRoom)
+	bool thin = false;              // there is little flesh where it goes (a dog's testicles)
 	std::vector<V3> c;              // an organ's vertices' colours
 	std::vector<V3> v;              // inches, the player's rest pose (the head's: its own)
 	std::vector<int> tri;
@@ -1932,6 +1933,8 @@ struct SkelPiece {
 std::vector<SkelPiece> skelPieces;
 std::vector<std::string> organNames;  // by organ number - 1 (organs.obj's order)
 std::vector<std::pair<std::string, V3>> skelJoints;
+std::vector<SkelPiece> dogPieces;     // the dogs' own (Gore_SetDog)
+std::vector<std::pair<std::string, V3>> dogJoints;
 
 const V3 *SkelJoint( const std::string &name ) {
 	for ( auto &j : skelJoints ) {
@@ -2102,7 +2105,7 @@ static float Ragged( V3 p, unsigned seed ) {
 // (an organ: two cells under it, so there is flesh over it)
 void AddBoneMesh( Model &m, const std::vector<V3> &v, const SkelPiece &sp, const std::vector<int> &chain, V3 middle, bool round ) {
 	const std::vector<int> &tri = sp.tri;
-	const int under = sp.organ ? 2 : 1;
+	const int under = sp.organ && !sp.thin ? 2 : 1;
 	const gore::VoxelBody &vb = m.vb;
 	const int base = (int)m.boneV.size();
 	std::vector<V3> at( chain.size() );
@@ -2209,7 +2212,23 @@ void AddOrgan( Model &m, const std::vector<V3> &v, const SkelPiece &sp, const st
 	if ( mask.empty() ) {
 		mask.assign( m.vb.state.size(), 0 );
 	}
-	VoxelizeBone( m.vb, at, sp.tri, 0, round ? 0.025f : m.vb.cell, &mask, (uint8_t)sp.organ );     // (the brain: inside the skull)
+	const int cells = VoxelizeBone( m.vb, at, sp.tri, 0, round ? 0.025f : m.vb.cell, &mask, (uint8_t)sp.organ );     // (the brain: inside the skull)
+	// one not much bigger than a cell (the testicles) hardly has a cell's middle in it, or none: those it touches
+	const gore::VoxelBody &vb = m.vb;
+	const bool small = cells < 12 && sp.organ <= (int)organNames.size() && ( organNames[sp.organ - 1] == "testicles" || organNames[sp.organ - 1] == "bladder" );
+	for ( size_t i = 0; small && i < at.size(); i++ ) {
+		const int x = (int)floorf( ( at[i].x - vb.origin.x ) / vb.cell ), y = (int)floorf( ( at[i].y - vb.origin.y ) / vb.cell ), z = (int)floorf( ( at[i].z - vb.origin.z ) / vb.cell );
+		for ( int k = 0; k < 27; k++ ) {
+			const int u = x + k % 3 - 1, v2 = y + k / 3 % 3 - 1, w = z + k / 9 - 1;
+			if ( u < 0 || v2 < 0 || w < 0 || u >= vb.nx || v2 >= vb.ny || w >= vb.nz ) {
+				continue;
+			}
+			const int c = vb.id( u, v2, w );
+			if ( vb.state[c] == gore::SOLID && !mask[c] && gore::len( vb.centre( u, v2, w ) - at[i] ) < vb.cell * 0.8f ) {
+				mask[c] = (uint8_t)sp.organ;
+			}
+		}
+	}
 }
 
 int SkelBody( Model &m, const char *names, int numBones, std::vector<uint8_t> &covered, std::vector<uint8_t> &organs ) {
@@ -2265,6 +2284,74 @@ int SkelBody( Model &m, const char *names, int numBones, std::vector<uint8_t> &c
 			AddBoneMesh( m, w, sp, chain, mid, false );
 		}
 		// the bones from a to b (b and its parents up to a)
+		for ( int k = b; k >= 0 && k < numBones; k = m.parents[k] ) {
+			covered[k] = 1;
+			if ( k == a ) {
+				break;
+			}
+		}
+		pieces++;
+	}
+	return pieces;
+}
+
+// a dog's skeleton and organs: made to the shepherd's own size and joints (dog.obj, his own units), so each
+// piece only goes with its joint, turned as his rest pose has it. The bones it covers get no rods.
+int SkelDog( Model &m, const char *names, int numBones, std::vector<uint8_t> &covered, std::vector<uint8_t> &organs ) {
+	int pieces = 0;
+	std::vector<V3> w;
+	auto Joint = []( const std::string &name ) -> const V3 * {
+		for ( auto &j : dogJoints ) {
+			if ( j.first == name ) {
+				return &j.second;
+			}
+		}
+		return nullptr;
+	};
+	covered.assign( numBones, 0 );
+	for ( const SkelPiece &sp : dogPieces ) {
+		const int a = BoneByName( names, numBones, sp.from ), b = BoneByName( names, numBones, sp.to );
+		const V3 *ja = Joint( sp.from ), *jb = Joint( sp.to );
+		if ( a < 0 || b < 0 || !ja || !jb ) {
+			continue;
+		}
+		const V3 ma = ToV3( m.rest[a].t ), mb = ToV3( m.rest[b].t );
+		const float lr = gore::len( *jb - *ja ), lm = gore::len( mb - ma );
+		if ( lr < 0.1f || lm < 0.1f || lm / lr < 0.5f || lm / lr > 2.0f ) {
+			continue;       // (no dog like that one)
+		}
+		float R[9];
+		RotBetween( *jb - *ja, mb - ma, R );
+		w.resize( sp.v.size() );
+		for ( size_t i = 0; i < sp.v.size(); i++ ) {
+			w[i] = ( ma + RotApply( R, ( sp.v[i] - *ja ) * ( lm / lr ) ) ) * METRES;
+		}
+		const bool head = sp.from == "Bip01 Head";
+		std::vector<int> chain;
+		for ( int k = b; k >= 0 && k < numBones && !head; k = m.parents[k] ) {
+			chain.insert( chain.begin(), k );
+			if ( k == a ) {
+				break;
+			}
+		}
+		if ( head ) {
+			chain = { a };
+		} else if ( chain.front() != a ) {
+			chain = { a, b };
+		}
+		V3 mid = ( ma + mb ) * ( 0.5f * METRES );
+		if ( sp.organ ) {
+			AddOrgan( m, w, sp, chain, mid, head, organs );
+			continue;
+		}
+		if ( head ) {
+			mid = V3 { 0, 0, 0 };
+			for ( const V3 &p : w ) {
+				mid = mid + p * ( 1.0f / w.size() );
+			}
+		}
+		VoxelizeBone( m.vb, w, sp.tri, head ? 0.018f : 0.0f, m.vb.cell * ( head ? 0.5f : 1.0f ) );     // (his legs are thin)
+		AddBoneMesh( m, w, sp, chain, mid, head );
 		for ( int k = b; k >= 0 && k < numBones; k = m.parents[k] ) {
 			covered[k] = 1;
 			if ( k == a ) {
@@ -2402,8 +2489,9 @@ void Gore_SkullOpens( int on ) {
 	skullOpens = on != 0;
 }
 
-// skeleton.obj's and organs.obj's text, onto the end of skelPieces
-static int ReadPieces( const char *text, int size ) {
+// skeleton.obj's and organs.obj's text, onto the end of skelPieces (dog.obj's: of dogPieces). An organ's number goes by
+// its name: a dog's heart has the same as a man's
+static int ReadPieces( const char *text, int size, std::vector<SkelPiece> &skelPieces, std::vector<std::pair<std::string, V3>> &skelJoints ) {
 	const size_t had = skelPieces.size();
 	std::vector<V3> v;          // every vertex of the file (OBJ counts them from 1 across objects)
 	SkelPiece cur;
@@ -2446,15 +2534,17 @@ static int ReadPieces( const char *text, int size ) {
 				cur.from = line.substr( 5, b1 - 5 );
 				cur.to = line.substr( b1 + 1, b2 - b1 - 1 );
 				cur.shell = line.compare( b2 + 1, std::string::npos, "shell" ) == 0;
-				cur.organ = line.compare( b2 + 1, 5, "organ" ) == 0 ? (int)std::min( (size_t)255, skelPieces.size() - had + 1 ) : 0;
-				if ( cur.organ ) {
-					std::string nm = line.size() > b2 + 7 ? line.substr( b2 + 7 ) : std::string();
-					if ( (int)organNames.size() < cur.organ ) {
-						organNames.resize( cur.organ );
+				cur.organ = 0;
+				if ( line.compare( b2 + 1, 5, "organ" ) == 0 ) {
+					const std::string nm = line.size() > b2 + 7 ? line.substr( b2 + 7 ) : std::string();
+					const size_t at = std::find( organNames.begin(), organNames.end(), nm ) - organNames.begin();
+					if ( at == organNames.size() && at < 255 ) {
+						organNames.push_back( nm );
 					}
-					organNames[cur.organ - 1] = nm;
+					cur.organ = (int)std::min( (size_t)255, at + 1 );
 				}
-				cur.room = !cur.organ || line.find( "brain" ) != std::string::npos ? 0 :
+				cur.room = !cur.organ || line.find( "brain" ) != std::string::npos || line.find( "testicles" ) != std::string::npos ||
+						   line.find( "bladder" ) != std::string::npos || line.find( "ducts" ) != std::string::npos ? 0 :
 						   line.find( "intestine" ) != std::string::npos || line.find( "stomach" ) != std::string::npos ? 1 : 2;
 				have = true;
 				first = v.size();
@@ -2490,7 +2580,19 @@ int Gore_SetSkeleton( const char *text, int size ) {
 	skelPieces.clear();
 	organNames.clear();
 	skelJoints.clear();
-	return text && size > 0 ? ReadPieces( text, size ) : 0;
+	dogPieces.clear();
+	dogJoints.clear();
+	return text && size > 0 ? ReadPieces( text, size, skelPieces, skelJoints ) : 0;
+}
+
+int Gore_SetDog( const char *text, int size ) {
+	dogPieces.clear();
+	dogJoints.clear();
+	const int n = text && size > 0 ? ReadPieces( text, size, dogPieces, dogJoints ) : 0;
+	for ( SkelPiece &sp : dogPieces ) {
+		sp.thin = sp.organ && sp.room == 0;
+	}
+	return n;
 }
 
 // The organs are not this skeleton's own (they come from another man's scans), and some came out
@@ -2594,7 +2696,7 @@ static void HoldInRibs( void ) {
 }
 
 int Gore_SetOrgans( const char *text, int size ) {
-	const int n = text && size > 0 && !skelPieces.empty() ? ReadPieces( text, size ) : 0;
+	const int n = text && size > 0 && !skelPieces.empty() ? ReadPieces( text, size, skelPieces, skelJoints ) : 0;
 	if ( n ) {
 		HoldInRibs();
 	}
@@ -2894,7 +2996,10 @@ static void FinishModel( Model &mdl, const gore::Body &body, const int *parents,
 	// the bones inside it: the skeleton's (Gore_SetSkeleton), and rods where it has none
 	std::vector<uint8_t> covered( numBones, 0 );
 	std::vector<uint8_t> organs;        // the cells inside each organ
-	if ( !skelPieces.empty() && SkelBody( m, names, numBones, covered, organs ) == 0 ) {
+	// (what has a tail is a dog: his own skeleton, or none but the rods and the shell, never a man's)
+	const bool dog = BoneByName( names, numBones, "Bip01 Tail" ) >= 0;
+	const int dogBones = dog && !dogPieces.empty() ? SkelDog( m, names, numBones, covered, organs ) : 0;
+	if ( !dog && !skelPieces.empty() && SkelBody( m, names, numBones, covered, organs ) == 0 ) {
 		covered.assign( numBones, 0 );
 	}
 	for ( int i = 0; i < numBones; i++ ) {
@@ -2911,7 +3016,7 @@ static void FinishModel( Model &mdl, const gore::Body &body, const int *parents,
 	// that part of it can lie outside him
 	for ( int i = 0; i < numBones; i++ ) {
 		const int p = parents[i];
-		if ( p < 0 || p >= numBones || ( flags[i] & 1 ) || !strstr( names + i * 32, "Spine" ) ||
+		if ( dogBones || p < 0 || p >= numBones || ( flags[i] & 1 ) || !strstr( names + i * 32, "Spine" ) ||
 			 !( strstr( names + p * 32, "Spine" ) || strstr( names + p * 32, "Pelvis" ) ) ) {
 			continue;
 		}
@@ -2952,7 +3057,7 @@ static void FinishModel( Model &mdl, const gore::Body &body, const int *parents,
 				frame[1] = gore::norm( ax[over] * ( gore::dot( ax[over], left ) < 0 ? -1.0f : 1.0f ) );
 				frame[0] = gore::norm( gore::cross( frame[1], frame[2] ) );
 			}
-			int skull = ( !skelPieces.empty() && hp.size() >= 20 ) ? SkelHead( m.vb, hp, 0.015f, frame, &m, &organs ) : 0;
+			int skull = dogBones ? 200 : !dog && !skelPieces.empty() && hp.size() >= 20 ? SkelHead( m.vb, hp, 0.015f, frame, &m, &organs ) : 0;
 			if ( skull < 200 ) {
 				for ( size_t i = 0; i < m.vb.state.size(); i++ ) {
 					float d = m.vb.depth[i] * m.vb.cell;

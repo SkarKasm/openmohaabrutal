@@ -24,6 +24,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "../server/server.h"
 #include "../client/client.h"
 #include "../corepp/tiki.h"
+#include "cm_bodypart.h"
 
 #define LOCATION_FAIL    -2
 #define MAX_HITLOCATIONS 19
@@ -438,6 +439,52 @@ void SV_TraceDeep_DebugDraw(gentity_t *touch, orientation_t& orTag, int iLocatio
 
 /*
 ==================
+SV_BodyPart
+
+Brutal gore: he's hit; where, by his real shape (cm_bodypart.h) and not by which of the balls was
+tried first. Single player only, and not the player himself; the balls' own answer for a dog, or a
+model without a man's bones.
+==================
+*/
+static int SV_BodyPart(gentity_t *touch, dtiki_t *tiki, const vec3_t vTransStart, const vec3_t vTransEnd, int iLocation)
+{
+    static cvar_t *sv_bodyParts;
+    float          j[BP_JOINTS][3];
+    orientation_t  head, or_;
+    vec3_t         dir;
+    int            i, found;
+
+    if (!sv_bodyParts) {
+        sv_bodyParts = Cvar_Get("sv_bodyParts", "1", CVAR_ARCHIVE);
+    }
+    if (!sv_bodyParts->integer || Cvar_VariableIntegerValue("g_gametype") != 0 || touch->client
+        || tiki->GetBoneNumFromName("Bip01 Tail") != -1) {
+        return iLocation;
+    }
+    for (i = 0; i < BP_JOINTS; i++) {
+        const int bone = tiki->GetBoneNumFromName(bpJointNames[i]);
+        if (bone == -1) {
+            return iLocation;
+        }
+        or_ = ge->TIKI_Orientation(touch, bone);
+        VectorCopy(or_.origin, j[i]);
+        if (i == BP_HEAD) {
+            head = or_;
+        }
+    }
+    VectorSubtract(vTransEnd, vTransStart, dir);
+    if (VectorNormalize(dir) <= 0) {
+        return iLocation;
+    }
+    found = BP_Find(vTransStart, dir, j, head.axis[0], head.axis[1]);
+    if (found < 0 || (found == 0 && iLocation == 1)) {
+        return iLocation; // (the head: the helmet's part of it, as the balls had it)
+    }
+    return found;
+}
+
+/*
+==================
 SV_TraceDeep
 ==================
 */
@@ -490,6 +537,7 @@ void SV_TraceDeep(trace_t *results, const vec3_t vStart, const vec3_t vEnd, int 
             SV_TraceDeep_DebugDraw(touch, orPosition, iLocation, qtrue);
 
             // set the location
+            iLocation = SV_BodyPart(touch, tiki, vTransStart, vTransEnd, iLocation);
             CM_TraceDeepSuccess(results, vStart, vEnd, touch->s.number, touch->r.contents, iLocation);
             return;
         }

@@ -171,6 +171,14 @@ lean, use and prone on our keys, and prone has a line of its own in the menu. A 
   (`CG_XRay_Rate`).
 - A rocket that hits a man itself (`BG_BLAST_DIRECT`, `CG_XRay_Rocket`) is shown on its way first, with the sniper's shots up to `XR_NEAR`:
   the clock stands still, the real rocket and its smoke are hidden, and the blast's messages wait (`CG_BrutalGore_BlastsHeld`) till it arrives.
+- Where a round hit (`sv_bodyParts`, `qcommon/cm_bodypart.h`): the enemy's parts as capsules of his real size, the first one the round comes to. The
+  stock balls, tried in a fixed order, called over half the hits in the upper arm the chest and the top of the chest the neck or the head.
+- Arms and legs (`g_limbShots`, `G_HitReact_Limb`): the player's first round into each doesn't kill. A rifle's in the arm disarms him as a hand
+  shot does (both arms: he gives up), in the leg it drops and lames him; through a scope it has the kill cam too (`BG_CALIBRE_LIVES`).
+- **Testicles and bladder** are organs too (`organs.obj`, with the ducts that join them): a round through the testicles drops him for good.
+- **Dogs** have a dog's skeleton and organs, testicles too (`Gore_SetDog`, `SkelDog`; `models/brutalgore/dog.obj`, made by
+  `misc/brutalgore/dog/make_dog.py` from a CC0 model, fitted to the game's German shepherd as he stands idle). A model with a
+  `Bip01 Tail` is a dog; without the file it gets plain rods, never a man's bones.
 - The clock stops before the rifle's fire animation has been seen, so its sound is played by the kill cam (`CG_EntitySoundCommands`),
   and what that animation does is left out when the clock goes on (`CG_XRay_Mutes`).
 - The player's model and rifle in the first shot: `PB_Stand`, cg_playerbody.cpp.

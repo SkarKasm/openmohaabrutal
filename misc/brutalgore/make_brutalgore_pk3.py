@@ -260,6 +260,9 @@ def main():
         for name in ('organs.obj', 'SOURCES.txt'):      # what is inside the bodies (organs/make_organs.py)
             with open(os.path.join(HERE, 'organs', name), 'rb') as f:
                 z.writestr('models/brutalgore/' + name, f.read())
+        for name, to in (('dog.obj', 'dog.obj'), ('SOURCES.txt', 'DOG-SOURCES.txt')):      # and inside the dogs (dog/make_dog.py)
+            with open(os.path.join(HERE, 'dog', name), 'rb') as f:
+                z.writestr('models/brutalgore/' + to, f.read())
     print(path)
 
 

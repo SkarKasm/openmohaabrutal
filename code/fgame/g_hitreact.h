@@ -73,6 +73,9 @@ class Player;
 bool     G_HitReact_Prone(Player *p, usercmd_t *ucmd, bool allowed); // lying prone this frame (g_prone)
 float    G_HitReact_ProneSpeed(void);
 bool     G_HitReact_Mute(Actor *self); // shot through the neck: no voice (Actor::EventSetSayAnim)
+// the player's first round into an arm or a leg of an enemy's doesn't kill him (g_limbShots): the damage it does
+float    G_HitReact_Limb(Sentient *self, Entity *attacker, int location, int mod, float damage);
+bool     G_HitReact_JustMaimed(Entity *ent); // this moment, by a rifle's round
 void     G_HitReact_Died(Sentient *self, Entity *attacker); // killed
 void     G_HitReact_Hand(Sentient *self, Entity *attacker, int location, int mod); // a hand shot through (g_handDisarm)
 
