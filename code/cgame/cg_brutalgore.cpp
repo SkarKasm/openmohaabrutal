@@ -2303,9 +2303,9 @@ static void BG_AddCopy(const refEntity_t *body, int parent, qhandle_t shader, in
 // him seen through: his skin as dark glass, his bones and organs in it, the hole as far as it goes
 static qboolean BG_XRay(bgEnt_t *e, refEntity_t *model, int parent)
 {
-    const vrGoreDraw_t *d;
+    const vrGoreDraw_t *d, *glass;
     goreXHit_t          hits[24];
-    vec3_t              from, dir, light;
+    vec3_t              from, dir, light, eye;
     float               len;
     int                 n = 0, i;
 
@@ -2315,7 +2315,8 @@ static qboolean BG_XRay(bgEnt_t *e, refEntity_t *model, int parent)
     BG_ToModel(e->origin, e->axis, e->scale, from, from, qfalse);
     BG_ToModel(e->origin, e->axis, e->scale, dir, dir, qtrue);
     BG_ToModel(e->origin, e->axis, e->scale, light, light, qtrue);
-    d = Gore_XRay(e->body, e->pose, from, dir, len / e->scale, light, hits, ARRAY_LEN(hits), &n);
+    BG_ToModel(e->origin, e->axis, e->scale, cg.refdef.vieworg, eye, qfalse);
+    d = Gore_XRay(e->body, e->pose, from, dir, len / e->scale, light, eye, hits, ARRAY_LEN(hits), &n, &glass);
     if (!d) {
         return qfalse;
     }
@@ -2323,11 +2324,17 @@ static qboolean BG_XRay(bgEnt_t *e, refEntity_t *model, int parent)
         CG_XRay_Struck(hits[i].t * e->scale, hits[i].organ ? qfalse : qtrue);
     }
     CG_XRay_BodyDone(len);
-    BG_AddCopy(model, parent, bgXRayBackShader, GORE_DRAW_NONE);
+    // (his skin with the hole in it, and by itself the skin round the hole, as the bullet bends and bursts it)
     model->goreDraw = d;
+    BG_AddCopy(model, parent, bgXRayBackShader, GORE_DRAW_SKIN);
     BG_AddCopy(model, parent, bgXRayBoneShader, GORE_DRAW_FLESH);
-    model->goreDraw     = NULL;
-    model->goreMode     = GORE_DRAW_NONE;
+    if (glass && glass->numFleshIndexes) {
+        model->goreDraw = glass;
+        BG_AddCopy(model, parent, bgXRayBackShader, GORE_DRAW_FLESH);
+        BG_AddCopy(model, parent, bgXRayShader, GORE_DRAW_FLESH);
+        model->goreDraw = d;
+    }
+    model->goreMode     = GORE_DRAW_SKIN;
     model->customShader = bgXRayShader;
     model->customSkin   = 0;
     model->renderfx &= ~(RF_CUSTOMSHADERPASS | RF_SHADOW | RF_SHADOW_PRECISE);

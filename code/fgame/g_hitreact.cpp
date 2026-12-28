@@ -236,6 +236,26 @@ bool G_HitReact_Mute(Actor *self)
     return s->spawnId == HR_SpawnId(self) && (s->organs & (HR_ORG_NECK | HR_ORG_SPINE));
 }
 
+// He has one voice, and a new cry cuts off the one before. Hit, he cried out twice: once for us
+// (HR_PainGlobals) and, when he only flinched, once more for the stock pain script a moment later, each on
+// its own clock, so the first was a blip. A cry of pain is let finish; a dying one always comes through.
+bool G_HitReact_CriesAlready(Actor *self, const char *say)
+{
+    static int crySince[MAX_GENTITIES];
+    static int cryId[MAX_GENTITIES];
+    int        n = self->entnum, now = HR_Now();
+
+    if (g_gametype->integer != GT_SINGLE_PLAYER || n < 0 || n >= MAX_GENTITIES || Q_stricmp(say, "pain_generic")) {
+        return false;
+    }
+    if (cryId[n] == HR_SpawnId(self) && now >= crySince[n] && now - crySince[n] < 1500) {
+        return true;
+    }
+    cryId[n]    = HR_SpawnId(self);
+    crySince[n] = now;
+    return false;
+}
+
 /*
 ===============
 G_HitReact_Prone (g_prone)
