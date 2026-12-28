@@ -120,6 +120,15 @@ int         Gore_Shot( int body, const float *pose, const float point[3], const 
 int         Gore_ShotSmall( int body, const float *pose, const float point[3], const float dir[3],
 							float radius, float energy, goreShot_t *out );
 
+// The same round gone on out of that part of him (r: what Gore_Shot found) into the next on its way as he is
+// posed, no further than reach (units) from where it went in: through an arm into his chest. Cells taken.
+int         Gore_ShotOn( int body, const float *pose, const goreShot_t *r, const float dir[3], float reach,
+						 float radiusIn, float radiusOut, float energy, int small, goreShot_t *out );
+// how near its way passed to his backbone, hips to neck (units); names: 32 characters a bone
+float       Gore_FromSpine( int body, const float *pose, const float from[3], const float to[3], const char *names );
+// how near a round passed to the middle of his neck (1e9: above or below it)
+float       Gore_FromNeck( int body, const float *pose, const float from[3], const float to[3], const char *names );
+
 // A blast from origin (the pose's space): flesh torn off him round the one place it caught him, ragged,
 // up to depth (metres) deep, with a few splinters close by, and never the bones under it. Cells taken;
 // at: that place (the pose's space).

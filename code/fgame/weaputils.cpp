@@ -2204,6 +2204,17 @@ static bool BrutalGore_XRay(Entity *owner, const Weapon *weap, Entity *ent, floa
     return true;
 }
 
+// Brutal gore: through a scope into an enemy who still stands: what it went through may kill him yet (g_organsOnly)
+static bool BrutalGore_Maybe(Entity *owner, const Weapon *weap, Entity *ent, int mod)
+{
+    if (!owner || !weap || !owner->IsSubclassOfPlayer() || !ent->IsSubclassOfActor() || ent->health <= 0 || mod == MOD_SHOTGUN
+        || !((Weapon *)weap)->GetZoom() || !G_HitReact_OrgansOnly((Sentient *)ent, owner, mod)) {
+        return false;
+    }
+    ent->edict->r.svFlags |= SVF_BROADCAST;
+    return true;
+}
+
 // Brutal gore: a blast, or someone it hurt (cg_brutalgore.cpp CG_BrutalGore_ParseBlast)
 static void BrutalGore_Blast(int entnum, const Vector& origin, float radius, float damage, int killed)
 {
@@ -2555,6 +2566,10 @@ float BulletAttack(
                                 BrutalGore_Calibre(weap, meansofdeath, damage) | (BrutalGore_Spared(ent) ? BG_CALIBRE_SPARED : 0)
                                 | (bScoped ? BG_CALIBRE_XRAY : 0) | (bScoped && !bKilledScoped ? BG_CALIBRE_LIVES : 0)
                                 | (bKilledScoped && G_HitReact_LastOfFight(ent) ? BG_CALIBRE_LAST : 0)
+                            );
+                            gi.MSG_WriteByte(
+                                !BrutalGore_Maybe(owner, weap, ent, meansofdeath) ? 0
+                                : BG_HIT_MAYBE | (G_HitReact_WouldBeLast(ent) ? BG_HIT_MAYBELAST : 0)
                             );
                             gi.MSG_EndCGM();
                         }

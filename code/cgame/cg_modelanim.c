@@ -1565,7 +1565,10 @@ void CG_ModelAnim(centity_t *cent, qboolean bDoShaderTime)
     for (i = 0; i < MAX_FRAMEINFOS; i++) {
         // process the entry commands of the current anim
         if (model.frameInfo[i].weight) {
+            qboolean entered = qfalse;
+
             if (!((cent->animLastWeight >> i) & 1) || model.frameInfo[i].index != cent->animLast[i]) {
+                entered = qtrue;
                 CG_ProcessEntityCommands(TIKI_FRAME_ENTRY, model.frameInfo[i].index, s1->number, &model, cent);
                 if (cent->animLastTimes[i] == -1) {
                     cent->animLast[i]      = model.frameInfo[i].index;
@@ -1575,7 +1578,12 @@ void CG_ModelAnim(centity_t *cent, qboolean bDoShaderTime)
                 }
             }
 
-            CG_ClientCommands(&model, cent, i);
+            // Brutally MoHAA: what an animation does first is done once. It was done over again in every frame
+            // of its first hundredth of a second: with the clock stopped (the kill cam) in all of them, a
+            // dying man's cry begun anew each time with another voice and pitch, a rattling noise
+            if (entered || model.frameInfo[i].time >= 0.01f || cent->animLastTimes[i] >= 0.01f) {
+                CG_ClientCommands(&model, cent, i);
+            }
         }
 
         cent->animLastTimes[i] = model.frameInfo[i].time;

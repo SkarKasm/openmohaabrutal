@@ -1529,7 +1529,8 @@ void Sentient::ArmorDamage(Event *ev)
     if (!(flags & FL_GODMODE)
         && ((g_gametype->integer != GT_SINGLE_PLAYER) || !(attacker) || (attacker) == this
             || !(attacker->IsSubclassOfSentient()) || (attacker->m_Team != m_Team))) {
-        health -= damage;
+        // Brutally MoHAA: with g_organsOnly it is what a bullet went through that counts, not his health
+        health -= G_HitReact_ByOrgans(this, attacker, location, meansofdeath, damage);
     }
 
     // Set means of death

@@ -7553,6 +7553,21 @@ void Actor::Think(void)
     }
 
     if (!m_bDoAI) {
+        // Brutally MoHAA: a man who gave up runs for it
+        if (edict->tiki && G_HitReact_Captive(this)) {
+            m_bAnimating = false;
+            Director.Pause();
+            iNewCurrentHistory = level.inttime / 125 % 4;
+            if (m_iCurrentHistory != iNewCurrentHistory) {
+                // (where he was, for FaceMotion, as below)
+                m_iCurrentHistory = iNewCurrentHistory;
+                VectorCopy2D(origin, m_vOriginHistory[iNewCurrentHistory >= 1 ? iNewCurrentHistory - 1 : 3]);
+            }
+            m_eNextAnimMode = -1;
+            parm.movefail   = false;
+            G_HitReact_CaptiveRun(this);
+            Director.Unpause();
+        }
         return;
     }
 

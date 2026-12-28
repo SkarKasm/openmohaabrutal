@@ -110,7 +110,7 @@ The server and client messages changed: both sides must be this version.
   - one lung: fights on, coughing blood, his aim times `g_organLungAim` (0.5) and his pace times `g_organLungSpeed` (0.75), worse as he tires over `g_organLungTire` (60) seconds.
   A man down for good is counted dead by the game at once (`g_organKillDowned` 1; 0 leaves him alive till his wound kills him): the mission's scripts, kill count and death triggers go on as for any kill, while his body goes on bleeding, gasping and trying to rise till the wound's time is up. He sounds hurt, in the game's own German voices (`cg_organVoices` 1): drawn-out groans and now and then a frightened shout for the liver, short gasps for both lungs, a cry as the neck locks him up and then choked gasps, weaker and further apart, and a last dying sound at the end.
 - **Pistol or rifle round, kidneys, spleen, gut** (on the organ outcomes above; `g_organRifleBleed` 0.5, `g_organAdrenalineMin`/`Max` 3 and 8, `g_organKidneyTime` 45). A rifle or machine gun round counts as a rifle round, a pistol, SMG or shotgun pellet as a pistol round. The liver or spleen: a rifle round puts him down at once and he bleeds out in half the time; a pistol round lets him fight on 3 to 8 seconds before he goes down. A kidney: the shock buckles his legs; a rifle round puts him down for good, dead within 15 to 45 s; a pistol round knocks him down, then he fights on hurt, slower and worse, and lives. One lung from a rifle round tires him twice as fast. The gut doubles him over, then he fights on slower.
-- **Hands** (`g_handDisarm` 1, `g_surrender` 1, `cg_handMirror` 1, `cg_surrenderPose` 1). A round through one hand: he drops his weapon and fights on with his pistol (Walther P38, Beretta for the Italians, Colt for Americans); his right hand gone, the client draws his whole animation mirrored so the pistol's in his left. Both hands: he gives up. The game counts him dead at once (scripts, kill counts, death triggers) and a man just like him stands in his place, out of the fight (no AI, nobody's target), hands up in the game's one surrender animation (the scientist's, put onto the soldier's own skeleton). Killing him once the grace time (`cg_warCrimeGrace`) has passed since he gave up is a war crime.
+- **Hands** (`g_handDisarm` 1, `g_surrender` 1, `cg_handMirror` 1, `cg_surrenderPose` 1). A round through one hand: he drops his weapon and fights on with his pistol (Walther P38, Beretta for the Italians, Colt for Americans); his right hand gone, the client draws his whole animation mirrored so the pistol's in his left. Both hands: he gives up. The game counts him dead at once (scripts, kill counts, death triggers) and a man just like him stands in his place, out of the fight (no AI, nobody's target), hands up in the game's one surrender animation (the scientist's, put onto the soldier's own skeleton). Killing him once the grace time (`cg_warCrimeGrace`) has passed since he gave up is a war crime. A few seconds later he makes a run for it (`g_surrenderFlee` 1, `G_HitReact_Captive`), when the player isn't aiming at him or after six more: away from him, in the panic run the game has for grenades. Cornered or far off he puts his hands up again; out of sight for four seconds he's gone. Shooting him as he runs is no war crime.
 - **The neck makes no voice.** A man shot through the neck says nothing, no German pain or death line from the stock scripts (`G_HitReact_Mute`): only wet gurgles from his throat (`sound/brutalgore/neck_gurgle1-2.wav`, made from CC0 sounds, misc/brutalgore/sounds/SOURCES.txt), weaker and further apart as he bleeds out. The other wounds keep the game's own German voices.
 - **One cry at a time.** A man has one voice, and a new cry cuts off the last: a pain cry is let finish for 1.5 s whoever asks for another, our code or the stock pain script (`G_HitReact_CriesAlready`); a dying cry always comes through. His groans of an organ wound wait till the cry for the shot is over (`RD_FirstSound`).
 - **Prone** (`g_prone` 1, Z; `g_proneSpeed` 0.3). The prone key lays him on his belly and takes him back up; jump stands him up, crouch takes him to a crouch, and he gets up only where there's room. Lying down he's 20 units high with his eyes at 16, crawls at 0.3 of his pace and can't jump. The player models have no prone animations, so his body, first person and third, takes the soldiers' (rifle_prone_*), crawling the way he moves; models/brutalgore/prone_donor.tik names those stock animations so they're there on every map.
@@ -163,7 +163,7 @@ lean, use and prone on our keys, and prone has a line of its own in the menu. A 
   shown in cuts (`cg_xray.cpp`): the player from in front of his rifle as it fires, the bullet from its side, from behind it, then
   from beside the man as it comes in. He is seen through, and it goes through his skeleton and organs, boring its hole (`Gore_XRay`),
   while the camera goes round from where it went in to where it came out. Then the wound is cut as any other and he falls in slow
-  motion. Fire, use or jump skips it. With no room in front of the rifle the first shot is left out.
+  motion. Use or jump skips it (not fire: he shoots on). With no room in front of the rifle the first shot is left out.
 - One bullet, several kills (up to `XR_MEN`, 4): a scoped round that kills goes on into whoever is behind (`bKilledScoped`, `BulletAttack`),
   and the kill cam follows it out of each into the next. All the hits of a shot come in one message, before its first frame (`XR_Another`).
 - Blasts (`cg_blastCam`: 1 drums and rockets, 2 grenades too, 0 none; `CG_XRay_Blast`, `XB_*`): the game goes on at 0.12-0.5 of its speed;
@@ -198,6 +198,35 @@ lean, use and prone on our keys, and prone has a line of its own in the menu. A 
 - `cg_xrayKill 0` turns it off, `cg_xrayChance` (0 to 1) is how many kills have it, `cg_xraySpeed` how fast it goes.
 - **The organs lie inside the ribs.** They came from other models than the skeleton, and some stuck out between the ribs. As they are
   loaded they are drawn in to what the ribs leave free (`HoldInRibs`, cg_gore.cpp).
+
+- **Eyes** (`FindEyes`, `AddEyes`): a head model's own two eyeballs (small mirrored pieces of its mesh) are found, and the skull is fitted
+  round them: its sockets go where the eyes are, its crown under the scalp, its jaw to the chin (`SkelHead`). They are organs (`eye_l`, `eye_r`).
+- **Sounds with the clock stopped**: what an animation does on its first frame (`first` in a .tik) was done in every frame of its first
+  hundredth of a second, so all through the kill cam: a dying man's cry was begun anew each time, at another pitch. Now once (cg_modelanim.c).
+
+## Kill cams of the other guns (`CG_XRay_Kill`, `HR_KillCam`)
+
+- Every sixth or seventh man the player shoots with a gun with no scope (`g_killCam` 1, `g_killCamKills` 6: this many or one more) is seen
+  from close by as he falls, at a fifth of the speed. The game goes on: the player's aim stays where it was and he can shoot on.
+  No bullet is shown. The server counts and says so (`hrcam <entity> <scene>`).
+- Some men a mission has in a scene of their own always have it, with a caption (`g_sceneCam` 1; `hrScenes` in g_hitreact.cpp, by level and
+  name; and whoever a `cardgame`, `cabinet` or, in m4l2, `sit` entity targets). One scene no more than once in ten seconds.
+
+## Organs only (`g_organsOnly` 1)
+
+- A bullet doesn't take an enemy soldier's health any more: what it went through decides. The damage is held back (`G_HitReact_ByOrgans`) till the
+  client says what it carved (`hrorgan`, 0 for flesh alone, -1 for no body to carve); with no word in half a second it comes off his health.
+- Every wound costs blood: a rifle's 3, a pistol's 1.5, a pellet's 0.6, a heavy gun's 10. At `g_organBleedOut` (9) he is down for good. 0: never.
+- The spine in his back (`HR_ORG_BACK`) puts him down for good. Blasts, blows and falls still take health, more from one who has bled. Dogs, and
+  men a script gave 5 health or less (at a card table, asleep), are as before.
+- Through a scope the server can't know yet whether he dies: it says so (`BG_HIT_MAYBE`) and the client works it out (`CG_BrutalGore_XRayFatal`).
+- **Through an arm into the chest** (`Gore_ShotOn`): a round is carved into the part of him it met, as that lies in the rest pose, and so never got
+  from an arm to what is behind it. The next part on its way as he is posed is now carved too, and the organs of both count ("ARM + LUNG SHOT").
+  Through a hand or an arm into the throat counts as the neck (`Gore_FromNeck`, "HAND + THROAT SHOT"). And his hands wait for the client's word on
+  what else the round did (`wordAt`): a man shot dead or down for good through his hand doesn't surrender.
+- **A cry that never ended**: a man who gave up doesn't think, so the `setsay` of a cry of pain stayed at its first moment, and the client
+  played what an animation does first in every frame of its first hundredth of a second: the cry begun over and over, with another voice and
+  pitch each time. He cries out with a plain sound now, and the client does an animation's first commands once (`CG_ModelAnim`).
 
 ## Saves and changed level scripts
 

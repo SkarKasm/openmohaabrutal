@@ -66,9 +66,17 @@ typedef struct {
     int   limbAt;       // the last of them, when
     int   maimedAt;     // by a rifle's round, when
     int   handDue;      // a hand was hit this frame: drop, switch or give up (G_HitReact_Think)
+    int   handAt;       // ...when, and when the client last said what a round went through: his hands wait for that
+    int   wordAt;
     int   lefty;        // fights on with his pistol in his left hand (the client draws him mirrored)
     int   surrendered;  // gave up (both hands): when (a stand-in, his killer's a war criminal)
     int   crimeSent;
+    int   runAt;        // surrendered: tries to get away then (g_surrenderFlee)
+    int   running;      // since then (0: hands up)
+    int   unseenAt;     // running: the player lost sight of him then
+    float pending;      // g_organsOnly: damage held back till the client says what that round went through
+    int   pendAt, pendBy, pendMod;
+    float bled;         // how much his wounds have cost him (g_organBleedOut)
 } hrState_t;
 
 static hrState_t hrState[MAX_GENTITIES];
@@ -95,15 +103,19 @@ static cvar_t   *g_organLungAim, *g_organLungSpeed, *g_organLungTire, *g_organKi
 #define HR_ORG_SPLEEN 512
 #define HR_ORG_GUT    1024 // the stomach or the intestines
 #define HR_ORG_BALLS  2048
+#define HR_ORG_BACK   4096 // the spine in his back
 
 // the last round into each: who fired it (HR_HeadShot)
 static struct {
     int time, by, mod;
     int rifle; // a full rifle round (rifle, machine gun), not a pistol's (pistol, SMG, shotgun pellet)
     int loc, locTime; // where the last hit was, when
+    float blood;      // what a wound of it costs him (g_organBleedOut)
 } hrShots[MAX_GENTITIES];
 static cvar_t *g_organKidneyTime, *g_organAdrenalineMin, *g_organAdrenalineMax, *g_organRifleBleed;
-static cvar_t *g_handDisarm, *g_surrender, *hr_warGrace, *g_limbShots;
+static cvar_t *g_organsOnly, *g_organBleedOut, *g_killCam, *g_killCamKills, *g_sceneCam, *hr_gore;
+static bool    hrPlain; // this damage is ours: taken as it is (G_HitReact_ByOrgans)
+static cvar_t *g_handDisarm, *g_surrender, *g_surrenderFlee, *hr_warGrace, *g_limbShots;
 extern Event   EV_Actor_AIOff;
 static cvar_t   *hr_flinch; // the cgame's cg_ragdollFlinchHits: a shot is a flinch there, not a stun here
 
@@ -144,6 +156,8 @@ static void HR_Debug(Actor *self, const char *what)
     }
 }
 
+static void G_HitReact_ResetCams(void);
+
 void G_HitReact_Init(void)
 {
     g_hitreact       = gi.Cvar_Get("g_hitreact", "2", CVAR_ARCHIVE);
@@ -155,6 +169,13 @@ void G_HitReact_Init(void)
     hr_items         = gi.Cvar_Get("cg_itemPhysics", "1", CVAR_ARCHIVE);
     g_headshotKills  = gi.Cvar_Get("g_headshotKills", "1", CVAR_ARCHIVE);
     g_organDamage    = gi.Cvar_Get("g_organDamage", "1", CVAR_ARCHIVE);
+    g_organsOnly     = gi.Cvar_Get("g_organsOnly", "1", CVAR_ARCHIVE);
+    g_organBleedOut  = gi.Cvar_Get("g_organBleedOut", "9", CVAR_ARCHIVE);
+    g_killCam        = gi.Cvar_Get("g_killCam", "1", CVAR_ARCHIVE);
+    g_killCamKills   = gi.Cvar_Get("g_killCamKills", "6", CVAR_ARCHIVE);
+    g_sceneCam       = gi.Cvar_Get("g_sceneCam", "1", CVAR_ARCHIVE);
+    hr_gore          = gi.Cvar_Get("cg_gore", "1", CVAR_ARCHIVE);
+    G_HitReact_ResetCams();
     g_organHeartMin  = gi.Cvar_Get("g_organHeartMin", "0.5", CVAR_ARCHIVE);
     g_organHeartMax  = gi.Cvar_Get("g_organHeartMax", "1.5", CVAR_ARCHIVE);
     g_organNeckTime  = gi.Cvar_Get("g_organNeckTime", "20", CVAR_ARCHIVE);
@@ -181,6 +202,7 @@ void G_HitReact_Init(void)
     g_limbShots  = gi.Cvar_Get("g_limbShots", "1", CVAR_ARCHIVE);
     g_handDisarm = gi.Cvar_Get("g_handDisarm", "1", CVAR_ARCHIVE);
     g_surrender  = gi.Cvar_Get("g_surrender", "1", CVAR_ARCHIVE);
+    g_surrenderFlee = gi.Cvar_Get("g_surrenderFlee", "1", CVAR_ARCHIVE);
     hr_warGrace  = gi.Cvar_Get("cg_warCrimeGrace", "2", CVAR_ARCHIVE);
     memset(hrState, 0, sizeof(hrState));
     memset(hrShots, 0, sizeof(hrShots));
@@ -215,6 +237,11 @@ void G_HitReact_ShotBy(Sentient *self, Entity *attacker, int mod)
         hrShots[self->entnum].time  = HR_Now();
         hrShots[self->entnum].by    = attacker->entnum;
         hrShots[self->entnum].mod   = mod;
+        hrShots[self->entnum].blood = mod == MOD_SHOTGUN ? 0.6f
+                                    : !w                 ? 3
+                                    : w->GetWeaponClass() & (WEAPON_CLASS_PISTOL | WEAPON_CLASS_SMG) ? 1.5f
+                                    : w->GetWeaponClass() & (WEAPON_CLASS_RIFLE | WEAPON_CLASS_MG)   ? 3
+                                                                                                     : 10;
         hrShots[self->entnum].rifle = w && (w->GetWeaponClass() & (WEAPON_CLASS_RIFLE | WEAPON_CLASS_MG)) ? 1 : 0;
     }
 }
@@ -226,7 +253,7 @@ bool G_HitReact_Mute(Actor *self)
     hrState_t *s;
     int        n = self->entnum;
 
-    if (!g_organDamage || !g_organDamage->integer || n < 0 || n >= MAX_GENTITIES) {
+    if (!g_organDamage || !g_organDamage->integer || n < 0 || n >= MAX_GENTITIES || self->m_bIsAnimal) {
         return false;
     }
     if (hrShots[n].loc == HITLOC_NECK && hrShots[n].locTime && HR_Now() - hrShots[n].locTime < 400) {
@@ -334,12 +361,12 @@ static struct {
     int kills, lastAt;
 } hrFight;
 
-bool G_HitReact_LastOfFight(Entity *dead)
+static bool HR_NobodyLeft(Entity *dead, int kills)
 {
     Player *player = (Player *)G_GetEntity(0);
     int     i, num = SentientList.NumObjects();
 
-    if (!player || hrFight.kills < 3) {
+    if (!player || kills < 3) {
         return false;
     }
     for (i = 1; i <= num; i++) {
@@ -349,8 +376,220 @@ bool G_HitReact_LastOfFight(Entity *dead)
             return false;
         }
     }
+    return true;
+}
+
+bool G_HitReact_LastOfFight(Entity *dead)
+{
+    if (!HR_NobodyLeft(dead, hrFight.kills)) {
+        return false;
+    }
     hrFight.kills = 0; // (the next one takes a fight of its own)
     return true;
+}
+
+bool G_HitReact_WouldBeLast(Entity *dead)
+{
+    return HR_NobodyLeft(dead, hrFight.kills + 1);
+}
+
+/*
+===============
+The kill cams of guns without a scope (the client's CG_XRay_Kill, "hrcam")
+
+Every sixth or seventh man the player kills (g_killCam), and some whom a mission put somewhere for a scene of
+their own (g_sceneCam): those who don't patrol, but sit or sleep or wait for the player. By level and name, and
+for the rest by what the stock scripts have them at: a card table, a seat at a radio, a cupboard. One scene is
+shown once in a while: the others at the table can be shot while the first falls.
+===============
+*/
+enum {
+    HR_SCENE_NONE, HR_SCENE_TOILET, HR_SCENE_CARDS, HR_SCENE_RADIO, HR_SCENE_CLOSET, HR_SCENE_SLEEPER, HR_SCENE_SMOKER,
+    HR_SCENE_INTERROGATOR, HR_SCENE_WORKER, HR_SCENE_PLANS, HR_SCENE_SCIENTIST, HR_SCENE_WRITER, HR_SCENE_DRUNK,
+    HR_SCENE_CLERK, HR_SCENES
+}; // (cg_xray.cpp xbScenes has them in this order)
+
+static const struct {
+    const char *map, *name;
+    int         scene;
+} hrScenes[] = {
+    {"m1l3c", "toiletguy",        HR_SCENE_TOILET      },
+    {"m1l3c", "lazydude1",        HR_SCENE_SLEEPER     },
+    {"m1l2a", "patrol_g1",        HR_SCENE_CARDS       },
+    {"m1l2a", "chairenemy",       HR_SCENE_INTERROGATOR},
+    {"m1l2b", "smoker",           HR_SCENE_SMOKER      },
+    {"m1l2b", "scolder",          HR_SCENE_SMOKER      },
+    {"m2l2a", "suckyfatty",       HR_SCENE_CARDS       },
+    {"m2l2a", "sledgehammerguy",  HR_SCENE_WORKER      },
+    {"m2l2a", "welderguy1",       HR_SCENE_WORKER      },
+    {"m2l2a", "welderguy2",       HR_SCENE_WORKER      },
+    {"m2l2b", "sledgehammerguy",  HR_SCENE_WORKER      },
+    {"m2l2b", "welderguy1",       HR_SCENE_WORKER      },
+    {"m2l2b", "welderguy2",       HR_SCENE_WORKER      },
+    {"m4l3",  "t1471",            HR_SCENE_CARDS       },
+    {"m6l1c", "plansguy",         HR_SCENE_PLANS       },
+    {"m6l2a", "radio1_operator",  HR_SCENE_RADIO       },
+    {"m6l2a", "radio2_operator",  HR_SCENE_RADIO       },
+    {"m6l2a", "radio3_operator",  HR_SCENE_RADIO       },
+    {"m6l2a", "radio4_operator",  HR_SCENE_RADIO       },
+    {"m6l3d", "german_geek",      HR_SCENE_SCIENTIST   },
+    {"t3l1",  "patrol_g1",        HR_SCENE_CARDS       },
+    {"e1l4",  "drunkguy",         HR_SCENE_DRUNK       },
+    {"e1l4",  "clerk",            HR_SCENE_CLERK       },
+    {"e2l2",  "cardguys",         HR_SCENE_CARDS       },
+    {"e2l2",  "sleepers",         HR_SCENE_SLEEPER     },
+    {"e2l2",  "tower_writer",     HR_SCENE_WRITER      },
+    {"e3l3",  "closetnazi",       HR_SCENE_CLOSET      },
+    {"e3l1",  "t24982403",        HR_SCENE_CLOSET      },
+};
+
+static struct {
+    int kills, every;      // since the last one, and at how many the next is
+    int lastAt;            // of any kind
+    int sceneAt[HR_SCENES];
+} hrCams;
+
+static void G_HitReact_ResetCams(void)
+{
+    int kills = hrCams.kills, every = hrCams.every; // (it goes on counting from one level to the next)
+
+    memset(&hrCams, 0, sizeof(hrCams));
+    hrCams.kills = kills;
+    hrCams.every = every;
+}
+
+static int HR_Scene(Sentient *self)
+{
+    const char *map = level.mapname.c_str(), *name = self->TargetName().c_str(), *slash;
+    int         i;
+
+    if (!name[0]) {
+        return HR_SCENE_NONE;
+    }
+    slash = strrchr(map, '/');
+    map   = slash ? slash + 1 : map;
+    for (i = 0; i < (int)ARRAY_LEN(hrScenes); i++) {
+        // (a level's variant has more after its name: a mod's m1l3c_r)
+        if (!Q_stricmpn(map, hrScenes[i].map, strlen(hrScenes[i].map)) && !Q_stricmp(name, hrScenes[i].name)) {
+            return hrScenes[i].scene;
+        }
+    }
+    for (i = 0; i < globals.num_entities; i++) {
+        Entity     *e = G_GetEntity(i);
+        const char *n = e ? e->TargetName().c_str() : "";
+        int         scene;
+
+        scene = !Q_stricmp(n, "cardgame") ? HR_SCENE_CARDS
+              : !Q_stricmp(n, "cabinet")  ? HR_SCENE_CLOSET
+              : !Q_stricmp(n, "sit") && !Q_stricmpn(map, "m4l2", 4) ? HR_SCENE_RADIO
+                                          : HR_SCENE_NONE;
+        if (scene && !Q_stricmp(e->Target().c_str(), name)) {
+            return scene;
+        }
+    }
+    return HR_SCENE_NONE;
+}
+
+static void HR_KillCam(Sentient *self, Player *player)
+{
+    int     now = HR_Now(), scene = HR_SCENE_NONE, every;
+    Weapon *w = player->GetActiveWeapon(WEAPON_MAIN);
+    bool    scoped = w && w->GetZoom(), due;
+
+    if (g_gametype->integer != GT_SINGLE_PLAYER || ((Actor *)self)->m_bIsAnimal) {
+        return;
+    }
+    if (g_sceneCam && g_sceneCam->integer) {
+        scene = HR_Scene(self);
+        if (scene && hrCams.sceneAt[scene] && now >= hrCams.sceneAt[scene] && now - hrCams.sceneAt[scene] < 10000) {
+            scene = HR_SCENE_NONE;
+        }
+    }
+    every = g_killCamKills && g_killCamKills->integer > 0 ? g_killCamKills->integer : 1;
+    if (hrCams.every < every || hrCams.every > every + 1) {
+        hrCams.every = every + (G_Random() < 0.5f ? 0 : 1);
+    }
+    hrCams.kills++;
+    // (a blast's has a cam of its own, and so has a scope's; not two in a row)
+    due = g_killCam && g_killCam->integer && hrCams.kills >= hrCams.every && !scoped && HR_Bullet(self->means_of_death);
+    if (hrCams.lastAt && now >= hrCams.lastAt && now - hrCams.lastAt < 1500) {
+        return;
+    }
+    if (!scene && !due) {
+        return;
+    }
+    if (due || scene) {
+        hrCams.kills = 0;
+        hrCams.every = every + (G_Random() < 0.5f ? 0 : 1);
+    }
+    hrCams.lastAt         = now ? now : 1;
+    hrCams.sceneAt[scene] = now ? now : 1;
+    self->edict->r.svFlags |= SVF_BROADCAST; // (the camera is by him: he is sent wherever he falls)
+    gi.SendServerCommand(0, "hrcam %d %d", self->entnum, scene);
+    HR_Debug((Actor *)self, va("kill cam, scene %d", scene));
+}
+
+/*
+===============
+g_organsOnly
+
+A soldier has no health to shoot away: a round does what it does to the parts of him it went through. Those
+the client knows, as it carves him, and it says so of every round ("hrorgan", with 0 for flesh alone); till
+then what it would have done to his health is held back, and is done after all if no word comes of it (he
+wasn't drawn: nobody saw what it hit). Scripts watch his health for a hit, so it still goes down by a little;
+and those they gave next to none, to die of anything (at a card table, asleep), do.
+===============
+*/
+bool G_HitReact_OrgansOnly(Sentient *self, Entity *attacker, int mod)
+{
+    hrState_t *s = self->IsSubclassOfActor() ? HR_Slot((Actor *)self) : NULL;
+
+    if (s && s->surrendered) {
+        return false; // (he doesn't think: nothing held back would ever be done to him)
+    }
+    return g_organsOnly && g_organsOnly->integer && g_organDamage->integer && hr_gore->integer && HR_Bullet(mod) && attacker
+        && attacker->IsSubclassOfSentient() && ((Sentient *)attacker)->m_Team != self->m_Team && HR_HeadTarget(self)
+        && !((Actor *)self)->m_bIsAnimal && self->health > 5;
+}
+
+float G_HitReact_ByOrgans(Sentient *self, Entity *attacker, int location, int mod, float damage)
+{
+    hrState_t *s;
+
+    if (hrPlain || g_gametype->integer != GT_SINGLE_PLAYER || !self->IsSubclassOfActor() || damage <= 0
+        || !(s = HR_Slot((Actor *)self))) {
+        return damage;
+    }
+    if (!HR_Bullet(mod)) {
+        // (what isn't a bullet does as ever, and more to one who has bled)
+        return g_organsOnly && g_organsOnly->integer ? damage * (1 + s->bled * 0.2f) : damage;
+    }
+    if (!G_HitReact_OrgansOnly(self, attacker, mod) || G_HitReact_HeadKills(self, attacker, mod, location)) {
+        return damage;
+    }
+    s->pending += damage;
+    s->pendAt  = HR_Now() ? HR_Now() : 1;
+    s->pendBy  = attacker->entnum;
+    s->pendMod = mod;
+    return self->health > 7 && damage > 1 ? 1 : 0.01f;
+}
+
+static void HR_Held(Actor *self, hrState_t *s)
+{
+    Entity *by     = G_GetEntity(s->pendBy);
+    float   damage = s->pending;
+    Vector  dir;
+
+    s->pending = 0;
+    if (!by || damage <= 0) {
+        return;
+    }
+    HR_Debug(self, va("no word of what it hit: %.0f off his health", damage));
+    dir = self->origin - by->origin;
+    dir.normalize();
+    hrPlain = true;
+    self->Damage(by, by, damage, self->centroid, dir, dir * -1, 0, DAMAGE_NO_KNOCKBACK | DAMAGE_BULLET, s->pendMod, HITLOC_GENERAL);
+    hrPlain = false;
 }
 
 void G_HitReact_Died(Sentient *self, Entity *attacker)
@@ -364,9 +603,10 @@ void G_HitReact_Died(Sentient *self, Entity *attacker)
         }
         hrFight.kills++;
         hrFight.lastAt = now;
+        HR_KillCam(self, (Player *)attacker);
     }
 
-    if (!self->IsSubclassOfActor() || !(s = HR_Slot((Actor *)self)) || !s->surrendered || s->crimeSent) {
+    if (!self->IsSubclassOfActor() || !(s = HR_Slot((Actor *)self)) || !s->surrendered || s->running || s->crimeSent) {
         return;
     }
     s->crimeSent = 1;
@@ -476,6 +716,7 @@ void G_HitReact_Hand(Sentient *self, Entity *attacker, int location, int mod)
     }
     s->hands |= bit;
     s->handDue = 1;
+    s->handAt  = HR_Now();
 }
 
 /*
@@ -509,10 +750,12 @@ static void HR_HeadShot(int num)
     HR_Debug((Actor *)self, "shot through the head");
     dir = self->origin - by->origin;
     dir.normalize();
+    hrPlain = true;
     self->Damage(
         by, by, self->health + 1, self->origin + Vector(0, 0, self->maxs[2] - 8), dir, dir * -1, 0,
         DAMAGE_NO_KNOCKBACK | DAMAGE_BULLET, hrShots[num].mod, HITLOC_HEAD
     );
+    hrPlain = false;
 }
 
 
@@ -523,10 +766,12 @@ static void HR_KillNow(Sentient *self, Entity *by, int mod, int location, const 
     HR_Debug((Actor *)self, why);
     dir = self->origin - by->origin;
     dir.normalize();
+    hrPlain = true;
     self->Damage(
         by, by, self->health + 1, self->origin + Vector(0, 0, self->maxs[2] - 8), dir, dir * -1, 0,
         DAMAGE_NO_KNOCKBACK | DAMAGE_BULLET, mod, location
     );
+    hrPlain = false;
 }
 
 static void HR_Stun(Actor *self, hrState_t *s);
@@ -622,6 +867,16 @@ static void HR_OrganShot(int num, int kinds)
         return;
     }
     self = (Actor *)e;
+    if ((s = HR_Slot(self)) != NULL) {
+        s->wordAt = now ? now : 1;
+    }
+    if (kinds < 0) {
+        // (the client had no body of his to carve it into)
+        if (!self->IsDead() && (s = HR_Slot(self)) != NULL && s->pending > 0) {
+            HR_Held(self, s);
+        }
+        return;
+    }
     if (!HR_HeadTarget(self) || !hrShots[num].time || now < hrShots[num].time || now - hrShots[num].time > 1500) {
         if (g_hitreact_debug->integer) {
             gi.Printf("hitreact: %d organ hit %x not taken (target %d, shot %d ms ago)\n", num, kinds, HR_HeadTarget(self) ? 1 : 0, hrShots[num].time ? now - hrShots[num].time : -1);
@@ -635,6 +890,11 @@ static void HR_OrganShot(int num, int kinds)
     s->organs |= kinds;
     s->dieBy  = hrShots[num].by;
     s->dieMod = hrShots[num].mod;
+    if (s->pending > 0) {
+        // (carved: from here on it is what it hit that counts, and the blood he loses by it)
+        s->pending = 0;
+        s->bled += hrShots[num].blood;
+    }
     if (kinds & (HR_ORG_BRAIN | HR_ORG_SPINE)) {
         hrShots[num].time = 0;
         HR_KillNow(self, by, hrShots[num].mod, kinds & HR_ORG_BRAIN ? HITLOC_HEAD : HITLOC_NECK,
@@ -653,6 +913,12 @@ static void HR_OrganShot(int num, int kinds)
         float t = HR_Secs(g_organNeckTime, 20);
         HR_DieIn(s, t * 0.75f, t);
         HR_Pin(self, s, "an artery in his neck: locks up, dies of it");
+        return;
+    }
+    if (kinds & HR_ORG_BACK) {
+        // the spine in his back: his legs are gone from under him
+        HR_DieIn(s, 25, 60);
+        HR_Pin(self, s, "shot through the spine in his back: down for good");
         return;
     }
     if (kinds & HR_ORG_BALLS) {
@@ -720,6 +986,11 @@ static void HR_OrganShot(int num, int kinds)
         }
         HR_Debug(self, "the gut: doubled over, fights on slower");
     }
+    if (g_organsOnly && g_organsOnly->integer && g_organBleedOut && g_organBleedOut->value > 0 && !self->IsDead() && !s->pinned
+        && s->bled >= g_organBleedOut->value) {
+        HR_DieIn(s, 15, 40);
+        HR_Pin(self, s, "too many wounds: down, bleeding out");
+    }
 }
 
 /*
@@ -747,6 +1018,11 @@ static void HR_Surrender(Actor *self, hrState_t *s);
 static void HR_Hands(Actor *self, hrState_t *s)
 {
     s->handDue = 0;
+    if (s->pinned || s->dieAt || s->pinAt) {
+        HR_DropWeapon(self);
+        HR_Debug(self, "a hand shot, and worse: no giving up");
+        return;
+    }
     if (s->hands == 3) {
         HR_Surrender(self, s);
         return;
@@ -801,6 +1077,7 @@ static void HR_Surrender(Actor *self, hrState_t *s)
     if ((as = HR_Slot(a)) != NULL) {
         as->hands       = 3;
         as->surrendered = HR_Now() ? HR_Now() : 1;
+        as->runAt       = as->surrendered + 2500 + (int)(G_Random() * 3500);
     }
     gi.SendServerCommand(0, "hrpose %d 2", a->entnum);
     HR_Debug(self, va("both hands shot: gives up (stand-in %d), counted dead now", a->entnum));
@@ -810,6 +1087,132 @@ static void HR_Surrender(Actor *self, hrState_t *s)
     hrShots[self->entnum].time = 0;
     HR_KillNow(self, by, hrShots[self->entnum].mod, HITLOC_R_HAND, "gave up");
     self->PostEvent(EV_Remove, 0.1f);
+}
+
+/*
+===============
+G_HitReact_Captive (g_surrenderFlee)
+
+A man who gave up (HR_Surrender: his AI's off) makes a run for it a few seconds later, when the player
+isn't aiming at him, or after ten seconds anyway: away from him, in the game's own panic run (from a
+grenade, anim/runto_flee.scr). With nowhere to go, or nowhere further, he puts his hands up again and
+tries again later. Out of sight and far enough he's gone. Shot as he runs, it's no war crime.
+True: he runs, this frame, and Actor::Think has G_HitReact_CaptiveRun do it.
+===============
+*/
+static bool HR_AimedAt(Actor *self, Player *p)
+{
+    Vector fwd, d = self->centroid - p->EyePosition();
+
+    d.normalize();
+    p->GetViewAngles().AngleVectorsLeft(&fwd);
+    return fwd * d > 0.97f;
+}
+
+static bool HR_Bolt(Actor *self, hrState_t *s, Player *p)
+{
+    vec3_t from;
+    vec2_t away;
+
+    VectorCopy(p->origin, from);
+    away[0] = self->origin[0] - from[0];
+    away[1] = self->origin[1] - from[1];
+    self->DoForceActivate();
+    self->FindPathAway(from, away, 1536);
+    if (!self->PathExists() || self->PathComplete()) {
+        self->FindPathAway(from, away, 640);
+    }
+    return self->PathExists() && !self->PathComplete();
+}
+
+static void HR_HandsUp(Actor *self, hrState_t *s)
+{
+    int now = HR_Now();
+
+    s->running     = 0;
+    s->unseenAt    = 0;
+    s->surrendered = now ? now : 1;
+    s->runAt       = now + 4000 + (int)(G_Random() * 5000);
+    self->ClearPath();
+    self->velocity = vec_zero;
+    gi.SendServerCommand(0, "hrpose %d 2", self->entnum);
+}
+
+bool G_HitReact_Captive(Actor *self)
+{
+    hrState_t *s;
+    Entity    *e = G_GetEntity(0);
+    Player    *p;
+    int        now = HR_Now();
+
+    if (g_gametype->integer != GT_SINGLE_PLAYER || !self->edict || self->IsDead() || self->health <= 0
+        || !(s = HR_Slot(self)) || !s->surrendered || !e || !e->IsSubclassOfPlayer()) {
+        return false;
+    }
+    if (s->dieAt && now >= s->dieAt) {
+        Entity *by = G_GetEntity(s->dieBy);
+        s->dieAt   = 0;
+        if (by && by->IsSubclassOfSentient()) {
+            HR_KillNow(self, by, s->dieMod, HITLOC_TORSO_UPPER, "dies of his wound");
+            return false;
+        }
+    }
+    if (s->running) {
+        return true;
+    }
+    p = (Player *)e;
+    if (!g_surrenderFlee || !g_surrenderFlee->integer || p->IsDead() || !s->runAt || now < s->runAt || s->pinned
+        || (now < s->runAt + 6000 && HR_AimedAt(self, p))) {
+        return false;
+    }
+    if (!HR_Bolt(self, s, p)) {
+        s->runAt = now + 4000;
+        HR_Debug(self, "gave up: nowhere to run");
+        return false;
+    }
+    s->running = now ? now : 1;
+    gi.SendServerCommand(0, "hrpose %d 0", self->entnum);
+    HR_Debug(self, "gave up: makes a run for it");
+    return true;
+}
+
+void G_HitReact_CaptiveRun(Actor *self)
+{
+    hrState_t *s   = HR_Slot(self);
+    Player    *p   = (Player *)G_GetEntity(0);
+    int        now = HR_Now();
+    float      far2;
+
+    if (!s || !p) {
+        return;
+    }
+    far2 = (self->origin - p->origin).lengthSquared();
+    if (far2 > Square(700)
+        && !G_SightTrace(p->EyePosition(), vec_zero, vec_zero, self->centroid, p, self, MASK_CANSEE, qfalse, "HR captive")) {
+        if (!s->unseenAt) {
+            s->unseenAt = now;
+        } else if (now - s->unseenAt > 4000) {
+            HR_Debug(self, "gave up: got away");
+            self->PostEvent(EV_Remove, 0);
+            return;
+        }
+    } else {
+        s->unseenAt = 0;
+    }
+    if (!self->PathExists() || self->PathComplete()) {
+        // as far as that way went: on, or he's cornered
+        if ((far2 > Square(1400) && !s->unseenAt) || !HR_Bolt(self, s, p)) {
+            HR_Debug(self, "gave up: stops, hands up again");
+            self->Anim_Stand();
+            self->PostThink(false);
+            HR_HandsUp(self, s);
+            return;
+        }
+    }
+    self->NoPoint();
+    self->Anim_RunToFlee(ANIM_MODE_PATH_GOAL);
+    self->FaceMotion();
+    self->PostThink(false);
 }
 
 bool G_HitReact_LooseItem(Entity *ent)
@@ -964,6 +1367,13 @@ static void HR_PainGlobals(Actor *self, hrState_t *s, int location)
         self->ProcessEvent(Event("pophelmet"));
     }
     if (now >= s->nextSay && location != HITLOC_NECK && !(s->organs & (HR_ORG_NECK | HR_ORG_SPINE))) {
+        if (!self->m_bDoAI) {
+            // (he gave up: he doesn't think, so his face never moves on from the first moment of a cry, and
+            // the client began it anew in every frame, a rattling noise from where he stood)
+            s->nextSay = now + 1500 + (int)(G_Random() * 750);
+            self->Sound("snd_den_pain_generic");
+            return;
+        }
         Event say("setsay");
         s->nextSay = now + 1000 + (int)(G_Random() * 750);
         say.AddString("pain_generic");
@@ -1071,7 +1481,14 @@ void G_HitReact_Think(Actor *self)
         self->edict->s.eFlags &= ~(EF_HR_STUNNED | EF_HR_DOWNED);
         return;
     }
-    if (s->handDue) {
+    if (s->pending > 0 && (now < s->pendAt || now - s->pendAt > 500)) {
+        HR_Held(self, s);
+        if (self->IsDead()) {
+            return;
+        }
+    }
+    // (through his hand and into his throat: what else that round did comes first, he doesn't give up dying)
+    if (s->handDue && (!hr_gore->integer || s->wordAt > s->handAt || now < s->handAt || now - s->handAt > 500)) {
         HR_Hands(self, s);
         if (self->IsDead()) {
             return;

@@ -405,6 +405,10 @@ static void CG_ServerCommand(qboolean modelOnly)
         CG_Ragdoll_SetPose(atoi(cgi.Argv(1)), atoi(cgi.Argv(2)));
         return;
     }
+    if (!strcmp(cmd, "hrcam")) {
+        CG_XRay_Kill(atoi(cgi.Argv(1)), atoi(cgi.Argv(2)));
+        return;
+    }
     if (!strcmp(cmd, "hrcrime")) {
         CG_WarCrime_Charge(atoi(cgi.Argv(1)), cgi.Argv(2));
         return;

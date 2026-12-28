@@ -27,6 +27,8 @@ void     CG_XRay_Struck(float along, qboolean bone);
 void     CG_XRay_BodyDone(float len);
 
 // cg_view.c
+// a man the player shot, whose fall is to be seen ("hrcam", g_hitreact.cpp HR_KillCam)
+void CG_XRay_Kill(int entityNum, int scene);
 void CG_XRay_SetFov(float fov);
 
 // cg_playerbody.cpp
@@ -39,6 +41,8 @@ void CG_EntitySoundCommands(int anim, int entnum, refEntity_t *ent, centity_t *c
 
 // cg_brutalgore.cpp
 qboolean CG_BrutalGore_XRayReady(int entityNum);
+qboolean CG_BrutalGore_XRayFatal(int entityNum, const vec3_t point, const vec3_t dir, int location, int calibre);
+qboolean CG_BrutalGore_Head(int entityNum, vec3_t at, vec3_t fwd);
 void     CG_BrutalGore_BlastsHeld(qboolean forget);
 qboolean CG_BrutalGore_Where(int entityNum, vec3_t at);
 void     CG_BrutalGore_XRayWound(int entityNum, const vec3_t point, const vec3_t dir, int damage, int location, int calibre);

@@ -768,6 +768,10 @@ movement on the server game.
 #define BG_CALIBRE_LIVES 32
 // or: he was the last of a fight (G_HitReact_LastOfFight)
 #define BG_CALIBRE_LAST 16
+// and the last byte of a hit: through a scope into an enemy who may yet die of it, which the client finds out by what
+// it went through (g_organsOnly); and he is the last of the fight if he does
+#define BG_HIT_MAYBE 1
+#define BG_HIT_MAYBELAST 2
     // and a blast that does damage (the game's own explosions send the client no effect to know
     // them by): whom it hurt (short, ENTITYNUM_NONE: the blast itself), where it went off (3 floats),
     // its radius (float), the damage (short), whether that killed him (byte; 2: one of ours, alive)

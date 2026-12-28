@@ -1675,6 +1675,15 @@ void CG_Ragdoll_Organ(int entityNum, int kinds)
     }
 }
 
+// (a dog growls and whines with its own voice, and never gurgles as a man does)
+static bool RD_IsDog(int num)
+{
+    const centity_t *cent = &cg_entities[num];
+    dtiki_t         *t    = cent->currentValid ? cgi.R_Model_GetHandle(cgs.model_draw[cent->currentState.modelindex]) : NULL;
+
+    return t && (Q_stristr(t->name, "shepherd") || Q_stristr(t->name, "dog"));
+}
+
 // where his mouth is about, and which way he faces
 static bool RD_Mouth(int num, vec3_t at, vec3_t fwd)
 {
@@ -1696,8 +1705,13 @@ static bool RD_Mouth(int num, vec3_t at, vec3_t fwd)
         }
         return true;
     }
+    if (CG_BrutalGore_Head(num, at, fwd)) {
+        VectorMA(at, 4, fwd, at);
+        return true;
+    }
+    AngleVectors(a, fwd, NULL, NULL);
     VectorMA(cent->lerpOrigin, 4, fwd, at);
-    at[2] += 58;
+    at[2] += RD_IsDog(num) ? 26 : 58;
     return true;
 }
 
@@ -1756,7 +1770,7 @@ static void RD_Gurgle(int num, float volume)
     if (!on) {
         on = cgi.Cvar_Get("cg_organVoices", "1", CVAR_ARCHIVE);
     }
-    if (!on->integer || !RD_Mouth(num, at, fwd)) {
+    if (!on->integer || RD_IsDog(num) || !RD_Mouth(num, at, fwd)) {
         return;
     }
     h = cgi.S_RegisterSound(va("sound/brutalgore/neck_gurgle%d.wav", 1 + rand() % 2), qfalse);
