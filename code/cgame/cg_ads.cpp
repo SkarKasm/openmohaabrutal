@@ -39,9 +39,9 @@ static const adsGun_t adsGuns[] = {
     {"Breda", {-2.5f, -0.03f, -9.2f}, {58.0f, -0.03f, -8.7f}, 10.0f, 0.0f},
     {"Carcano", {23.5f, -2.66f, -9.9f}, {69.8f, -2.66f, -9.0f}, 15.0f, 0.0f},
     {"Colt 45", {1.0f, -1.35f, -6.35f}, {20.1f, -1.39f, -6.6f}, 16.0f, -3.0f},
-    {"DeLisle", {24.2f, -2.39f, -10.85f}, {56.0f, -2.39f, -10.5f}, 14.0f, 0.0f},
+    {"DeLisle", {24.2f, -2.39f, -9.52f}, {56.0f, -2.39f, -9.92f}, 14.0f, 0.0f},
     {"Hi-Standard Silenced", {1.1f, -0.88f, -6.55f}, {44.6f, -0.88f, -6.3f}, 16.0f, 0.0f},
-    {"Lee-Enfield", {3.5f, -1.94f, -10.01f}, {77.0f, -2.06f, -9.7f}, 10.0f, 0.0f},
+    {"Lee-Enfield", {3.5f, -1.95f, -10.05f}, {77.0f, -2.04f, -8.96f}, 10.0f, 0.0f},
     {"M1 Garand", {6.9f, -1.72f, -10.8f}, {78.2f, -1.67f, -10.4f}, 9.0f, 0.0f},
     {"MP40", {13.4f, -1.7f, -11.2f}, {54.7f, -1.71f, -12.2f}, 12.0f, 0.0f},
     {"Mauser KAR 98K", {20.0f, -1.51f, -10.3f}, {84.0f, -1.43f, -11.4f}, 14.0f, 0.0f},
@@ -51,7 +51,7 @@ static const adsGun_t adsGuns[] = {
     {"PPSH SMG", {5.3f, 0.44f, -10.8f}, {39.0f, 0.45f, -11.6f}, 10.0f, 0.0f},
     {"Shotgun", {5.0f, -2.7f, -8.2f}, {66.5f, -2.6f, -9.4f}, 12.0f, -6.0f},
     {"StG 44", {12.7f, -1.7f, -14.75f}, {55.5f, -1.31f, -13.5f}, 12.0f, -5.0f},
-    {"Sten Mark II", {-4.0f, -1.32f, -10.7f}, {42.0f, -1.34f, -9.7f}, 10.0f, 0.0f},
+    {"Sten Mark II", {-4.0f, -1.33f, -8.45f}, {42.0f, -1.31f, -9.23f}, 10.0f, 0.0f},
     {"Thompson", {-10.0f, -1.5f, -11.8f}, {43.0f, -1.57f, -9.9f}, 10.0f, 0.0f},
     {"Vickers-Berthier", {5.0f, -2.4f, -13.5f}, {76.0f, -2.4f, -13.5f}, 12.0f, 0.0f},
     {"Walther P38", {0.6f, -1.1f, -6.25f}, {20.0f, -1.35f, -6.3f}, 16.0f, -2.5f},
@@ -465,4 +465,67 @@ void CG_Ads_PlaceArms(refEntity_t *arms)
         VectorMA(origin, -tag.origin[i], arms->axis[i], origin);
     }
     VectorCopy(origin, arms->origin);
+}
+
+/*
+===============
+CG_Ads_Dump_f
+
+adsdump: every gun he carries, its meshes posed in their first animation as the renderer draws them,
+printed point by point in the gun's own space ("ADSV <gun> x y z"): what the sights in adsGuns are
+measured on (their x forward is the mesh's -x, their z down its -z)
+===============
+*/
+void CG_Ads_Dump_f(void)
+{
+    static float bones[128 * 12];
+    int          i, mesh, s, j, k, n;
+
+    for (i = 0; i < cg.snap->numEntities; i++) {
+        const entityState_t *es = &cg.snap->entities[i];
+        refEntity_t          ref;
+        dtiki_t             *tiki;
+
+        if (es->parent != cg.snap->ps.clientNum || es->modelindex <= 0 || es->modelindex >= MAX_MODELS) {
+            continue;
+        }
+        tiki = cgi.R_Model_GetHandle(cgs.model_draw[es->modelindex]);
+        if (!tiki) {
+            continue;
+        }
+        memset(&ref, 0, sizeof(ref));
+        ref.hModel                = cgs.model_draw[es->modelindex];
+        ref.tiki                  = tiki;
+        ref.entityNumber          = es->number;
+        ref.frameInfo[0].index    = 0;
+        ref.frameInfo[0].time     = 0;
+        ref.frameInfo[0].weight   = 1;
+        ref.actionWeight          = 1;
+        n = cgi.Gore_GetPose(&ref, bones, 128);
+        cgi.Printf("ADSGUN %s: %d bones, %d meshes\n", tiki->name, n, tiki->numMeshes);
+        for (mesh = 0; mesh < tiki->numMeshes && n > 0; mesh++) {
+            skelHeaderGame_t  *skel = cgi.Gore_GetSkel(tiki->mesh[mesh]);
+            skelSurfaceGame_t *sf   = skel ? skel->pSurfaces : NULL;
+            for (s = 0; skel && s < skel->numSurfaces && sf; s++, sf = sf->pNext) {
+                byte *v = (byte *)sf->pVerts;
+                for (j = 0; j < sf->numVerts; j++) {
+                    skeletorVertex_t *sv = (skeletorVertex_t *)v;
+                    skelWeight_t     *w  = (skelWeight_t *)(v + sizeof(skeletorVertex_t) + sizeof(skeletorMorph_t) * sv->numMorphs);
+                    vec3_t            p  = {0, 0, 0};
+                    for (k = 0; k < sv->numWeights; k++, w++) {
+                        int b = !mesh ? w->boneIndex : cgi.Gore_GetLocalChannel(tiki, skel->pBones[w->boneIndex].channel);
+                        if (b < 0 || b >= n) {
+                            continue;
+                        }
+                        const float *m = bones + b * 12;
+                        for (int r = 0; r < 3; r++) {
+                            p[r] += w->boneWeight * (m[r * 3] * w->offset[0] + m[r * 3 + 1] * w->offset[1] + m[r * 3 + 2] * w->offset[2] + m[9 + r]);
+                        }
+                    }
+                    cgi.Printf("ADSV %s %d %.2f %.2f %.2f\n", tiki->name, mesh, p[0], p[1], p[2]);
+                    v += sizeof(skeletorVertex_t) + sizeof(skeletorMorph_t) * sv->numMorphs + sizeof(skelWeight_t) * sv->numWeights;
+                }
+            }
+        }
+    }
 }

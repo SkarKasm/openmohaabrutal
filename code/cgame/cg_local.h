@@ -894,6 +894,7 @@ extern "C" {
 
     // cg_ads.cpp: aiming down the sights
     void  CG_Ads_Init(void);
+    void  CG_Ads_Dump_f(void);
     void  CG_Ads_Update(void);
     float CG_Ads_Fraction(void);
     float CG_Ads_Fov(float fov);
