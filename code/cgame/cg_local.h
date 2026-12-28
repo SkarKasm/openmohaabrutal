@@ -959,6 +959,7 @@ extern "C" {
     void CG_Ragdoll_DumpDeathAnims_f(void);
     void CG_Ragdoll_OrganTest_f(void);
     void CG_Ragdoll_HandTest_f(void);
+    void CG_Prone_f(void);
     void CG_WarCrime_Add(const char *what);
     void CG_WarCrime_NewLevel(const char *mapname);
     void CG_WarCrime_Charge(int entityNum, const char *what); // once for each man (BG_WarCrime's mark)

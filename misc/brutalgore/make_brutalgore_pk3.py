@@ -105,6 +105,10 @@ def main():
         z.writestr('textures/brutalgore/blooddrop.tga', blood_drop())
         z.writestr('textures/brutalgore/bloodpool.tga', blood_pool())
         z.writestr('textures/brutalgore/bloodmist.tga', blood_mist())
+        # the neck wound's gurgles (CC0, sounds/SOURCES.txt)
+        for name in sorted(os.listdir(os.path.join(HERE, 'sounds'))):
+            with open(os.path.join(HERE, 'sounds', name), 'rb') as f:
+                z.writestr('sound/brutalgore/' + name, f.read())
         for name in ('organs.obj', 'SOURCES.txt'):      # what is inside the bodies (organs/make_organs.py)
             with open(os.path.join(HERE, 'organs', name), 'rb') as f:
                 z.writestr('models/brutalgore/' + name, f.read())

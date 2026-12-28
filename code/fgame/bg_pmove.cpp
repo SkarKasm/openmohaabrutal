@@ -1027,6 +1027,13 @@ static void PM_CheckDuck(void)
         return;
     }
 
+    // Brutally MoHAA: lying prone (the server's word, fgame g_hitreact.cpp G_HitReact_Prone)
+    if (pm->ps->stats[STAT_BRUTAL] & STAT_BRUTAL_PRONE) {
+        pm->maxs[2]        = PRONE_MAXS_Z;
+        pm->ps->viewheight = PRONE_VIEWHEIGHT;
+        return;
+    }
+
     if (pm->protocol >= protocol_e::PROTOCOL_MOHTA_MIN) {
         if (pm->ps->pm_flags & PMF_DUCKED) {
             pm->maxs[2]        = CROUCH_MAXS_Z;

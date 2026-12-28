@@ -69,6 +69,10 @@ qboolean G_HitReact_ClientCommand(gentity_t *ent, const char *cmd); // hrfell, h
 // a round into an enemy's head kills him, whatever health he has left (g_headshotKills)
 bool     G_HitReact_HeadKills(Sentient *self, Entity *attacker, int mod, int location);
 void     G_HitReact_ShotBy(Sentient *self, Entity *attacker, int mod); // each hit, for hrhead: who shot him
+class Player;
+bool     G_HitReact_Prone(Player *p, usercmd_t *ucmd, bool allowed); // lying prone this frame (g_prone)
+float    G_HitReact_ProneSpeed(void);
+bool     G_HitReact_Mute(Actor *self); // shot through the neck: no voice (Actor::EventSetSayAnim)
 void     G_HitReact_Died(Sentient *self, Entity *attacker); // killed
 void     G_HitReact_Hand(Sentient *self, Entity *attacker, int location, int mod); // a hand shot through (g_handDisarm)
 

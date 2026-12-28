@@ -73,7 +73,8 @@ extern "C" {
     void CG_Ragdoll_Organ(int entityNum, int kinds);
     int  CG_Ragdoll_DownedSince(int entityNum);
     void CG_Ragdoll_OrganDown(int entityNum, int kinds, float secs); // "hrdown"
-    void CG_Ragdoll_SetPose(int entityNum, int pose);                 // "hrpose": 1 mirrored, 2 surrendering // down for good of an organ wound since then (0: not)
+    void CG_Ragdoll_SetPose(int entityNum, int pose);
+    int  CG_Ragdoll_BorrowPose(dtiki_t *tiki, float *raw, int n, const char *anim, float secs); // the player prone                 // "hrpose": 1 mirrored, 2 surrendering // down for good of an organ wound since then (0: not)
 
     // An explosion throws every ragdoll within radius (strength: the speed at its centre)
     void CG_Ragdoll_Explosion(const vec3_t origin, float radius, float strength);
