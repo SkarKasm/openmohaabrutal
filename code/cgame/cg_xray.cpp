@@ -33,7 +33,7 @@ Springfield (models/ammo/springfieldclip), read when it is first needed: nothing
 enum { XR_OFF, XR_MUZZLE, XR_FLY1, XR_FLY2, XR_NEAR, XR_BODY, XR_LINGER, XR_AFTER };
 
 #define XR_BEFORE   18.0f   // the bullet is this far short of where it hit him when he's first seen through
-#define XR_FAR      75.0f   // metres: a long shot
+#define XR_LONGSHOT 75.0f   // metres: a kill from further off is a good one
 #define XR_BREAKS   10      // sound/brutalgore/bone_break1.wav and on
 #define XR_BEHIND   27.0f   // and this far past it when it's out of him
 #define XR_SLOW     0.12f   // how slow the clock goes at the end
@@ -531,7 +531,7 @@ static void XR_AddMan(int entityNum, const vec3_t point, const vec3_t dir, int d
     VectorSubtract(point, xr.start, d);
     // a good kill: in the head or the testicles, the second of one bullet's, from far off, or the last of a fight
     if (!m->lives && (killed || (calibre & BG_CALIBRE_LAST) || strstr(what, "HEADSHOT") || strstr(what, "TESTICLE")
-        || (VectorLength(d) + 30) * 0.0254f * 0.75f >= XR_FAR)) {
+        || (VectorLength(d) + 30) * 0.0254f * 0.75f >= XR_LONGSHOT)) {
         xr.shown = qtrue;
     }
     Com_sprintf(m->caption, sizeof(m->caption), "%s%s   %d m", m->lives ? "" : kills[killed], what,

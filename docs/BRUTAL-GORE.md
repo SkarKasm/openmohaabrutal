@@ -185,7 +185,7 @@ lean, use and prone on our keys, and prone has a line of its own in the menu. A 
   and what that animation does is left out when the clock goes on (`CG_XRay_Mutes`).
 - The player's model and rifle in the first shot: `PB_Stand`, cg_playerbody.cpp.
 - A skull breaks in it (`Gore_XRay`, `Shard`): driven in a little where the round goes in, burst outward in shards where it comes out; one that only clips it, or passes within 4 cm of the bone, tears a furrow.
-- Which kills (`cg_xrayBest` 1): headshots, testicle shots, double kills, 75 m and over (`XR_FAR`), the last of a fight (three kills or more,
+- Which kills (`cg_xrayBest` 1): headshots, testicle shots, double kills, 75 m and over (`XR_LONGSHOT`), the last of a fight (three kills or more,
   nobody left who is after the player: `G_HitReact_LastOfFight`), and `cg_xrayRest` (0.25) of the others. `cg_xrayBest` 0: all of them.
   `cg_xrayChance` thins out whatever is left, blasts too.
 - The server marks the shot (`BG_CALIBRE_XRAY`, `BrutalGore_XRay` in weaputils.cpp); the caption names the organ on the bullet's path.
