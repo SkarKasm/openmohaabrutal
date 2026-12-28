@@ -5300,11 +5300,15 @@ qboolean CG_ProcessEntityCommands(int frame, int anim, int entnum, refEntity_t *
     int num_args;
 
     tiki_cmd_t tikicmds;
+    qboolean   byHand, inShell = qfalse;
 
     if (cent && CG_XRay_Mutes(entnum, ent->tiki, anim, frame == TIKI_FRAME_ENTRY ? qtrue : qfalse)) {
         // Brutally MoHAA: the kill cam has shown this shot already
         return qtrue;
     }
+
+    // Brutally MoHAA: in VR the shotgun's pump is his own hand: not its sound and shell with the shot
+    byHand = frame == TIKI_FRAME_ENTRY && CG_VRReload_Mutes(entnum, ent->tiki) ? qtrue : qfalse;
 
     if (cgi.Frame_Commands(ent->tiki, anim, frame, &tikicmds)) {
         current_entity        = ent;
@@ -5317,6 +5321,22 @@ qboolean CG_ProcessEntityCommands(int frame, int anim, int entnum, refEntity_t *
             Event *ev;
 
             num_args = tikicmds.cmds[i].num_args;
+
+            if (byHand && num_args > 0) {
+                char **args = tikicmds.cmds[i].args;
+
+                if (inShell) {
+                    inShell = !Q_stricmp(args[0], ")") ? qfalse : qtrue;
+                    continue;
+                }
+                if (num_args >= 3 && !Q_stricmp(args[0], "commanddelay") && !Q_stricmp(args[2], "tagspawn")) {
+                    inShell = qtrue;
+                    continue;
+                }
+                if (num_args >= 2 && strstr(args[1], "snd_rechamber")) {
+                    continue;
+                }
+            }
 
             if (num_args > 0) {
                 // Create the event and Process it.
@@ -5337,6 +5357,51 @@ qboolean CG_ProcessEntityCommands(int frame, int anim, int entnum, refEntity_t *
     }
 
     return qtrue;
+}
+
+// Brutally MoHAA: the shell a bolt or a pump throws out, when his hand works it (VR, cg_vrreload.cpp).
+// A frame of the bolt's animation, or (TIKI_FRAME_ENTRY) the one a shotgun's shot would throw later.
+void CG_EntityShellCommands(int anim, int frame, int entnum, refEntity_t *ent, centity_t *cent)
+{
+    tiki_cmd_t tikicmds;
+    qboolean   on = frame != TIKI_FRAME_ENTRY ? qtrue : qfalse;
+    int        i, j;
+
+    if (!cgi.Frame_Commands(ent->tiki, anim, frame, &tikicmds)) {
+        return;
+    }
+    current_entity        = ent;
+    current_centity       = cent;
+    current_entity_number = entnum;
+    current_tiki          = ent->tiki;
+    for (i = 0; i < tikicmds.num_cmds; i++) {
+        char **args  = tikicmds.cmds[i].args;
+        int    count = tikicmds.cmds[i].num_args, first = 0;
+        Event *ev;
+
+        if (count < 1) {
+            continue;
+        }
+        if (frame == TIKI_FRAME_ENTRY && !on) {
+            if (count < 3 || Q_stricmp(args[0], "commanddelay") || Q_stricmp(args[2], "tagspawn")) {
+                continue;
+            }
+            on    = qtrue;
+            first = 2; // (now, not after its delay)
+        }
+        ev = new Event(args[first]);
+        for (j = first + 1; j < count; j++) {
+            ev->AddToken(args[j]);
+        }
+        commandManager.SelectProcessEvent(ev);
+        if (frame == TIKI_FRAME_ENTRY && !Q_stricmp(args[0], ")")) {
+            break;
+        }
+    }
+    current_tiki          = NULL;
+    current_entity_number = -1;
+    current_entity        = NULL;
+    current_centity       = NULL;
 }
 
 // Brutally MoHAA: only the sounds an animation starts with (the kill cam's shot, cg_xray.cpp)

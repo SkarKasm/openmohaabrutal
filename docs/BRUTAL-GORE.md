@@ -199,12 +199,22 @@ lean, use and prone on our keys, and prone has a line of its own in the menu. A 
 
 ## In a headset
 
-- **Reloading by hand** (`vr_manualReload` 1, saved; 0: a tap of the weapon hand's grip reloads, as before; `cg_vrreload.cpp`, single player).
-  A tap drops the magazine (what was left in it goes back with the rest). The free hand takes a new one at the belt or chest (its grip, held)
-  and holds it to the gun. If the gun was empty, and always on the bolt rifles, the bolt is worked too: the free hand's grip at it, back 5 cm, let
-  go; or another tap. The Garand throws its clip out and closes itself. Where the magazine and bolt are is read from the gun's own mesh, and the
-  magazine in the hand is that part of it. The rounds are the server's (`vrmag out`, `vrmag in`; `g_vrManualReload` stops the game reloading by
-  itself). The shotgun, the rocket launchers, guns of other mods and a free hand that isn't tracked reload as before. `vr_traceReload` 1 logs it.
+- **The controls** follow Brutally RealRTCW VR (`VR_UpdateButtons` in `vr_openxr.c`). Weapon hand: trigger fires, grip and trigger is the
+  second fire, grip held 0.3 s opens the weapon wheel, A drops the magazine, stick up jumps, down crouches, pressed uses. Other hand: grip
+  on the gun steadies it, X drops the magazine too, Y shows the HUD and objectives, stick pressed goes prone. Grip and X: the item.
+  Grip and A held 0.8 s: HUD always on, or not. The body holsters are off (`vr_holsters` 1 brings them back).
+- **The weapon wheel**: point with the hand or the stick, let go to take it. The last page has the items, Quick Save and Quick Load.
+- **Reloading by hand** (`vr_manualReload` 1, saved; 0: the button reloads; `cg_vrreload.cpp`, single player, 12 guns in its table).
+  *Magazines*: A drops it, one round stays chambered; the free hand's grip at the chest takes a new one, hold it to the gun. Shot dry, the
+  bolt or slide is pulled back too (trigger at it, pull, let go). *Bolt rifles*: every shot wants the bolt. With both hands on the gun, a tap
+  of the weapon hand's grip frees that hand: trigger on the knob, back, forward; grip at the chest takes a clip. *The Garand*: throws its
+  clip out when empty and shuts itself on the new one. *The shotgun*: the hand on the pump works it, back and forward, after every shot;
+  shells go in one at a time, with either hand.
+- **While the weapon hand is off the gun** its butt stays at the shoulder and the other hand carries the barrel (`VR_UpdateGunHold`), so the
+  sights stay where they are. Bringing the hand back to the grip takes the gun again.
+- What a hand holds is fixed to that hand's bone, and what a hand works (pump, bolt, slide) is where the hand is. The rounds are the server's
+  (`vrmag out|clip|in N|chamber`; `g_vrManualReload` 1 or 2 stops the game reloading, and in 2 rechambering, by itself). Other guns and a
+  free hand that isn't tracked reload as before. `vr_traceReload` 1 logs it. The sounds are pieces cut from the player's own game files.
 - **The kill cams** play on the big screen in front of him (as cinematics do), not in his two eyes: their camera flies about on its own.
 - **Aiming down the sights** does nothing to the picture; the button still steadies the shot.
 - The Quest has the organs too now (`cg_goreOrgans` 1, with `z_vr_skeleton.pk3`). Nothing of this chapter has been tried in a headset yet.

@@ -580,6 +580,7 @@ CLASS_DECLARATION(Item, Weapon, NULL) {
 //======================
 Weapon::Weapon()
 {
+    m_bVRUnchambered = false;
     entflags |= ECF_WEAPON;
 
     mAIRange = RANGE_SHORT;
@@ -2112,6 +2113,17 @@ qboolean Weapon::ReadyToFire(firemode_t mode, qboolean playsound)
         return qtrue;
     }
 
+    // Brutally MoHAA: he hasn't worked the bolt (VR)
+    if (mode == FIRE_PRIMARY && m_bVRUnchambered && HasAmmoInClip(mode) && IsReloadedByHand()) {
+        if (playsound) {
+            if (level.time > next_noammo_time) {
+                Sound(m_NoAmmoSound);
+            }
+            next_noammo_time = level.time + level.frametime + 0.3f;
+        }
+        return qfalse;
+    }
+
     // Make sure the weapon is in the ready state and the weapon has ammo
     if (m_eLastFireMode != mode || level.time > (m_fLastFireTime + FireDelay(mode))) {
         if (HasAmmoInClip(mode)) {
@@ -2482,6 +2494,10 @@ void Weapon::Fire(firemode_t mode)
 
     // Use up the appropriate amount of ammo, it's already been checked that we have enough
     UseAmmo(ammorequired[mode], mode);
+
+    // Brutally MoHAA: by hand in VR (2: a bolt or a pump, worked for every shot)
+    m_bVRUnchambered = IsReloadedByHand() && ammo_clip_size[FIRE_PRIMARY]
+                    && (IsWorkedByHand() || ammo_in_clip[FIRE_PRIMARY] <= 0);
 
     // Set the state of the weapon to FIRING
     weaponstate = WEAPON_FIRING;
@@ -3245,6 +3261,7 @@ void Weapon::SetIdleState(int state)
 //======================
 void Weapon::StartReloading(void)
 {
+    m_bVRUnchambered = false;
     if (!ammo_clip_size[0] || !owner) {
         return;
     }
@@ -3286,16 +3303,51 @@ bool Weapon::IsReloadedByHand(void) const
     return byHand->integer && owner && owner->IsSubclassOfPlayer();
 }
 
-void Weapon::HandReload(qboolean in)
+bool Weapon::IsWorkedByHand(void) const
 {
+    return IsReloadedByHand() && gi.Cvar_Get("g_vrManualReload", "0", 0)->integer == 2;
+}
+
+// "out": the magazine is out (the round in the chamber stays there), "clip": the Garand's, chamber and all,
+// "in": so many rounds in (0: a full magazine), "chamber": the bolt's been worked
+void Weapon::HandReload(const char *what, int amount)
+{
+    const int was = ammo_in_clip[FIRE_PRIMARY];
+
     if (!owner || !ammo_clip_size[FIRE_PRIMARY]) {
         return;
     }
-    if (in) {
-        FillAmmoClip(NULL);
-    } else if (ammo_in_clip[FIRE_PRIMARY] > 0) {
-        EmptyAmmoClip(NULL);
+    if (!Q_stricmp(what, "in")) {
+        if (amount > 0) {
+            Event ev(EV_Weapon_AddToClip);
+            ev.AddInteger(amount);
+            AddToAmmoClip(&ev);
+        } else {
+            FillAmmoClip(NULL);
+        }
+        if (was <= 0) {
+            m_bVRUnchambered = true;
+        }
+    } else if (!Q_stricmp(what, "chamber")) {
+        m_bVRUnchambered = false;
+        if (weaponstate == WEAPON_READY) {
+            SetWeaponIdleAnim();
+        }
+    } else if (was > 0) {
+        const int stays = !Q_stricmp(what, "out") && !m_bVRUnchambered ? 1 : 0;
+
+        if (was > stays) {
+            owner->GiveAmmo(ammo_type[FIRE_PRIMARY], was - stays);
+            ammo_in_clip[FIRE_PRIMARY] = stays;
+            owner->AmmoAmountInClipChanged(ammo_type[FIRE_PRIMARY], stays);
+        }
         SetShouldReload(qfalse);
+        if (!stays) {
+            m_bVRUnchambered = true;
+            if (weaponstate == WEAPON_READY) {
+                SetWeaponIdleAnim();
+            }
+        }
     }
 }
 
@@ -3544,6 +3596,9 @@ void Weapon::SetDMFireDelay(Event *ev)
 //======================
 float Weapon::FireDelay(firemode_t mode)
 {
+    if (mode == FIRE_PRIMARY && fire_delay[mode] > 0.35f && IsWorkedByHand()) {
+        return 0.35f; // (the rest of it is his own hand on the bolt)
+    }
     return fire_delay[mode];
 }
 

@@ -2312,6 +2312,20 @@ typedef struct {
 }
 #endif
 
+// Brutally MoHAA: his hands in VR, for reloading by hand (vr_openxr.c, cgame's cg_vrreload.cpp)
+#define VRHANDS_ON     1 // this gun is loaded by hand: A and X drop its magazine
+#define VRHANDS_ITEM   2 // a magazine, clip or shell in the free hand: it steadies nothing
+#define VRHANDS_GIVE   4 // a rifle or shotgun: a tap of the weapon hand's grip leaves it to the other
+#define VRHANDS_ACTION 8 // a hand is on the bolt, slide or pump
+
+typedef struct {
+    qboolean grip[2], trigger[2]; // the left, the right
+    vec3_t   body[2];             // from his head: ahead, left, up, engine units
+    int      ejects;              // presses of A or X since last asked
+    qboolean steady;              // both hands on the gun
+    qboolean gunInOff;            // the left has it alone, at the shoulder
+} vrHands_t;
+
 #ifdef __cplusplus
 #include <chrono>
 

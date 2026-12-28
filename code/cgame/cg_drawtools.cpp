@@ -1610,51 +1610,54 @@ them looking in two places at once.
 static void CG_DrawVRWheel(void)
 {
     const char *names[8];
-    int         selection = -1;
-    int         count = 0;
-    int         i;
-    float       cx, cy, radius;
+    int         selection = -1, count = 0, page = 0, pages = 1, i;
+    float       cx, cy, unit, height;
     vec2_t      textScale;
+    vec4_t      colour;
 
-    if (!cgi.VR_GetWheel || !cgi.VR_GetWheel(&selection, names, (int)ARRAY_LEN(names), &count)) {
-        return;
-    }
-
-    if (count <= 0 || !cgs.media.objectiveFont) {
+    if (!cgi.VR_GetWheel || !cgi.VR_GetWheel(&selection, names, (int)ARRAY_LEN(names), &count, &page, &pages)
+        || !cgs.media.objectiveFont) {
         return;
     }
 
     // Lay out the ring in eye pixels, then undo the text scale on both axes.
     // Mixing virtual x with pixel y placed it at y=240 in a 1760-line eye.
-    textScale[0] = textScale[1] = cgs.glconfig.vidHeight / 1080.0f;
-    if (textScale[0] <= 0.0f) {
+    unit = cgs.glconfig.vidHeight / 1080.0f;
+    if (unit <= 0.0f) {
         return;
     }
-    cx = cgs.glconfig.vidWidth * 0.5f;
-    cy = cgs.glconfig.vidHeight * 0.5f;
-    radius = 120.0f * textScale[0];
-    if (count > (int)ARRAY_LEN(names)) {
-        count = (int)ARRAY_LEN(names);
-    }
+    cx     = cgs.glconfig.vidWidth * 0.5f;
+    cy     = cgs.glconfig.vidHeight * 0.5f;
+    height = 16.0f; // (the font's, before its scale)
 
-    for (i = 0; i < count; i++) {
+    for (i = -1; i < count; i++) {
         //  Clockwise from straight up, matching the order the VR layer numbers
         //  the segments in - the two have to agree or the highlight lands on
-        //  the wrong word.
-        const float angle = (float)i * (2.0f * M_PI / (float)count);
-        const float width = cgi.UI_FontStringWidth(cgs.media.objectiveFont, names[i], -1) * textScale[0];
-        const float x = cx + sinf(angle) * radius - width * 0.5f;
-        const float y = cy - cosf(angle) * radius;
-        vec4_t      colour;
+        //  the wrong word. (-1: the page, in the middle)
+        const float    angle = (float)i * (2.0f * M_PI / (float)(count > 0 ? count : 1));
+        const qboolean lit   = i >= 0 && i == selection ? qtrue : qfalse;
+        const char    *text  = i < 0 ? va("%d / %d", page + 1, pages) : names[i];
+        const float    scale = unit * (lit ? 1.3f : i < 0 ? 0.8f : 1.0f);
+        const float    width = cgi.UI_FontStringWidth(cgs.media.objectiveFont, text, -1) * scale;
+        const float    x     = cx + (i < 0 ? 0 : sinf(angle) * 190.0f * unit) - width * 0.5f;
+        const float    y     = cy - (i < 0 ? 0 : cosf(angle) * 130.0f * unit) - height * scale * 0.5f;
 
-        if (i == selection) {
-            colour[0] = 1.0f; colour[1] = 0.85f; colour[2] = 0.4f; colour[3] = 1.0f;
-        } else {
-            colour[0] = 0.75f; colour[1] = 0.75f; colour[2] = 0.75f; colour[3] = 0.6f;
+        if (i < 0 && pages < 2) {
+            continue;
         }
-
+        VectorSet(colour, 0, 0, 0);
+        colour[3] = lit ? 0.75f : 0.4f;
         cgi.R_SetColor(colour);
-        cgi.R_DrawString(cgs.media.objectiveFont, names[i], x / textScale[0], y / textScale[1], -1, textScale);
+        cgi.R_DrawBox(x - 8 * unit, y - 4 * unit, width + 16 * unit, height * scale + 8 * unit);
+        if (lit) {
+            VectorSet(colour, 1.0f, 0.85f, 0.4f);
+        } else {
+            VectorSet(colour, 0.8f, 0.8f, 0.8f);
+        }
+        colour[3]    = lit ? 1.0f : i < 0 ? 0.5f : 0.85f;
+        textScale[0] = textScale[1] = scale;
+        cgi.R_SetColor(colour);
+        cgi.R_DrawString(cgs.media.objectiveFont, text, x / scale, y / scale, -1, textScale);
     }
     cgi.R_SetColor(NULL);
 }

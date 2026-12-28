@@ -452,6 +452,9 @@ typedef struct {
 	qboolean        ready;
 } vrSwapchain_t;
 
+#define VR_WHEEL_MAX  16   // guns he can have on it
+#define VR_WHEEL_PAGE 6    // on a page
+
 static struct {
 	qboolean        enabled;
 	qboolean        sessionRunning;
@@ -640,7 +643,6 @@ static struct {
 	float           weaponAimPitch;
 	float           weaponAimYawLead;
 	qboolean        weaponAimValid;
-	qboolean        weaponSwitched;
 	vec3_t          weaponOffset;
 	qboolean        weaponOffsetValid;
 	float           weaponRoll;
@@ -668,6 +670,7 @@ static struct {
 	float           handPitch[2];
 	float           handYawLead[2];
 	float           handRoll[2];
+	float           handYawPlay[2];   // the play space's own
 	qboolean        stabiliseHeld;
 	qboolean        weaponStabilised;
 	XrAction        stabiliseAction;
@@ -677,9 +680,31 @@ static struct {
 	int             reloadPressedAt;
 	// Brutally MoHAA: reloading by hand (cgame cg_vrreload.cpp). 1: the tap is its, not
 	// the reload command; 2: and the free hand's grip too. Kept only while it keeps asking.
-	int             handReload;
+	int             handReload;       // VRHANDS_*, what cgame last asked for
 	int             handReloadAt;
-	qboolean        handReloadTap;
+	int             handEjects;       // A or X since cgame last asked
+	XrAction        gripPoseAction;
+	XrSpace         gripSpaces[2];    // the palm (the aim pose lies ahead of it)
+	XrAction        hapticAction;
+	qboolean        triggerHeld[2];
+	qboolean        weaponGripPress;  // for VR_GetInput
+	qboolean        steadyLatched;    // the free hand closed on the gun, not on something else
+	qboolean        gripCombo;        // this squeeze of the weapon hand did something: no tap, no wheel
+	qboolean        altFireDown;
+	qboolean        fireSwallowed;    // the wheel took this pull of the trigger
+	qboolean        jumpDown, crouchDown;
+	int             hudHeldSince;
+
+	// The weapon hand let go of the gun (a tap of its grip): the stock stays at his shoulder
+	// and the free hand holds the barrel, so he keeps looking down the sights while he works
+	// the bolt. All in the play space.
+	qboolean        gunToOff;
+	qboolean        gunInOff;
+	qboolean        gunHandAway;
+	float           shoulderYaw;
+	vec3_t          shoulderRel;      // the butt from the head, the body's heading taken off
+	float           gunInLine[3][3];  // the gun's axes in those of the line from the butt to the free hand
+	vec3_t          gunTracking;      // where the gun's grip is
 
 	// Climbing. Both grips, because a ladder is climbed hand over hand and
 	// which hand reaches next is the player's business.
@@ -723,10 +748,18 @@ static struct {
 	// pointing at when it closes is what gets drawn.
 	qboolean        wheelOpen;
 	qboolean        wheelWasDown;
+	qboolean        wheelQuiet;       // closed, but the stick has yet to come back to the middle
+	qboolean        wheelPaged;
 	int             wheelOpenedAt;
-	float           wheelBaseYaw;
-	float           wheelBasePitch;
+	int             wheelPage, wheelPages;
+	float           wheelStart[2];    // the hand in the head's space when it opened
+	float           wheelPoint[2];    // where it points on it, smoothed
 	int             wheelSelection;
+	int             wheelCount;       // on this page
+	int             wheelNumGuns, wheelNumItems;
+	char            wheelGuns[VR_WHEEL_MAX][64];
+	char            wheelItems[VR_WHEEL_MAX][64];
+	const char     *wheelNames[VR_WHEEL_PAGE + 2];
 } vr;
 
 //
@@ -755,15 +788,6 @@ typedef struct {
 	float       reach;      // half extents around that centre
 	float       reachUp;
 } vrHolster_t;
-
-//
-// The wheel carries every class the game has, including the two with nowhere
-// on the body to hang them. That is the point of having both: the body is for
-// the weapons worth reaching for without looking, the wheel is for the rest.
-//
-static const char *const vrWheelClasses[] = {
-	"pistol", "rifle", "smg", "mg", "grenade", "heavy"
-};
 
 static const vrHolster_t vrHolsters[] = {
 	// The sidearm at the right hip, where it is actually worn.
@@ -815,9 +839,11 @@ static qboolean VR_CheckResult(XrResult result, const char *what)
 #define XR_CHECK(call) VR_CheckResult((call), #call)
 
 static void VR_CreateActions(void);
+static void VR_UpdateButtons(qboolean *fire);
 static qboolean VR_TryHolsterDraw(int hand);
 static int      VR_HandReload(void);
-static void VR_UpdateWheel(void);
+static void VR_UpdateWheel(qboolean down, qboolean trigger, qboolean cancel);
+static void VR_UpdateGunHold(vrInput_t *input);
 static void VR_DestroySwapchain(vrSwapchain_t *swapchain);
 static void VR_CreateBeam(void);
 static void VR_DestroyBeam(void);
@@ -1183,8 +1209,8 @@ qboolean VR_Init(void)
 	vr_captureEye = Cvar_Get("vr_captureEye", "0", CVAR_ARCHIVE);
 	// How long the weapon hand grip may be held and still count as a tap
 	// for reload. The reference calls this vr_reloadtimeoutms.
-	vr_reloadTapMs = Cvar_Get("vr_reloadTapMs", "400", CVAR_ARCHIVE);
-	vr_holsters = Cvar_Get("vr_holsters", "1", CVAR_ARCHIVE);
+	vr_reloadTapMs = Cvar_Get("vr_reloadTapMs", "300", CVAR_ARCHIVE);
+	vr_holsters = Cvar_Get("vr_holsters", "0", CVAR_ARCHIVE);
 	vr_traceHolster = Cvar_Get("vr_traceHolster", "0", CVAR_ARCHIVE);
 	vr_traceThrow = Cvar_Get("vr_traceThrow", "0", CVAR_ARCHIVE);
 	vr_traceTracking = Cvar_Get("vr_traceTracking", "0", 0);
@@ -2004,6 +2030,21 @@ static void VR_CreateActions(void)
 		return;
 	}
 
+	Q_strncpyz(actionInfo.actionName, "palm", sizeof(actionInfo.actionName));
+	Q_strncpyz(actionInfo.localizedActionName, "Hand", sizeof(actionInfo.localizedActionName));
+
+	if (!XR_CHECK(xrCreateAction(vr.actionSet, &actionInfo, &vr.gripPoseAction))) {
+		return;
+	}
+
+	actionInfo.actionType = XR_ACTION_TYPE_VIBRATION_OUTPUT;
+	Q_strncpyz(actionInfo.actionName, "haptic", sizeof(actionInfo.actionName));
+	Q_strncpyz(actionInfo.localizedActionName, "Haptic", sizeof(actionInfo.localizedActionName));
+
+	if (!XR_CHECK(xrCreateAction(vr.actionSet, &actionInfo, &vr.hapticAction))) {
+		return;
+	}
+
 	actionInfo.actionType = XR_ACTION_TYPE_BOOLEAN_INPUT;
 	Q_strncpyz(actionInfo.actionName, "select", sizeof(actionInfo.actionName));
 	Q_strncpyz(actionInfo.localizedActionName, "Select", sizeof(actionInfo.localizedActionName));
@@ -2082,6 +2123,18 @@ static void VR_CreateActions(void)
 
 			Com_sprintf(path, sizeof(path), "/user/hand/%s/input/aim/pose", hands[hand]);
 			bindings[count].action = vr.aimAction;
+			if (XR_SUCCEEDED(xrStringToPath(vr.instance, path, &bindings[count].binding))) {
+				count++;
+			}
+
+			Com_sprintf(path, sizeof(path), "/user/hand/%s/input/grip/pose", hands[hand]);
+			bindings[count].action = vr.gripPoseAction;
+			if (XR_SUCCEEDED(xrStringToPath(vr.instance, path, &bindings[count].binding))) {
+				count++;
+			}
+
+			Com_sprintf(path, sizeof(path), "/user/hand/%s/output/haptic", hands[hand]);
+			bindings[count].action = vr.hapticAction;
 			if (XR_SUCCEEDED(xrStringToPath(vr.instance, path, &bindings[count].binding))) {
 				count++;
 			}
@@ -2189,6 +2242,9 @@ static void VR_CreateActions(void)
 		spaceInfo.poseInActionSpace.orientation.w = 1.0f;
 
 		XR_CHECK(xrCreateActionSpace(vr.session, &spaceInfo, &vr.aimSpaces[i]));
+
+		spaceInfo.action = vr.gripPoseAction;
+		XR_CHECK(xrCreateActionSpace(vr.session, &spaceInfo, &vr.gripSpaces[i]));
 	}
 
 	memset(&attachInfo, 0, sizeof(attachInfo));
@@ -2535,29 +2591,249 @@ these drive are all of the "while this is down" kind, so a toggle would leave
 the game holding a key the player has let go of.
 ==================
 */
-static void VR_UpdateHeldButton(XrAction action, qboolean *wasDown,
-	const char *press, const char *release)
+static float VR_ReadStick(XrAction action, int axis)
 {
-	XrActionStateGetInfo getInfo;
-	XrActionStateBoolean state;
-	qboolean             down = qfalse;
+	XrActionStateGetInfo  getInfo;
+	XrActionStateVector2f stick;
 
 	memset(&getInfo, 0, sizeof(getInfo));
 	getInfo.type = XR_TYPE_ACTION_STATE_GET_INFO;
 	getInfo.action = action;
+	memset(&stick, 0, sizeof(stick));
+	stick.type = XR_TYPE_ACTION_STATE_VECTOR2F;
+	if (!XR_SUCCEEDED(xrGetActionStateVector2f(vr.session, &getInfo, &stick)) || !stick.isActive) {
+		return 0.0f;
+	}
+	return axis ? stick.currentState.y : stick.currentState.x;
+}
 
+static qboolean VR_ReadButton(XrAction action)
+{
+	XrActionStateGetInfo getInfo;
+	XrActionStateBoolean state;
+
+	memset(&getInfo, 0, sizeof(getInfo));
+	getInfo.type = XR_TYPE_ACTION_STATE_GET_INFO;
+	getInfo.action = action;
 	memset(&state, 0, sizeof(state));
 	state.type = XR_TYPE_ACTION_STATE_BOOLEAN;
+	return (XR_SUCCEEDED(xrGetActionStateBoolean(vr.session, &getInfo, &state))
+		&& state.isActive && state.currentState) ? qtrue : qfalse;
+}
 
-	if (XR_SUCCEEDED(xrGetActionStateBoolean(vr.session, &getInfo, &state))
-		&& state.isActive && state.currentState) {
-		down = qtrue;
-	}
-
+// a command held as long as a button is
+static void VR_HoldCommand(qboolean down, qboolean *wasDown, const char *press, const char *release)
+{
 	if (down != *wasDown) {
 		Cbuf_AddText(down ? press : release);
 		*wasDown = down;
 	}
+}
+
+/*
+==================
+VR_Haptic
+
+A buzz in one hand (0 the left, 1 the right)
+==================
+*/
+void VR_Haptic(int hand, float amplitude, int ms)
+{
+	XrHapticActionInfo info;
+	XrHapticVibration  buzz;
+
+	if (!vr.actionsReady || !vr.sessionRunning || hand < 0 || hand > 1) {
+		return;
+	}
+	memset(&info, 0, sizeof(info));
+	info.type = XR_TYPE_HAPTIC_ACTION_INFO;
+	info.action = vr.hapticAction;
+	info.subactionPath = vr.handPaths[hand];
+	memset(&buzz, 0, sizeof(buzz));
+	buzz.type = XR_TYPE_HAPTIC_VIBRATION;
+	buzz.duration = (XrDuration)ms * 1000000;
+	buzz.frequency = XR_FREQUENCY_UNSPECIFIED;
+	buzz.amplitude = amplitude;
+	xrApplyHapticFeedback(vr.session, &info, (const XrHapticBaseHeader *)&buzz);
+}
+
+/*
+==================
+VR_HandOnGun
+
+Whether the free hand is ahead of the weapon hand, along the barrel: closing it there steadies the
+gun. Anywhere else (the bolt, the magazine, his chest) the squeeze is for something else.
+==================
+*/
+static qboolean VR_HandOnGun(void)
+{
+	const float metre = vr.vr_worldscale->value > 0.0f ? vr.vr_worldscale->value : 52.5f;
+	vec3_t      angles, fwd, rel;
+	float       along;
+
+	if (!vr.handOffsetValid[0] || !vr.handOffsetValid[1]) {
+		return qfalse;
+	}
+	VectorSet(angles, vr.handPitch[1], vr.handYawPlay[1], 0);
+	AngleVectors(angles, fwd, NULL, NULL);
+	VectorSubtract(vr.handTracking[0], vr.handTracking[1], rel);
+	along = DotProduct(rel, fwd);
+	VectorMA(rel, -along, fwd, rel);
+	return (along > 0.13f * metre && VectorLength(rel) < 0.20f * metre) ? qtrue : qfalse;
+}
+
+/*
+==================
+VR_UpdateButtons
+
+The buttons in the game, laid out as Brutally RealRTCW VR's:
+
+  right trigger  fire; with the grip just squeezed, the gun's other fire (a scope)
+  right grip     held: the weapon wheel. A tap with both hands on a rifle or shotgun: the right hand
+                 lets go of it and the left holds it at the shoulder; again at the grip takes it back
+  A, X           drop the magazine (a gun that isn't loaded by hand: reload)
+  right stick    left and right turn, up jumps, down crouches, its click uses (so does B)
+  left trigger   works the bolt, the slide or the pump it's at
+  left grip      holds the gun; at the chest takes a magazine, clip or shell
+  left stick     walks; its click goes prone
+  Y              the objectives, and the HUD
+  grip and A     held: the HUD stays, or goes; grip and X: his things (binoculars)
+==================
+*/
+static void VR_UpdateButtons(qboolean *fire)
+{
+	const qboolean menu = VR_UseScreenLayer();
+	const int      now = Sys_Milliseconds();
+	const int      byHand = VR_HandReload();
+	const int      tapMs = (vr_reloadTapMs && vr_reloadTapMs->integer > 0 && vr_reloadTapMs->integer < 300)
+		? vr_reloadTapMs->integer : 300;
+	const qboolean a = (!menu && VR_ReadButton(vr.jumpAction)) ? qtrue : qfalse;
+	const qboolean x = (!menu && VR_ReadButton(vr.hudAction)) ? qtrue : qfalse;
+	const qboolean y = (!menu && VR_ReadButton(vr.objectivesAction)) ? qtrue : qfalse;
+	const qboolean use = (!menu && (VR_ReadButton(vr.useAction) || VR_ReadButton(vr.wheelAction))) ? qtrue : qfalse;
+	const qboolean prone = (!menu && VR_ReadButton(vr.duckAction)) ? qtrue : qfalse;
+	const qboolean grip = VR_ReadButton(vr.reloadAction);
+	const qboolean offGrip = VR_ReadButton(vr.stabiliseAction);
+	const qboolean trigger = vr.triggerHeld[1];
+	static qboolean aWas, xWas, proneWas, triggerWas;
+	qboolean       eject = qfalse, cancel;
+
+	cancel = ((a && !aWas) || (x && !xWas) || (y && !vr.objectivesWasDown) || (use && !vr.useWasDown)
+		|| (prone && !proneWas)) ? qtrue : qfalse;
+
+	// the weapon hand's grip
+	vr.gripHeld[1] = grip;
+	if (grip && !vr.reloadWasDown) {
+		vr.reloadPressedAt = now;
+		vr.gripCombo = (menu || vr.climbing) ? qtrue : qfalse;
+		vr.weaponGripPress = qtrue;
+		if (!vr.gripCombo && !vr.gunInOff && VR_TryHolsterDraw(1)) {
+			vr.gripCombo = qtrue;
+		}
+	}
+	if (!menu || vr.wheelOpen) {
+		VR_UpdateWheel((grip && !menu) ? qtrue : qfalse, (trigger && !triggerWas) ? qtrue : qfalse, cancel);
+	}
+	if (vr.reloadRelease) {
+		// (the game wants to see it held for a tick)
+		Cbuf_AddText("-reload\n");
+		vr.reloadRelease = qfalse;
+	}
+	if (!grip && vr.reloadWasDown && !vr.gripCombo && now - vr.reloadPressedAt < tapMs) {
+		if ((byHand & VRHANDS_GIVE) && vr.weaponStabilised) {
+			vr.gunToOff = qtrue;
+		} else if (!byHand) {
+			eject = qtrue;
+		}
+	}
+	vr.reloadWasDown = grip;
+
+	// the trigger
+	if (!trigger) {
+		vr.fireSwallowed = qfalse;
+	}
+	if (trigger && !triggerWas && grip && !vr.wheelOpen && !vr.fireSwallowed && !vr.climbing && !menu && !vr.gunInOff) {
+		vr.altFireDown = qtrue;
+		vr.gripCombo = qtrue;
+		Cbuf_AddText("+attacksecondary\n");
+	} else if (!trigger && vr.altFireDown) {
+		vr.altFireDown = qfalse;
+		Cbuf_AddText("-attacksecondary\n");
+	}
+	if (menu) {
+		*fire = (trigger || vr.triggerHeld[0]) ? qtrue : qfalse;
+	} else {
+		// (the free hand's works the bolt; so does this one while the other holds the gun)
+		*fire = (trigger && !vr.altFireDown && !vr.fireSwallowed && !vr.wheelOpen && !vr.gunInOff) ? qtrue : qfalse;
+	}
+	triggerWas = trigger;
+
+	// the magazine
+	if (a && grip) {
+		if (!vr.hudHeldSince) {
+			vr.hudHeldSince = now;
+			vr.gripCombo = qtrue;
+		} else if (vr.hudHeldSince > 0 && now - vr.hudHeldSince > 800) {
+			Cvar_Set2("vr_hud", Cvar_VariableIntegerValue("vr_hud") == 2 ? "1" : "2", qtrue);
+			vr.hudHeldSince = -1; // once a hold
+		}
+	} else if (!a) {
+		vr.hudHeldSince = 0;
+	}
+	if (x && !xWas && grip) {
+		vr.gripCombo = qtrue;
+		Cbuf_AddText("toggleitem\n");
+	} else if ((a && !aWas && !grip) || (x && !xWas)) {
+		eject = qtrue;
+	}
+	if (eject) {
+		if (byHand) {
+			vr.handEjects++;
+		} else {
+			Cbuf_AddText("+reload\n");
+			vr.reloadRelease = qtrue;
+		}
+	}
+	aWas = a;
+	xWas = x;
+
+	if (y && !vr.objectivesWasDown) {
+		Cvar_Set2("vr_hudShow", va("%d", now), qtrue);
+	}
+	VR_HoldCommand(y, &vr.objectivesWasDown, "+scores\n", "-scores\n");
+	VR_HoldCommand(use, &vr.useWasDown, "+use\n", "-use\n");
+	if (prone && !proneWas) {
+		Cbuf_AddText("prone\n");
+	}
+	proneWas = prone;
+
+	// jump and crouch, on the weapon hand's stick
+	{
+		float sx = VR_ReadStick(vr.turnAction, 0), sy = VR_ReadStick(vr.turnAction, 1);
+
+		if (!vr.wheelOpen && vr.wheelQuiet && sqrtf(sx * sx + sy * sy) < 0.3f) {
+			vr.wheelQuiet = qfalse;
+		}
+		if (menu || vr.wheelOpen || vr.wheelQuiet) {
+			sx = sy = 0.0f;
+		}
+		VR_HoldCommand((sy > (vr.jumpDown ? 0.4f : 0.7f) && fabsf(sx) < 0.6f) ? qtrue : qfalse, &vr.jumpDown,
+			"+moveup\n", "-moveup\n");
+		VR_HoldCommand((-sy > (vr.crouchDown ? 0.4f : 0.7f) && fabsf(sx) < 0.6f) ? qtrue : qfalse, &vr.crouchDown,
+			"+movedown\n", "-movedown\n");
+	}
+
+	// the free hand's grip
+	if (offGrip && !vr.gripHeld[0]) {
+		vr.steadyLatched = VR_HandOnGun();
+		if (!vr.steadyLatched && !byHand) {
+			VR_TryHolsterDraw(0);
+		}
+	} else if (!offGrip) {
+		vr.steadyLatched = qfalse;
+	}
+	vr.gripHeld[0] = offGrip;
+	vr.stabiliseHeld = (offGrip && vr.steadyLatched && !vr.climbing && !(byHand & VRHANDS_ITEM)) ? qtrue : qfalse;
 }
 
 /*
@@ -2668,312 +2944,231 @@ void VR_UpdateInput(void)
 		memset(&selectState, 0, sizeof(selectState));
 		selectState.type = XR_TYPE_ACTION_STATE_BOOLEAN;
 
-		if (XR_SUCCEEDED(xrGetActionStateBoolean(vr.session, &getInfo, &selectState))
-			&& selectState.isActive && selectState.currentState) {
-			selectDown = qtrue;
-		}
+		vr.triggerHeld[hand] = (XR_SUCCEEDED(xrGetActionStateBoolean(vr.session, &getInfo, &selectState))
+			&& selectState.isActive && selectState.currentState) ? qtrue : qfalse;
 	}
+
+	VR_UpdateButtons(&selectDown);
 
 	// Edges only, so holding the trigger does not repeat.
 	if (selectDown != vr.selectWasDown) {
 		Com_QueueEvent(0, SE_KEY, K_MOUSE1, selectDown, 0, NULL);
 		vr.selectWasDown = selectDown;
 	}
+}
 
-	// Objectives and jump. Both are held commands - the objectives list fades in
-	// while the key is down, and a jump is a held +moveup the same as it is on a
-	// keyboard - so each button sends both edges rather than toggling.
-	VR_UpdateHeldButton(vr.objectivesAction, &vr.objectivesWasDown, "+scores\n", "-scores\n");
-	VR_UpdateHeldButton(vr.jumpAction, &vr.jumpWasDown, "+moveup\n", "-moveup\n");
+/*
+==================
+VR_WheelLoad
 
-	//
-	// Added in OPM
-	//  The HUD button, which is a stamp rather than a held command.
-	//
-	//  cgame is told when it was last pressed and works out the rest - how long
-	//  the group stays up and how it fades are its business, and putting the
-	//  timer there keeps this to reporting the press. The clock is the same one
-	//  on both sides: cgi.Milliseconds is Sys_Milliseconds.
-	//
-	{
-		XrActionStateGetInfo getInfo;
-		XrActionStateBoolean state;
-		qboolean             down = qfalse;
+What he carries, as the game says it (g_vrCarried, Player::UpdateStats: "g" a gun, "i" an item,
+then its name, a bar after each)
+==================
+*/
+static void VR_WheelLoad(void)
+{
+	const char *p = Cvar_VariableString("g_vrCarried");
 
-		memset(&getInfo, 0, sizeof(getInfo));
-		getInfo.type = XR_TYPE_ACTION_STATE_GET_INFO;
-		getInfo.action = vr.hudAction;
+	vr.wheelNumGuns = vr.wheelNumItems = 0;
+	while (*p) {
+		const qboolean item = (*p == 'i') ? qtrue : qfalse;
+		char           name[64];
+		int            n = 0;
 
-		memset(&state, 0, sizeof(state));
-		state.type = XR_TYPE_ACTION_STATE_BOOLEAN;
-
-		if (XR_SUCCEEDED(xrGetActionStateBoolean(vr.session, &getInfo, &state))
-			&& state.isActive && state.currentState) {
-			down = qtrue;
-		}
-
-		// The press edge only. Holding it should not keep restarting the timer
-		// - and should not stop it either, since a button held down is a button
-		// the player has forgotten about.
-		if (down && !vr.hudWasDown) {
-			Cvar_Set2("vr_hudShow", va("%d", Sys_Milliseconds()), qtrue);
-		}
-		vr.hudWasDown = down;
-	}
-
-	VR_UpdateHeldButton(vr.duckAction, &vr.duckWasDown, "+movedown\n", "-movedown\n");
-	VR_UpdateHeldButton(vr.useAction, &vr.useWasDown, "+use\n", "-use\n");
-
-	// Reload, on a tap of the weapon hand's grip. Held rather than tapped is
-	// the reference's weapon wheel, which this port does not have yet, so a
-	// long press simply does nothing rather than reloading late.
-	{
-		XrActionStateGetInfo getInfo;
-		XrActionStateBoolean state;
-		qboolean             down;
-		const int            now = Sys_Milliseconds();
-		const int            tapMs = (vr_reloadTapMs && vr_reloadTapMs->integer > 0)
-			? vr_reloadTapMs->integer : 400;
-
-		memset(&getInfo, 0, sizeof(getInfo));
-		getInfo.type = XR_TYPE_ACTION_STATE_GET_INFO;
-		getInfo.action = vr.reloadAction;
-
-		memset(&state, 0, sizeof(state));
-		state.type = XR_TYPE_ACTION_STATE_BOOLEAN;
-
-		down = (XR_SUCCEEDED(xrGetActionStateBoolean(vr.session, &getInfo, &state))
-			&& state.isActive && state.currentState) ? qtrue : qfalse;
-
-		vr.gripHeld[1] = down;
-
-		//
-		// On a ladder this grip is holding a rung, not reloading. Both meanings
-		// at once would have the player reload every time they let go to reach
-		// for the next rung, because a quick grab and release is exactly what
-		// the tap detector is looking for.
-		//
-		// The press time is kept up to date while climbing rather than frozen,
-		// so that letting go at the top is measured from then and not from
-		// wherever on the ladder the hand last closed.
-		//
-		if (down && !vr.gripWasDown[1]) {
-			// A grip closing on a holster draws from it, and that squeeze is
-			// then spoken for - it must not also count as the tap that
-			// reloads, or drawing a pistol would reload it on the way out.
-			if (VR_TryHolsterDraw(1)) {
-				vr.holsterDrawn[1] = 1;
+		for (p++; *p && *p != '|'; p++) {
+			if (n < (int)sizeof(name) - 1) {
+				name[n++] = *p;
 			}
-		} else if (!down) {
-			vr.holsterDrawn[1] = -1;
 		}
-
-		vr.gripWasDown[1] = down;
-
-		if (vr.climbing || vr.holsterDrawn[1] >= 0) {
-			vr.reloadPressedAt = now;
-		} else if (down && !vr.reloadWasDown) {
-			vr.reloadPressedAt = now;
-		} else if (!down && vr.reloadWasDown) {
-			if (now - vr.reloadPressedAt < tapMs) {
-				if (VR_HandReload() > 0) {
-					vr.handReloadTap = qtrue;
-				} else {
-					Cbuf_AddText("+reload\n");
-					vr.reloadRelease = qtrue;
-				}
-			}
-		} else if (vr.reloadRelease) {
-			// A frame later, the way the reference does it: the game wants to
-			// see the key held for a tick before it is let go.
-			Cbuf_AddText("-reload\n");
-			vr.reloadRelease = qfalse;
+		name[n] = 0;
+		if (*p) {
+			p++;
 		}
-
-		vr.reloadWasDown = down;
+		if (!n) {
+			continue;
+		}
+		if (item && vr.wheelNumItems < VR_WHEEL_PAGE - 2) {
+			Q_strncpyz(vr.wheelItems[vr.wheelNumItems++], name, sizeof(vr.wheelItems[0]));
+		} else if (!item && vr.wheelNumGuns < VR_WHEEL_MAX) {
+			Q_strncpyz(vr.wheelGuns[vr.wheelNumGuns++], name, sizeof(vr.wheelGuns[0]));
+		}
 	}
+	// the guns' pages, then his things with Quick Save and Quick Load
+	vr.wheelPages = (vr.wheelNumGuns + VR_WHEEL_PAGE - 1) / VR_WHEEL_PAGE + 1;
+}
 
-	// Not a command - nothing in the game knows about a two handed hold, it
-	// only changes where the weapon points, so it is read straight into the VR
-	// state and consumed in VR_GetInput.
-	{
-		XrActionStateGetInfo getInfo;
-		XrActionStateBoolean state;
+static void VR_WheelTurn(int page)
+{
+	int i;
 
-		memset(&getInfo, 0, sizeof(getInfo));
-		getInfo.type = XR_TYPE_ACTION_STATE_GET_INFO;
-		getInfo.action = vr.stabiliseAction;
-
-		memset(&state, 0, sizeof(state));
-		state.type = XR_TYPE_ACTION_STATE_BOOLEAN;
-
-		vr.gripHeld[0] = (XR_SUCCEEDED(xrGetActionStateBoolean(vr.session, &getInfo, &state))
-			&& state.isActive && state.currentState) ? qtrue : qfalse;
-
-		// The off hand draws too. Reaching across to the other hip is how a
-		// second weapon gets held, and it is half of what makes this feel like
-		// a body rather than a menu.
-		if (vr.gripHeld[0] && !vr.gripWasDown[0] && VR_HandReload() < 2) {
-			VR_TryHolsterDraw(0);
+	vr.wheelPage = (page + vr.wheelPages) % vr.wheelPages;
+	vr.wheelCount = 0;
+	vr.wheelSelection = -1;
+	if (vr.wheelPage == vr.wheelPages - 1) {
+		for (i = 0; i < vr.wheelNumItems; i++) {
+			vr.wheelNames[vr.wheelCount++] = vr.wheelItems[i];
 		}
-
-		vr.gripWasDown[0] = vr.gripHeld[0];
-
-		// Steadying a rifle with the off hand means nothing on a ladder, and
-		// the hand is busy holding on.
-		vr.stabiliseHeld = (vr.climbing || VR_HandReload() >= 2) ? qfalse : vr.gripHeld[0];
+		vr.wheelNames[vr.wheelCount++] = "Quick Save";
+		vr.wheelNames[vr.wheelCount++] = "Quick Load";
+		return;
 	}
+	for (i = vr.wheelPage * VR_WHEEL_PAGE; i < vr.wheelNumGuns && vr.wheelCount < VR_WHEEL_PAGE; i++) {
+		vr.wheelNames[vr.wheelCount++] = vr.wheelGuns[i];
+	}
+}
 
-	VR_UpdateWheel();
+// the weapon hand in the head's own space: metres to the right, and up
+static qboolean VR_WheelHand(float out[2])
+{
+	XrQuaternionf inv;
+	XrVector3f    rel, local;
+
+	if (!vr.handPosValid[1] || !vr.viewsValid) {
+		return qfalse;
+	}
+	rel.x = vr.handPos[1].x - (vr.views[0].pose.position.x + vr.views[1].pose.position.x) * 0.5f;
+	rel.y = vr.handPos[1].y - (vr.views[0].pose.position.y + vr.views[1].pose.position.y) * 0.5f;
+	rel.z = vr.handPos[1].z - (vr.views[0].pose.position.z + vr.views[1].pose.position.z) * 0.5f;
+	inv = vr.views[0].pose.orientation;
+	inv.x = -inv.x;
+	inv.y = -inv.y;
+	inv.z = -inv.z;
+	VR_RotateVector(&inv, &rel, &local);
+	out[0] = local.x;
+	out[1] = local.y;
+	return qtrue;
+}
+
+static void VR_WheelClose(qboolean pick)
+{
+	if (vr.wheelOpen && pick && vr.wheelSelection >= 0 && vr.wheelSelection < vr.wheelCount) {
+		const char *name = vr.wheelNames[vr.wheelSelection];
+
+		if (!Q_stricmp(name, "Quick Save")) {
+			// (the names the flat game's F5 and F9 have)
+			Cbuf_AddText("savegame quick\n");
+		} else if (!Q_stricmp(name, "Quick Load")) {
+			Cbuf_AddText("loadgame quick\n");
+		} else {
+			Cbuf_AddText(va("vrweapon \"%s\"\n", name));
+		}
+		VR_Haptic(1, 0.5f, 40);
+	}
+	vr.wheelOpen = qfalse;
+	vr.wheelQuiet = qtrue;
+	vr.wheelSelection = -1;
 }
 
 /*
 ==================
 VR_UpdateWheel
 
-The weapon wheel, taken from Half-Life: Alyx: hold the dominant thumbstick to
-open it, move the controller to pick a segment, release to draw that weapon -
-and a quick tap of the same stick, with no hold, puts the weapon away for a
-free hand.
+The weapon wheel, as Brutally RealRTCW VR has it: hold the weapon hand's grip and it opens, move the
+hand towards a gun, let go of the grip (or pull the trigger) and it's in the hand. The weapon hand's
+stick turns its pages; the last has the binoculars and such, Quick Save and Quick Load. Any other
+button closes it and picks nothing.
 
-Selection is by where the controller is pointing rather than by the stick,
-because the thumb is already holding the stick down. The angles are measured
-from wherever the hand happened to be when the wheel opened, so it does not
-matter which way the player was facing or how they hold the controller; only
-the movement since counts.
-
-The wheel is drawn by cgame, which reads the selection back through
-VR_GetWheel. Nothing here knows what the player is carrying - the segments are
-weapon classes, and asking for one the player does not have simply does
-nothing, which is the same thing the console command does.
+cgame draws it (CG_DrawVRWheel), from VR_GetWheel.
 ==================
 */
-#define VR_WHEEL_TAP_MS   250
-#define VR_WHEEL_DEADZONE 8.0f
+#define VR_WHEEL_HOLD_MS 300
+#define VR_WHEEL_REACH   0.10f // metres of the hand's way for a full pick
 
-static void VR_UpdateWheel(void)
+static void VR_UpdateWheel(qboolean down, qboolean trigger, qboolean cancel)
 {
-	XrActionStateGetInfo getInfo;
-	XrActionStateBoolean state;
-	qboolean             down;
-	const int            now = Sys_Milliseconds();
+	const int now = Sys_Milliseconds();
+	float     pos[2], len, stick;
 
-	memset(&getInfo, 0, sizeof(getInfo));
-	getInfo.type = XR_TYPE_ACTION_STATE_GET_INFO;
-	getInfo.action = vr.wheelAction;
-
-	memset(&state, 0, sizeof(state));
-	state.type = XR_TYPE_ACTION_STATE_BOOLEAN;
-
-	{
-		const XrResult r = xrGetActionStateBoolean(vr.session, &getInfo, &state);
-
-		down = (XR_SUCCEEDED(r) && state.isActive && state.currentState) ? qtrue : qfalse;
-
-		// Says whether the runtime is delivering this action at all, which is a
-		// different question from whether the player is pressing it. isActive
-		// false means nothing is bound to it - the binding was suggested and
-		// not taken - and no amount of pressing will ever change currentState.
-		if (vr_traceHolster && vr_traceHolster->integer) {
-			static int  lastReport;
-			static qboolean lastActive = qfalse;
-			static XrBool32 lastState = 0;
-			const int   now2 = Sys_Milliseconds();
-
-			// Any change of the press itself, not just of whether it is
-			// bound. The first version of this only watched isActive and a
-			// five second heartbeat, which cannot tell "never pressed" from
-			// "pressed between two heartbeats" - the exact distinction needed.
-			if (state.currentState != lastState
-				|| state.isActive != lastActive || now2 - lastReport > 5000) {
-				lastState = state.currentState;
-				lastActive = state.isActive;
-				lastReport = now2;
-				Com_Printf("VR wheel: result %d active %d state %d\n",
-					(int)r, (int)state.isActive, (int)state.currentState);
-			}
+	if (!vr.wheelOpen) {
+		if (down && !vr.gripCombo && !vr.climbing && !vr.gunInOff && now - vr.reloadPressedAt >= VR_WHEEL_HOLD_MS
+			&& VR_WheelHand(vr.wheelStart)) {
+			VR_WheelLoad();
+			VR_WheelTurn(0);
+			vr.wheelOpen = qtrue;
+			vr.wheelOpenedAt = now;
+			vr.wheelPaged = qfalse;
+			vr.wheelPoint[0] = vr.wheelPoint[1] = 0.0f;
+			vr.gripCombo = qtrue;
+			VR_Haptic(1, 0.3f, 30);
 		}
+		return;
+	}
+	if (!down) {
+		VR_WheelClose(qtrue);
+		return;
+	}
+	if (trigger) {
+		vr.fireSwallowed = qtrue;
+		VR_WheelClose(qtrue);
+		return;
+	}
+	if (cancel) {
+		VR_WheelClose(qfalse);
+		return;
 	}
 
-	if (down && !vr.wheelWasDown) {
-		vr.wheelOpenedAt = now;
-		vr.wheelBaseYaw = vr.handYawLead[1];
-		vr.wheelBasePitch = vr.handPitch[1];
-		vr.wheelSelection = -1;
-		vr.wheelOpen = qtrue;
-	} else if (down) {
-		// Only count it as open once it has been held past the tap window, so
-		// that a tap never flashes the wheel up on the way past.
-		if (now - vr.wheelOpenedAt >= VR_WHEEL_TAP_MS) {
-			float dYaw = AngleSubtract(vr.handYawLead[1], vr.wheelBaseYaw);
-			float dPitch = vr.handPitch[1] - vr.wheelBasePitch;
-			float dist = sqrtf(dYaw * dYaw + dPitch * dPitch);
-
-			if (dist < VR_WHEEL_DEADZONE) {
-				// Still in the middle: nothing chosen, so releasing here keeps
-				// the weapon that is already in hand.
-				vr.wheelSelection = -1;
-			} else {
-				// Screen up is negative pitch, and the segments are numbered
-				// clockwise from straight up.
-				float angle = RAD2DEG(atan2f(dYaw, -dPitch));
-				int   count = (int)ARRAY_LEN(vrWheelClasses);
-				int   seg;
-
-				if (angle < 0.0f) {
-					angle += 360.0f;
-				}
-
-				seg = (int)((angle + (180.0f / count)) / (360.0f / count));
-				vr.wheelSelection = seg % count;
-			}
-		}
-	} else if (vr.wheelWasDown) {
-		if (now - vr.wheelOpenedAt < VR_WHEEL_TAP_MS) {
-			// A tap. Put it away rather than swapping it, which is what the
-			// reference does and what makes the free hand worth having.
-			Cbuf_AddText("holster\n");
-		} else if (vr.wheelSelection >= 0) {
-			Cbuf_AddText(va("useweaponclass %s\n", vrWheelClasses[vr.wheelSelection]));
-		}
-
-		vr.wheelOpen = qfalse;
-		vr.wheelSelection = -1;
+	stick = VR_ReadStick(vr.turnAction, 0);
+	if (!vr.wheelPaged && fabsf(stick) > 0.7f) {
+		VR_WheelTurn(vr.wheelPage + (stick > 0 ? 1 : -1));
+		vr.wheelPaged = qtrue;
+		VR_Haptic(1, 0.4f, 25);
+	} else if (fabsf(stick) < 0.3f) {
+		vr.wheelPaged = qfalse;
 	}
+	if (!VR_WheelHand(pos)) {
+		return;
+	}
+	// smoothed, so that a hand's small shakes don't change the pick
+	vr.wheelPoint[0] += ((pos[0] - vr.wheelStart[0]) / VR_WHEEL_REACH - vr.wheelPoint[0]) * 0.35f;
+	vr.wheelPoint[1] += ((pos[1] - vr.wheelStart[1]) / VR_WHEEL_REACH - vr.wheelPoint[1]) * 0.35f;
+	len = sqrtf(vr.wheelPoint[0] * vr.wheelPoint[0] + vr.wheelPoint[1] * vr.wheelPoint[1]);
+	if (len < 0.35f || !vr.wheelCount) {
+		vr.wheelSelection = -1; // still in the middle: he keeps what he has
+	} else {
+		// clockwise from straight up, as cgame lays them out
+		float angle = RAD2DEG(atan2f(vr.wheelPoint[0], vr.wheelPoint[1]));
+		int   was = vr.wheelSelection;
 
-	vr.wheelWasDown = down;
+		if (angle < 0.0f) {
+			angle += 360.0f;
+		}
+		vr.wheelSelection = (int)((angle + 180.0f / vr.wheelCount) / (360.0f / vr.wheelCount)) % vr.wheelCount;
+		if (vr.wheelSelection != was) {
+			VR_Haptic(1, 0.2f, 12);
+		}
+	}
 }
 
 /*
 ==================
 VR_GetWheel
 
-What cgame needs to draw the wheel: whether it is up, and which segment is
-under the controller. Returns false when it is closed, and cgame draws nothing.
+What cgame needs to draw the wheel: whether it is up, what is on this page of it, and which is
+under the hand. Returns false when it is closed, and cgame draws nothing.
 ==================
 */
-qboolean VR_GetWheel(int *selection, const char **names, int maxNames, int *count)
+qboolean VR_GetWheel(int *selection, const char **names, int maxNames, int *count, int *page, int *pages)
 {
 	int i;
 
 	if (!vr.enabled || !vr.wheelOpen) {
 		return qfalse;
 	}
-
 	if (selection) {
 		*selection = vr.wheelSelection;
 	}
-
 	if (count) {
-		*count = (int)ARRAY_LEN(vrWheelClasses);
+		*count = vr.wheelCount < maxNames ? vr.wheelCount : maxNames;
 	}
-
-	if (names) {
-		for (i = 0; i < (int)ARRAY_LEN(vrWheelClasses) && i < maxNames; i++) {
-			names[i] = vrWheelClasses[i];
-		}
+	for (i = 0; names && i < vr.wheelCount && i < maxNames; i++) {
+		names[i] = vr.wheelNames[i];
 	}
-
+	if (page) {
+		*page = vr.wheelPage;
+	}
+	if (pages) {
+		*pages = vr.wheelPages;
+	}
 	return qtrue;
 }
 
@@ -3052,35 +3247,11 @@ qboolean VR_GetInput(vrInput_t *input)
 		// for whatever else ends up on it, and no thumb makes that movement
 		// without carrying some sideways component along with it - easily enough
 		// to snap the view a step round if it is taken at face value.
-		if (fabsf(stick.currentState.x) > fabsf(stick.currentState.y)) {
+		if (fabsf(stick.currentState.x) > fabsf(stick.currentState.y) && !vr.wheelOpen && !vr.wheelQuiet) {
 			input->turn = stick.currentState.x;
 		}
 
-		// Weapon selection, on the same stick pushed up or down.
-		//
-		// Taken from RTCWQuest (VrInputDefault.c, "Weapon Chooser"): the
-		// dominant thumbstick straight up is weapprev and straight down is
-		// weapnext, gated on the sideways component so it cannot be mistaken
-		// for a turn, and edge triggered so a held stick does not run through
-		// the whole inventory.
-		//
-		// The stick rather than a button because there is no button left - the
-		// triggers fire, both face buttons on each hand are objectives and
-		// jump, and the sticks and grips are duck and use. The reference does
-		// not spend a button on this either.
-		{
-			const float x = stick.currentState.x;
-			const float y = stick.currentState.y;
-
-			if (fabsf(x) < 0.2f && fabsf(y) > 0.8f) {
-				if (!vr.weaponSwitched) {
-					Cbuf_AddText(y > 0.0f ? "weapprev\n" : "weapnext\n");
-					vr.weaponSwitched = qtrue;
-				}
-			} else {
-				vr.weaponSwitched = qfalse;
-			}
-		}
+		// (up and down are jump and crouch: VR_UpdateButtons)
 	}
 
 	// Room scale. The headset's own movement is handed to the game as movement
@@ -3167,6 +3338,21 @@ qboolean VR_GetInput(vrInput_t *input)
 					vr.frameState.predictedDisplayTime, &location))
 				|| !(location.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT)) {
 				continue;
+			}
+
+			// Where the hand is, is its palm. The aim pose is the ray's start, out at the
+			// front of the controller: a gun hung there floats ahead of the fist.
+			{
+				XrSpaceLocation palm;
+
+				memset(&palm, 0, sizeof(palm));
+				palm.type = XR_TYPE_SPACE_LOCATION;
+				if (XR_SUCCEEDED(xrLocateSpace(vr.gripSpaces[hand], vr.stageSpace,
+						vr.frameState.predictedDisplayTime, &palm))
+					&& (palm.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT)) {
+					location.pose.position = palm.pose.position;
+					location.locationFlags |= XR_SPACE_LOCATION_POSITION_VALID_BIT;
+				}
 			}
 
 			if (location.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) {
@@ -3301,6 +3487,7 @@ qboolean VR_GetInput(vrInput_t *input)
 			// the controller's absolute yaw means nothing to a game the player
 			// can snap turn in.
 			vr.handPitch[hand]   = handAngles[PITCH];
+			vr.handYawPlay[hand] = handAngles[YAW];
 			vr.handYawLead[hand] = AngleSubtract(handAngles[YAW], input->headYaw);
 
 			if (hand == 0) {
@@ -3343,6 +3530,8 @@ qboolean VR_GetInput(vrInput_t *input)
 				}
 			}
 		}
+
+		VR_UpdateGunHold(input);
 
 		// Kept for the game, which asks for it on its own schedule and from the
 		// other side of the game module boundary. See VR_GetWeaponAim.
@@ -3476,11 +3665,114 @@ static int VR_HolsterZone(int hand, vec3_t bodyRel)
 
 /*
 ==================
+VR_UpdateGunHold
+
+A tap of the weapon hand's grip with both hands on the gun: that hand lets go of it to work the bolt
+or load it. The stock stays at the shoulder it was at (it goes with his head, and with his body's
+heading: a glance down at the bolt doesn't swing it) and the free hand carries the barrel, so the
+sights stay before his eye. The weapon hand back at the grip, or squeezed near it, takes the gun again.
+==================
+*/
+#define VR_BUTT 16.0f // from the grip back to the butt, engine units (30 cm)
+
+static void VR_UpdateGunHold(vrInput_t *input)
+{
+	const float metre = vr.vr_worldscale->value > 0.0f ? vr.vr_worldscale->value : 52.5f;
+	const qboolean press = vr.weaponGripPress;
+	vec3_t head, butt, line, angles, lineAxis[3], gunAxis[3], yawAxis[3];
+	int    i, j;
+
+	vr.weaponGripPress = qfalse;
+	if (!vr.handOffsetValid[0] || !vr.handOffsetValid[1] || !vr.viewsValid) {
+		vr.gunInOff = vr.gunToOff = qfalse;
+		return;
+	}
+	VectorCopy(vr.eyeViews[0].origin, head);
+
+	if (vr.gunToOff && !vr.gunInOff && vr.weaponStabilised) {
+		VectorSet(angles, input->weaponPitch, input->weaponYaw, vr.weaponRoll);
+		AnglesToAxis(angles, gunAxis);
+		VectorMA(vr.handTracking[1], -VR_BUTT, gunAxis[0], butt);
+		VectorSubtract(vr.handTracking[0], butt, line);
+		vectoangles(line, angles);
+		AnglesToAxis(angles, lineAxis);
+		for (i = 0; i < 3; i++) {
+			for (j = 0; j < 3; j++) {
+				vr.gunInLine[i][j] = DotProduct(gunAxis[i], lineAxis[j]);
+			}
+		}
+		vr.shoulderYaw = input->headYaw;
+		VectorSet(angles, 0, vr.shoulderYaw, 0);
+		AnglesToAxis(angles, yawAxis);
+		VectorSubtract(butt, head, line);
+		for (i = 0; i < 3; i++) {
+			vr.shoulderRel[i] = DotProduct(line, yawAxis[i]);
+		}
+		vr.gunInOff = qtrue;
+		vr.gunHandAway = qfalse;
+		VR_Haptic(1, 0.3f, 25);
+	}
+	vr.gunToOff = qfalse;
+	if (!vr.gunInOff) {
+		return;
+	}
+
+	// his shoulders come round only when his head goes well past them
+	{
+		const float turn = AngleSubtract(input->headYaw, vr.shoulderYaw);
+
+		if (fabsf(turn) > 40.0f) {
+			vr.shoulderYaw = AngleNormalize360(vr.shoulderYaw + turn - (turn > 0 ? 40.0f : -40.0f));
+		}
+	}
+	VectorSet(angles, 0, vr.shoulderYaw, 0);
+	AnglesToAxis(angles, yawAxis);
+	VectorCopy(head, butt);
+	for (i = 0; i < 3; i++) {
+		VectorMA(butt, vr.shoulderRel[i], yawAxis[i], butt);
+	}
+	VectorSubtract(vr.handTracking[0], butt, line);
+	vectoangles(line, angles);
+	AnglesToAxis(angles, lineAxis);
+	for (i = 0; i < 3; i++) {
+		VectorScale(lineAxis[0], vr.gunInLine[i][0], gunAxis[i]);
+		VectorMA(gunAxis[i], vr.gunInLine[i][1], lineAxis[1], gunAxis[i]);
+		VectorMA(gunAxis[i], vr.gunInLine[i][2], lineAxis[2], gunAxis[i]);
+	}
+	VectorMA(butt, VR_BUTT, gunAxis[0], vr.gunTracking);
+
+	{
+		const float    away = Distance(vr.handTracking[1], vr.gunTracking);
+		const qboolean busy = ((VR_HandReload() & (VRHANDS_ACTION | VRHANDS_ITEM)) || vr.triggerHeld[1]) ? qtrue : qfalse;
+
+		if (away > 0.15f * metre) {
+			vr.gunHandAway = qtrue;
+		}
+		if (!vr.gripHeld[0] || vr.climbing || !(VR_HandReload() & VRHANDS_GIVE)) {
+			vr.gunInOff = qfalse; // let go of: back in the weapon hand
+			return;
+		}
+		if (!busy && ((press && away < 0.15f * metre) || (vr.gunHandAway && away < 0.07f * metre))) {
+			vr.gunInOff = qfalse; // taken again, still in both hands
+			vr.steadyLatched = qtrue;
+			vr.gripCombo = qtrue;
+			VR_Haptic(1, 0.3f, 25);
+			return;
+		}
+	}
+	MatrixToEulerAngles(gunAxis, angles);
+	input->weaponPitch = angles[PITCH];
+	input->weaponYaw = angles[YAW];
+	vr.weaponRoll = angles[ROLL];
+	vr.weaponStabilised = qfalse;
+}
+
+/*
+==================
 VR_HandReload / VR_ReloadHands
 
-Brutally MoHAA: what the hands do for cgame's reloading by hand. offGrip: the free hand's grip.
-tap: the weapon hand's grip was tapped since last asked. offBody: the free hand from the head, in
-the body's frame (ahead, left, up), in engine units.
+Brutally MoHAA: what the hands do, for cgame's reloading by hand (vrHands_t). It says how far it has
+got (VRHANDS_*), and that holds only while it keeps asking.
 ==================
 */
 static int VR_HandReload(void)
@@ -3488,23 +3780,29 @@ static int VR_HandReload(void)
 	return Sys_Milliseconds() - vr.handReloadAt < 300 ? vr.handReload : 0;
 }
 
-qboolean VR_ReloadHands(int mode, qboolean *offGrip, qboolean *tap, vec3_t offBody)
+qboolean VR_ReloadHands(int mode, vrHands_t *hands)
 {
+	int i;
+
 	if (!vr.enabled) {
 		return qfalse;
 	}
 	vr.handReload = mode;
 	vr.handReloadAt = Sys_Milliseconds();
-	if (offGrip) {
-		*offGrip = vr.climbing ? qfalse : vr.gripHeld[0];
+	if (!hands) {
+		vr.handEjects = 0;
+		return qtrue;
 	}
-	if (tap) {
-		*tap = vr.handReloadTap;
+	memset(hands, 0, sizeof(*hands));
+	for (i = 0; i < 2; i++) {
+		hands->grip[i] = vr.climbing ? qfalse : vr.gripHeld[i];
+		hands->trigger[i] = vr.climbing ? qfalse : vr.triggerHeld[i];
+		VR_HolsterZone(i, hands->body[i]);
 	}
-	vr.handReloadTap = qfalse;
-	if (offBody) {
-		VR_HolsterZone(0, offBody);
-	}
+	hands->ejects = vr.handEjects;
+	vr.handEjects = 0;
+	hands->steady = vr.weaponStabilised;
+	hands->gunInOff = vr.gunInOff;
 	return qtrue;
 }
 
@@ -3800,7 +4098,7 @@ qboolean VR_GetWeaponPose(vec3_t trackingOffset, vec3_t angles, float *baseYaw)
 	// though it were play-space leaves the hand at vieworg + R*(hand - head)
 	// while the camera is at vieworg + R*head, so the head's own movement is
 	// counted twice and every hand movement is amplified.
-	VectorCopy(vr.handTracking[1], trackingOffset);
+	VectorCopy(vr.gunInOff ? vr.gunTracking : vr.handTracking[1], trackingOffset);
 
 	angles[PITCH] = vr.weaponAimPitch;
 	angles[YAW]   = vr.weaponAimYawLead;
@@ -3881,6 +4179,10 @@ void VR_DestroySession(void)
 		if (vr.aimSpaces[i] != XR_NULL_HANDLE) {
 			xrDestroySpace(vr.aimSpaces[i]);
 			vr.aimSpaces[i] = XR_NULL_HANDLE;
+		}
+		if (vr.gripSpaces[i] != XR_NULL_HANDLE) {
+			xrDestroySpace(vr.gripSpaces[i]);
+			vr.gripSpaces[i] = XR_NULL_HANDLE;
 		}
 	}
 

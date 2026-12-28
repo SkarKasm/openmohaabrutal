@@ -234,10 +234,10 @@ The weapon wheel's state, for cgame to draw. True while it is held open, with
 the segment the controller is pointing at in selection - or -1 for the dead
 zone in the middle, which selects nothing and leaves the weapon in hand.
 
-names is filled with the class name of each segment, clockwise from straight
+names is filled with what is on the page showing, one for each segment, clockwise from straight
 up, so the caller labels them without knowing what they are.
 */
-qboolean VR_GetWheel(int *selection, const char **names, int maxNames, int *count);
+qboolean VR_GetWheel(int *selection, const char **names, int maxNames, int *count, int *page, int *pages);
 
 /*
 Where the weapon hand is, for the view model to hang off.
@@ -299,9 +299,11 @@ player's feet, so the caller should skip drawing instead of using zeroes.
 */
 qboolean VR_GetHandPose(int hand, vec3_t trackingOffset, vec3_t angles, float *baseYaw);
 
-// Brutally MoHAA: the hands, for cgame's reloading by hand (see vr_openxr.c). mode 0: it isn't at it,
-// 1: the weapon hand's tap is its, 2: and the free hand's grip.
-qboolean VR_ReloadHands(int mode, qboolean *offGrip, qboolean *tap, vec3_t offBody);
+// Brutally MoHAA: the hands, for cgame's reloading by hand (see vr_openxr.c; mode: VRHANDS_*, 0 it isn't at it)
+qboolean VR_ReloadHands(int mode, vrHands_t *hands);
+
+// a buzz in one hand: 0 the left, 1 the right
+void VR_Haptic(int hand, float amplitude, int ms);
 
 // How much of the head's heading the client has already written into the game's
 // view angles. The renderer takes it back off before composing the headset onto

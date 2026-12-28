@@ -1373,7 +1373,19 @@ qboolean G_HitReact_ClientCommand(gentity_t *ent, const char *cmd)
         if (g_gametype->integer == GT_SINGLE_PLAYER && ent && ent->entity && ent->entity->IsSubclassOfPlayer() && gi.Argc() >= 2) {
             Weapon *w = ((Player *)ent->entity)->GetActiveWeapon(WEAPON_MAIN);
             if (w && w->IsReloadedByHand() && !((Player *)ent->entity)->IsDead()) {
-                w->HandReload(!Q_stricmp(gi.Argv(1), "in") ? qtrue : qfalse);
+                w->HandReload(gi.Argv(1), gi.Argc() >= 3 ? atoi(gi.Argv(2)) : 0);
+            }
+        }
+        return qtrue;
+    }
+    if (!Q_stricmp(cmd, "vrweapon")) {
+        // (picked on the VR weapon wheel, by name)
+        if (g_gametype->integer == GT_SINGLE_PLAYER && ent && ent->entity && ent->entity->IsSubclassOfPlayer()
+            && gi.Argc() >= 2) {
+            Player *p = (Player *)ent->entity;
+            Weapon *w = p->GetActiveWeapon(WEAPON_MAIN);
+            if (!p->IsDead() && !level.playerfrozen && !(w && !Q_stricmp(w->GetItemName(), gi.Argv(1)))) {
+                p->useWeapon(gi.Argv(1), WEAPON_MAIN);
             }
         }
         return qtrue;

@@ -327,6 +327,12 @@ int CG_GetVMAnimPrefixIndex()
     return WPREFIX_UNARMED;
 }
 
+// Brutally MoHAA: the current weapon's name in the arms' animations ("garand" for "garand_idle")
+const char *CG_GetVMAnimPrefix(void)
+{
+    return AnimPrefixList[CG_GetVMAnimPrefixIndex()];
+}
+
 void CG_ViewModelAnimation(refEntity_t *pModel)
 {
     int         i;

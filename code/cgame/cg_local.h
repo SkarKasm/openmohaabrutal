@@ -922,7 +922,12 @@ extern "C" {
     // cg_vrreload.cpp: reloading by hand in VR
     void     CG_VRReload_Init(void);
     void     CG_VRReload_Frame(void);
-    qboolean CG_VRReload_Gun(refEntity_t *gun);
+    qboolean CG_VRReload_Gun(refEntity_t *gun, centity_t *cent);
+    void     CG_VRReload_Hands(refEntity_t *arms, const char *offHand); // where his hands go
+    void     CG_VRReload_Draw(const refEntity_t *arms);                 // and draws them, with what they hold
+    qboolean CG_VRReload_Mutes(int entnum, const dtiki_t *tiki);
+    const char *CG_GetVMAnimPrefix(void);
+    void     CG_EntityShellCommands(int anim, int frame, int entnum, refEntity_t *ent, centity_t *cent);
 
     // cg_playerbody.cpp: the player's own body, seen when he looks down
     void CG_PlayerBody_Init(void);

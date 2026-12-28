@@ -230,6 +230,13 @@ qboolean Player::CondWeaponActive(Conditional& condition)
 
     Weapon *weapon = GetActiveWeapon(hand);
 
+    // Brutally MoHAA: in VR he works the bolt himself. (All the torso's states ask this for is to go and
+    // rechamber after a rifle's shot: false, and it goes back to standing.)
+    if (weapon && weapon->IsWorkedByHand() && currentState_Torso
+        && !Q_stricmp(currentState_Torso->getName(), "ATTACK_RIFLE_PRIMARY")) {
+        return false;
+    }
+
     return (weapon && !Q_stricmp(weaponName, weapon->item_name));
 }
 
@@ -891,6 +898,13 @@ qboolean Player::CondAnimDoneLegs(Conditional& condition)
 
 qboolean Player::CondAnimDoneTorso(Conditional& condition)
 {
+    if (!animdone_Torso && currentState_Torso && !Q_stricmpn(currentState_Torso->getName(), "ATTACK_", 7)) {
+        // Brutally MoHAA: a bolt worked by hand is ready when the hand is, not when the shot's animation ends
+        Weapon *weapon = GetActiveWeapon(WEAPON_MAIN);
+        if (weapon && weapon->IsWorkedByHand() && level.time > weapon->GetLastFireTime() + 0.35f) {
+            return true;
+        }
+    }
     return animdone_Torso;
 }
 

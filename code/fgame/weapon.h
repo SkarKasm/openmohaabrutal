@@ -378,7 +378,11 @@ public:
     qboolean CheckReload(firemode_t mode);
     qboolean ShouldReload(void);
     bool     IsReloadedByHand(void) const;
-    void     HandReload(qboolean in);
+    bool     IsWorkedByHand(void) const;
+    void     HandReload(const char *what, int amount);
+    bool     IsUnchambered(void) const { return m_bVRUnchambered; }
+    float    GetLastFireTime(void) const { return m_fLastFireTime; }
+    bool     m_bVRUnchambered; // (in VR, by hand: the bolt, slide or pump is still to be worked)
     void     SetShouldReload(qboolean should_reload);
     void     StartReloading(void);
 

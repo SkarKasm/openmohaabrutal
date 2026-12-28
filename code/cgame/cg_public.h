@@ -481,10 +481,11 @@ functions exported to the main executable
          * the segment the controller is pointing at - or -1 for the dead zone
          * in the middle, which chooses nothing.
          */
-        qboolean (*VR_GetWheel)(int *selection, const char **names, int maxNames, int *count);
+        qboolean (*VR_GetWheel)(int *selection, const char **names, int maxNames, int *count, int *page, int *pages);
 
         // Brutally MoHAA: the hands while a gun is reloaded by hand (cg_vrreload.cpp, vr_common.h)
-        qboolean (*VR_ReloadHands)(int mode, qboolean *offGrip, qboolean *tap, vec3_t offBody);
+        qboolean (*VR_ReloadHands)(int mode, vrHands_t *hands);
+        void (*VR_Haptic)(int hand, float amplitude, int ms);
 
         cvar_t       *fsDebug;
         hdelement_t  *HudDrawElements;

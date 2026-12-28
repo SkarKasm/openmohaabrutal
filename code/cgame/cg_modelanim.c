@@ -1292,138 +1292,6 @@ static qboolean CG_VRPlaceViewModel(refEntity_t *model)
 
 /*
 ===============
-CG_VRPlaceOffHandModel
-
-Puts a second copy of the view model where the *other* controller is, so the
-hand that is not holding the weapon follows its own controller.
-
-The pose arrives the same way the weapon hand's does and is rebased the same
-way - see CG_VRPlaceViewModel for why the height and the yaw both need work.
-
-What is different is the anchor. The weapon hand gets away with hanging the
-model off its origin because vr_weaponAdjust then corrects for wherever the
-weapon sits within the model. The off hand cannot: the animation puts that hand
-a long way out in front of the model origin, and by a distance that changes with
-the weapon. So the hand's own bone is asked where it is *within* the model and
-that is taken back off, which lands the mesh on the controller whatever the
-animation is doing.
-
-    tagWorld = model.origin + tagLocal.origin through model.axis
-    tagWorld.axis = tagLocal.axis composed with model.axis
-
-so to put the tag at the hand, invert both: the model's axes become the hand's
-with the bone's own rotation taken off, and its origin the hand's position with
-the bone's offset taken back off along those axes.
-
-vr_offHandAdjust is the residual, in the same seven-field form as
-vr_weaponAdjust, because a bone is not a wrist and the difference has to be
-found on the device.
-
-Returns false when there is no headset or that hand is not tracked, and the
-caller does not draw the off hand at all.
-===============
-*/
-static qboolean CG_VRPlaceOffHandModel(refEntity_t *model)
-{
-    vec3_t trackingOffset, angles;
-    float  baseYaw = 0.0f;
-    vec3_t handOrigin, handAxis[3];
-    vec3_t bodyAngles, bodyAxis[3];
-    int    tagNum;
-    int    i;
-
-    if (!cgi.VR_GetHandPose || !cgi.VR_GetHandPose(0, trackingOffset, angles, &baseYaw)) {
-        return qfalse;
-    }
-
-    //
-    //  Composed exactly the way R_VRComposeView composes the camera
-    //  (renderergl1/tr_vr.c), because the hand has to land in the same space the
-    //  camera ends up in.
-    //
-    //  The renderer does not use cg.refdef.vieworg as it stands: it adds the
-    //  head's play space offset to it, rotated into the body's frame. So
-    //  anchoring anything on cg.refdef.vieworg alone leaves it behind by exactly
-    //  that offset - and because the head swings about the neck, every look
-    //  around moves it. That was the "hands drift away when you turn your head".
-    //
-    //  The body's frame is the view yaw with the head's own contribution taken
-    //  back off, which is what baseYaw carries.
-    //
-    VectorSet(bodyAngles, 0.0f, cg.refdefViewAngles[YAW] - baseYaw, 0.0f);
-    AnglesToAxis(bodyAngles, bodyAxis);
-
-    VectorCopy(cg.refdef.vieworg, handOrigin);
-    for (i = 0; i < 3; i++) {
-        VectorMA(handOrigin, trackingOffset[i], bodyAxis[i], handOrigin);
-    }
-
-    //
-    //  No eye-height fudge here. Dropping to the feet and adding the measured
-    //  head height back is how the weapon hand gets by without this composition;
-    //  once the hand is placed in the play space properly its height is already
-    //  right, and doing both would move it twice.
-    //
-    angles[YAW] = AngleNormalize360(angles[YAW] + cg.refdefViewAngles[YAW]);
-
-    {
-        //
-        //  180 for the same reason as the weapon hand, and measured to be the
-        //  same number despite the two hands being mirrored - which was not a
-        //  given, and is why this is its own cvar rather than a shared one.
-        //
-        cvar_t *adjust = cgi.Cvar_Get("vr_offHandAdjust", "1,0,0,0,0,0,180", CVAR_ARCHIVE);
-        vec3_t  off = {0.0f, 0.0f, 0.0f};
-        vec3_t  adjustAng = {0.0f, 0.0f, 0.0f};
-        float   adjustScale = 1.0f;
-        vec3_t  baseAxis[3], adjAxis[3];
-
-        if (adjust && adjust->string[0]) {
-            sscanf(adjust->string, "%f,%f,%f,%f,%f,%f,%f",
-                &adjustScale, &off[0], &off[1], &off[2],
-                &adjustAng[PITCH], &adjustAng[YAW], &adjustAng[ROLL]);
-        }
-
-        //
-        //  The first field is the model's scale, not just the offset's. That is
-        //  what it is called and what the reference does with it
-        //  (VrInputWeaponAlign.c writes it into test_scale, and cg_weapons.c
-        //  returns it as the entity scale) - here it was only ever scaling the
-        //  offset, which made it a knob that appeared to do nothing to a model
-        //  that was the wrong size.
-        //
-        //  Applied before anything asks for a tag, because TIKI_Orientation
-        //  multiplies the tag's origin by the entity scale. Anchoring first and
-        //  scaling afterwards would move the hand off the controller by however
-        //  much the scale changed.
-        //
-        if (adjustScale > 0.0f) {
-            model->scale *= adjustScale;
-        }
-
-        VectorScale(off, adjustScale, off);
-
-        AnglesToAxis(angles, baseAxis);
-        AnglesToAxis(adjustAng, adjAxis);
-        MatrixMultiply(adjAxis, baseAxis, handAxis);
-
-        // AnglesToAxis gives forward, left, up - so right is -axis[1].
-        VectorMA(handOrigin, off[2], handAxis[0], handOrigin);
-        VectorMA(handOrigin, off[1], handAxis[2], handOrigin);
-        VectorMA(handOrigin, -off[0], handAxis[1], handOrigin);
-    }
-
-    VectorCopy(handOrigin, model->origin);
-    AxisCopy(handAxis, model->axis);
-
-    tagNum = CG_VRHandTag(model, 0);
-    CG_VRAnchorOnTag(model, tagNum);
-
-    return qtrue;
-}
-
-/*
-===============
 CG_VRShowOnlySurface
 
 Leaves one surface of the view model drawn and hides the rest.
@@ -2067,6 +1935,7 @@ void CG_ModelAnim(centity_t *cent, qboolean bDoShaderTime)
                     bVRHandTracked = qtrue;
 
                     CG_VRShowOnlySurface(&model, "triggerhand");
+                    CG_VRReload_Hands(&model, pszVROffHandSurf);
                 } else {
                     if (cg.snap->ps.stats[STAT_HEALTH] > 0 && !cg_animationviewmodel->integer) {
                         CG_OffsetFirstPersonView(&model, qfalse);
@@ -2113,7 +1982,7 @@ void CG_ModelAnim(centity_t *cent, qboolean bDoShaderTime)
             refEntity_t gun;
 
             if (s1->parent == cg.snap->ps.clientNum && s1->parent != ENTITYNUM_NONE && !bThirdPerson
-                && (gun = model, CG_VRReload_Gun(&gun))) {
+                && (gun = model, CG_VRReload_Gun(&gun, cent))) {
                 cgi.R_AddRefEntityToScene(&gun, s1->parent);
             } else {
                 cgi.R_AddRefEntityToScene(&model, s1->parent);
@@ -2123,24 +1992,10 @@ void CG_ModelAnim(centity_t *cent, qboolean bDoShaderTime)
         model.goreMode  = 0;
         model.goreBones = NULL;
 
-        //
-        // Added in OPM
-        //
-        //  The off hand, on its own controller. The same model again with
-        //  everything but that one hand hidden, anchored so the hand's own bone
-        //  lands on the controller rather than the model origin.
-        //
-        //  It is a second entity rather than a second pose because the skeleton
-        //  is shared: both copies are the same animation at the same frame, and
-        //  only the transform differs.
-        //
-        if (bVRHandTracked && pszVROffHandSurf) {
-            refEntity_t offHand = model;
-
-            if (CG_VRPlaceOffHandModel(&offHand)) {
-                CG_VRShowOnlySurface(&offHand, pszVROffHandSurf);
-                cgi.R_AddRefEntityToScene(&offHand, s1->parent);
-            }
+        // Brutally MoHAA: the hands that aren't the view model's own, each where it is or on what it holds
+        // (cg_vrreload.cpp; copies of the same model with one hand showing, each in a pose of its own)
+        if (bVRHandTracked) {
+            CG_VRReload_Draw(&model);
         }
     }
 

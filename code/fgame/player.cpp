@@ -7676,6 +7676,45 @@ void Player::UpdateStats(void)
 
     count = inventory.NumObjects();
 
+    if (g_gametype->integer == GT_SINGLE_PLAYER) {
+        // Brutally MoHAA: for the VR weapon wheel, what he carries by name, in the order of the number keys
+        // ("g" a gun, "i" an item), and whether the gun in his hand has a round in the chamber
+        static const int order[] = {WEAPON_CLASS_PISTOL, WEAPON_CLASS_RIFLE, WEAPON_CLASS_SMG, WEAPON_CLASS_MG,
+                                    WEAPON_CLASS_GRENADE, WEAPON_CLASS_HEAVY};
+        static cvar_t   *carried, *chambered;
+        str              list;
+        int              k;
+
+        if (!carried) {
+            carried   = gi.Cvar_Get("g_vrCarried", "", 0);
+            chambered = gi.Cvar_Get("g_vrChambered", "1", 0);
+        }
+        for (k = 0; k <= (int)ARRAY_LEN(order); k++) {
+            for (i = 1; i <= count; i++) {
+                Weapon *w = (Weapon *)G_GetEntity(inventory.ObjectAt(i));
+
+                if (!w || !w->IsSubclassOfWeapon() || !w->item_name.length()) {
+                    continue;
+                }
+                if (w->IsSubclassOfInventoryItem()) {
+                    if (k == (int)ARRAY_LEN(order)) {
+                        list += str("i") + w->item_name + "|";
+                    }
+                } else if (k < (int)ARRAY_LEN(order) && (w->GetWeaponClass() & order[k])
+                           && (order[k] != WEAPON_CLASS_GRENADE || w->HasAmmo(FIRE_PRIMARY))) {
+                    list += str("g") + w->item_name + "|";
+                }
+            }
+        }
+        if (strcmp(list.c_str(), carried->string)) {
+            gi.cvar_set("g_vrCarried", list.c_str());
+        }
+        k = activeweap && activeweap->IsSubclassOfWeapon() && activeweap->IsUnchambered() ? 0 : 1;
+        if (k != chambered->integer) {
+            gi.cvar_set("g_vrChambered", va("%d", k));
+        }
+    }
+
     int iItem = 0;
 
     for (i = 1; i <= count; i++) {

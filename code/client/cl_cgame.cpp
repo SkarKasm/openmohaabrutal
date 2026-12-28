@@ -566,18 +566,24 @@ The weapon wheel's state, so cgame can draw it. Nothing but a pass through -
 the wheel is tracked where the controller is read.
 ====================
 */
-static qboolean CL_VR_GetWheel( int *selection, const char **names, int maxNames, int *count ) {
+static qboolean CL_VR_GetWheel( int *selection, const char **names, int maxNames, int *count, int *page, int *pages ) {
 #if defined(USE_OPENXR)
-	return VR_GetWheel( selection, names, maxNames, count );
+	return VR_GetWheel( selection, names, maxNames, count, page, pages );
 #else
 	return qfalse;
 #endif
 }
 
 // Brutally MoHAA: reloading by hand (cgame cg_vrreload.cpp)
-static qboolean CL_VR_ReloadHands( int mode, qboolean *offGrip, qboolean *tap, vec3_t offBody ) {
+static void CL_VR_Haptic( int hand, float amplitude, int ms ) {
 #if defined(USE_OPENXR)
-	return VR_ReloadHands( mode, offGrip, tap, offBody );
+	VR_Haptic( hand, amplitude, ms );
+#endif
+}
+
+static qboolean CL_VR_ReloadHands( int mode, vrHands_t *hands ) {
+#if defined(USE_OPENXR)
+	return VR_ReloadHands( mode, hands );
 #else
 	return qfalse;
 #endif
@@ -948,6 +954,7 @@ void CL_InitCGameDLL( clientGameImport_t *cgi, clientGameExport_t **cge ) {
 	cgi->VR_GetHandPose              = CL_VR_GetHandPose;
 	cgi->VR_GetWheel                 = CL_VR_GetWheel;
 	cgi->VR_ReloadHands              = CL_VR_ReloadHands;
+	cgi->VR_Haptic                   = CL_VR_Haptic;
 
 	cgi->fsDebug					= fs_debug;
 	cgi->TIKI_GetSkeleton			= TIKI_GetSkeletonInternal;
