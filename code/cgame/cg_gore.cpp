@@ -310,7 +310,7 @@ struct Body {
 	std::vector<uint8_t> boneGone;      // the skeleton's triangles that went with a part shot off
 	// the way each round went through him (rest pose, metres): what of the skeleton is in it is cut
 	// out (BonesShown), and the corners that makes: boneV's from Model::boneV.size() up
-	struct Bore { V3 a, d; float len, r0, r1; unsigned seed; };
+	struct Bore { V3 a, d; float len, r0, r1; unsigned seed; float over = 0; };    // over: r0 to r1 in that far (0: in len)
 	std::vector<Bore> bores;
 	std::vector<Model::BoneVert> boneX;
 	const Model::BoneVert &BoneAt( const Model &m, int i ) const {
@@ -1325,7 +1325,7 @@ struct BoreCut {
 		}
 	}
 	float Along( V3 p ) const { return gore::dot( p - h.a, h.d ); }
-	float Wide( V3 p ) const { return h.r0 + ( h.r1 - h.r0 ) * std::max( 0.0f, std::min( 1.0f, Along( p ) / std::max( h.len, 0.01f ) ) ); }
+	float Wide( V3 p ) const { return h.r0 + ( h.r1 - h.r0 ) * std::max( 0.0f, std::min( 1.0f, Along( p ) / std::max( h.over > 0 ? h.over : h.len, 0.01f ) ) ); }
 	// how far outside side k p is (the last two: before its start, past its end)
 	float Out( int k, V3 p ) const {
 		return k < SIDES ? gore::dot( p - h.a, n[k] ) - r[k] * Wide( p ) : k == SIDES ? -Along( p ) - 0.02f : Along( p ) - h.len;
@@ -1925,6 +1925,7 @@ struct SkelPiece {
 	bool shell = false;             // the skull: only its surface is bone (the brains stay inside)
 	int organ = 0;                  // 1 up: an organ, not a bone (skelPieces has them last)
 	int room = 0;                   // an organ: 1 the guts, 2 what the ribs hold in (OrganRoom)
+	bool jaw = false;               // a dog's lower jaw: goes in with the skull, hangs on the jaw's bone
 	bool thin = false;              // there is little flesh where it goes (a dog's testicles)
 	std::vector<V3> c;              // an organ's vertices' colours
 	std::vector<V3> v;              // inches, the player's rest pose (the head's: its own)
@@ -2335,7 +2336,8 @@ int SkelDog( Model &m, const char *names, int numBones, std::vector<uint8_t> &co
 			}
 		}
 		if ( head ) {
-			chain = { a };
+			const int jaw = sp.jaw ? BoneByName( names, numBones, "helper jawbone" ) : -1;
+			chain = { jaw >= 0 ? jaw : a };
 		} else if ( chain.front() != a ) {
 			chain = { a, b };
 		}
@@ -2534,6 +2536,7 @@ static int ReadPieces( const char *text, int size, std::vector<SkelPiece> &skelP
 				cur.from = line.substr( 5, b1 - 5 );
 				cur.to = line.substr( b1 + 1, b2 - b1 - 1 );
 				cur.shell = line.compare( b2 + 1, std::string::npos, "shell" ) == 0;
+				cur.jaw = line.compare( b2 + 1, std::string::npos, "jaw" ) == 0;
 				cur.organ = 0;
 				if ( line.compare( b2 + 1, 5, "organ" ) == 0 ) {
 					const std::string nm = line.size() > b2 + 7 ? line.substr( b2 + 7 ) : std::string();
@@ -3890,6 +3893,34 @@ int Gore_OrgansOnPath( int body, const float *pose, const float from[3], const f
 			mask |= 1 << ( o - 1 );
 		}
 	}
+	// The testicles are small and hang between his legs: which bone's cells a point there is looked up in goes by the
+	// nearest, a thigh's as often as not, and there they aren't. Where they are drawn, then (Gore_XRay), and as wide
+	// round the path as the hole a round leaves there.
+	int balls = 0;
+	for ( size_t i = 0; i < organNames.size() && !balls; i++ ) {
+		balls = organNames[i] == "testicles" ? (int)i + 1 : 0;
+	}
+	if ( balls && balls <= 30 && !( mask & 1 << ( balls - 1 ) ) ) {
+		const V3 d = gore::norm( c - a );
+		for ( size_t t = 0; t + 2 < m->boneT.size(); t += 3 ) {
+			const Model::BoneVert &v = m->boneV[m->boneT[t]];
+			if ( v.organ != balls || ( t / 3 < b->boneGone.size() && b->boneGone[t / 3] ) ) {
+				continue;
+			}
+			V3 p { 0, 0, 0 };
+			for ( int k = 0; k < 2; k++ ) {
+				const float w = k ? 1.0f - v.w : v.w;
+				if ( w > 0 && v.bone[k] < m->numBones ) {
+					p = p + Point( Mul( PoseBone( pose, v.bone[k] ), m->restInv[v.bone[k]] ), v.p * ( 1.0f / METRES ) ) * w;
+				}
+			}
+			const float along = gore::dot( p - a, d );
+			if ( along >= 0 && along <= L && gore::len( p - ( a + d * along ) ) * METRES < 0.025f ) {
+				mask |= 1 << ( balls - 1 );
+				break;
+			}
+		}
+	}
 	return mask;
 }
 
@@ -3937,6 +3968,87 @@ const vrGoreDraw_t *Gore_XRay( int body, const float *pose, const float from[3],
 	hole.r0   = 0.020f;
 	hole.r1   = 0.038f;
 	hole.seed = (unsigned)body * 7919u + 3;
+	hole.over = 0.8f;       // (as wide where it went in however far it has got since)
+	// A skull breaks: where the round goes in its bones are driven in a little round the hole, where it comes out they
+	// are burst outward, more as the round leaves. In shards of two or three centimetres, each moved and tipped whole.
+	float skullIn = -1, skullOut = -1;
+	const auto OfSkull = [&]( const int *q ) {
+		return !m->boneV[q[0]].organ && m->boneV[q[0]].bone[0] == m->headBone;
+	};
+	for ( size_t t = 0; hole.len > 0 && t + 2 < m->boneT.size(); t += 3 ) {
+		const int *q = &m->boneT[t];
+		if ( !OfSkull( q ) || ( t / 3 < b->boneGone.size() && b->boneGone[t / 3] ) ) {
+			continue;
+		}
+		const V3 e1 = at[q[1]].p - at[q[0]].p, e2 = at[q[2]].p - at[q[0]].p, w = hole.a - at[q[0]].p, h = gore::cross( hole.d, e2 );
+		const float det = gore::dot( e1, h );
+		if ( fabsf( det ) < 1e-10f ) {
+			continue;
+		}
+		const float u = gore::dot( w, h ) / det;
+		const V3 g = gore::cross( w, e1 );
+		const float v = gore::dot( hole.d, g ) / det, along = gore::dot( e2, g ) / det;
+		if ( u < 0 || v < 0 || u + v > 1 || along < 0 ) {
+			continue;
+		}
+		skullIn  = skullIn < 0 ? along : std::min( skullIn, along );
+		skullOut = std::max( skullOut, along );
+	}
+	const bool through = skullOut > skullIn + 0.04f;
+	const auto Burst = [&]( float past, float over ) {      // how far on it is, 0 to 1, fast at first
+		const float k = std::max( 0.0f, std::min( 1.0f, past / over ) );
+		return 1.0f - ( 1.0f - k ) * ( 1.0f - k );
+	};
+	const float kIn = skullIn >= 0 ? Burst( hole.len - skullIn, 0.06f ) : 0.0f, kOut = through ? Burst( hole.len - skullOut, 0.25f ) : 0.0f;
+	const auto Shard = [&]( const int *q, Model::BoneVert c[3] ) {
+		// the shard it is of: the nearest of points strewn a shard's size apart (his rest pose: they stay his)
+		const V3 own = ( m->boneV[q[0]].p + m->boneV[q[1]].p + m->boneV[q[2]].p ) * ( 1.0f / 3 );
+		const float size = 0.026f;
+		unsigned rnd = 0;
+		V3 mid = own;
+		float best = 1e9f;
+		for ( int i = 0; i < 27; i++ ) {
+			const int g[3] = { (int)floorf( own.x / size ) + i % 3 - 1, (int)floorf( own.y / size ) + i / 3 % 3 - 1, (int)floorf( own.z / size ) + i / 9 - 1 };
+			unsigned h = ( (unsigned)g[0] * 73856093u ^ (unsigned)g[1] * 19349663u ^ (unsigned)g[2] * 83492791u ) * 2654435761u + hole.seed;
+			float o[3];
+			for ( int e = 0; e < 3; e++ ) {
+				h = h * 1664525u + 1013904223u;
+				o[e] = ( g[e] + ( h >> 8 ) / 16777216.0f ) * size;
+			}
+			const V3 at0 { o[0], o[1], o[2] };
+			if ( gore::len( at0 - own ) < best ) {
+				best = gore::len( at0 - own );
+				mid = at0;
+				rnd = h;
+			}
+		}
+		mid = Point( delta[m->boneV[q[0]].bone[0]], mid * ( 1.0f / METRES ) ) * METRES;
+		const float s = gore::dot( mid - hole.a, hole.d );
+		const V3 off = mid - ( hole.a + hole.d * s );
+		const float far = gore::len( off ), dIn = gore::len( mid - ( hole.a + hole.d * skullIn ) ), dOut = gore::len( mid - ( hole.a + hole.d * skullOut ) );
+		const bool out = through && dOut < dIn;
+		const float reach = out ? 0.085f : 0.050f, f = 1.0f - ( out ? dOut : dIn ) / reach, k = out ? kOut : kIn;
+		if ( f <= 0 || k <= 0 ) {
+			return false;
+		}
+		const auto Rnd = [&]() {
+			rnd = rnd * 1664525u + 1013904223u;
+			return ( rnd >> 8 ) / 16777216.0f;
+		};
+		const V3 away = far > 1e-4f ? off * ( 1.0f / far ) : V3 { 0, 0, 0 };
+		const float much = k * f * ( 0.6f + 0.8f * Rnd() );
+		const V3 move = out ? hole.d * ( 0.034f * much ) + away * ( 0.022f * much ) : hole.d * ( 0.008f * much );
+		const V3 axis = gore::norm( gore::cross( hole.d, away ) + V3 { Rnd() - 0.5f, Rnd() - 0.5f, Rnd() - 0.5f } * 0.8f );
+		const float tip = ( out ? -0.9f : 0.35f ) * much, cs = cosf( tip ), sn = sinf( tip );
+		const auto Turn = [&]( V3 p ) {
+			return p * cs + gore::cross( axis, p ) * sn + axis * ( gore::dot( axis, p ) * ( 1 - cs ) );
+		};
+		for ( int i = 0; i < 3; i++ ) {
+			c[i].p = mid + Turn( c[i].p - mid ) + move;
+			c[i].n = Turn( c[i].n );
+		}
+		return true;
+	};
 	BoreCut cut( hole );
 	xyz.clear();
 	nrm.clear();
@@ -3973,25 +4085,50 @@ const vrGoreDraw_t *Gore_XRay( int body, const float *pose, const float from[3],
 	};
 	std::vector<int> now( at.size(), -1 );
 	BoreCut::Poly left;
+	// a bit of a shard: its outside, and its inside half a centimetre in, raw
+	const auto Slab = [&]( const Model::BoneVert *c ) {
+		for ( int k = 0; k < 6; k++ ) {
+			Model::BoneVert v = c[k < 3 ? k : 5 - k];
+			if ( k >= 3 ) {
+				static const float raw[3] = { 0.46f, 0.17f, 0.13f };
+				v.p = v.p - v.n * 0.005f;
+				v.n = v.n * -1.0f;
+				memcpy( v.rgb, raw, sizeof( v.rgb ) );
+			}
+			idx.push_back( (int)( xyz.size() / 3 ) );
+			put( v );
+		}
+	};
 	for ( size_t t = 0; t + 2 < m->boneT.size(); t += 3 ) {
 		const int *q = &m->boneT[t];
 		if ( t / 3 < b->boneGone.size() && b->boneGone[t / 3] ) {
 			continue;
 		}
 		if ( hole.len > 0 ) {
-			const V3 mid = ( at[q[0]].p + at[q[1]].p + at[q[2]].p ) * ( 1.0f / 3 );
-			const float rad = std::max( gore::len( at[q[0]].p - mid ), std::max( gore::len( at[q[1]].p - mid ), gore::len( at[q[2]].p - mid ) ) );
+			Model::BoneVert c[3] = { at[q[0]], at[q[1]], at[q[2]] };
+			const bool moved = skullIn >= 0 && OfSkull( q ) && Shard( q, c );
+			const V3 mid = ( c[0].p + c[1].p + c[2].p ) * ( 1.0f / 3 );
+			const float rad = std::max( gore::len( c[0].p - mid ), std::max( gore::len( c[1].p - mid ), gore::len( c[2].p - mid ) ) );
 			const float s = cut.Along( mid );
 			if ( s > -rad - 0.03f && s < hole.len + rad && gore::len( mid - ( hole.a + hole.d * s ) ) < rad + 1.4f * hole.r1 ) {
-				const Model::BoneVert c[3] = { at[q[0]], at[q[1]], at[q[2]] };
 				left.clear();
 				if ( cut.Cut( c, left ) ) {
+					for ( size_t i = 0; moved && i + 2 < left.size(); i += 3 ) {
+						Slab( &left[i] );
+					}
+					if ( moved ) {
+						continue;
+					}
 					for ( const Model::BoneVert &v : left ) {
 						idx.push_back( (int)( xyz.size() / 3 ) );
 						put( v );
 					}
 					continue;
 				}
+			}
+			if ( moved ) {
+				Slab( c );
+				continue;
 			}
 		}
 		for ( int k = 0; k < 3; k++ ) {
@@ -4012,9 +4149,13 @@ const vrGoreDraw_t *Gore_XRay( int body, const float *pose, const float from[3],
 		// what it went into: its near faces, those within a centimetre of each other as one
 		std::vector<goreXHit_t> in;
 		for ( const BoreCut::Rim &r : cut.rims ) {
-			if ( r.facing < -0.1f ) {
+			// (the shards it has burst out aren't struck again)
+			if ( r.facing < -0.1f && !( through && r.t > skullOut + 0.005f && r.a.bone[0] == m->headBone && !r.a.organ ) ) {
 				in.push_back( { r.t, r.a.organ } );
 			}
+		}
+		if ( through && hole.len > skullOut ) {
+			in.push_back( { skullOut, 0 } );        // (where it burst them out: always one)
 		}
 		std::sort( in.begin(), in.end(), []( const goreXHit_t &x, const goreXHit_t &y ) { return x.t < y.t; } );
 		float last[2] = { -1, -1 };

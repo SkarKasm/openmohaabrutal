@@ -143,4 +143,27 @@ static int BP_Find(const float *from, const float *dir, const float j[BP_JOINTS]
 #undef BP_MIX
 }
 
+// A round into an arm, a hand or a leg that goes on into his skull or the spine in his neck: HITLOC_HEAD or HITLOC_NECK,
+// else -1. Through the middle of them only, not the flesh round it.
+static int BP_Behind(const float *from, const float *dir, const float j[BP_JOINTS][3], const float *up, const float *face)
+{
+    float a[3], b[3], miss, head, neck;
+    int   k;
+
+    for (k = 0; k < 3; k++) {
+        a[k] = j[BP_HEAD][k] + up[k] * 4.0f + face[k] * 0.8f;
+        b[k] = j[BP_HEAD][k] + up[k] * 6.4f + face[k] * 0.8f;
+    }
+    head = BP_Capsule(from, dir, a, b, 3.6f, &miss);
+    for (k = 0; k < 3; k++) {
+        a[k] = j[BP_NECK][k] + (j[BP_HEAD][k] - j[BP_NECK][k]) * 0.15f;
+        b[k] = j[BP_HEAD][k];
+    }
+    neck = BP_Capsule(from, dir, a, b, 1.8f, &miss);
+    if (head >= 1e8f && neck >= 1e8f) {
+        return -1;
+    }
+    return head <= neck ? 0 : 2;
+}
+
 #endif

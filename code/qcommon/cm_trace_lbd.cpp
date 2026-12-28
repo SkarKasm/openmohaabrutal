@@ -480,6 +480,13 @@ static int SV_BodyPart(gentity_t *touch, dtiki_t *tiki, const vec3_t vTransStart
     if (found < 0 || (found == 0 && iLocation == 1)) {
         return iLocation; // (the head: the helmet's part of it, as the balls had it)
     }
+    if (found >= 7) {
+        // (an arm in the way, or a leg: where it goes on to is what counts, if that kills)
+        i = BP_Behind(vTransStart, dir, j, head.axis[0], head.axis[1]);
+        if (i >= 0) {
+            return i;
+        }
+    }
     return found;
 }
 

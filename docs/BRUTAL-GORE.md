@@ -173,15 +173,18 @@ lean, use and prone on our keys, and prone has a line of its own in the menu. A 
   the clock stands still, the real rocket and its smoke are hidden, and the blast's messages wait (`CG_BrutalGore_BlastsHeld`) till it arrives.
 - Where a round hit (`sv_bodyParts`, `qcommon/cm_bodypart.h`): the enemy's parts as capsules of his real size, the first one the round comes to. The
   stock balls, tried in a fixed order, called over half the hits in the upper arm the chest and the top of the chest the neck or the head.
+  One into an arm or a leg that goes on into the skull or the spine in the neck counts as there (`BP_Behind`): he dies of it.
 - Arms and legs (`g_limbShots`, `G_HitReact_Limb`): the player's first round into each doesn't kill. A rifle's in the arm disarms him as a hand
   shot does (both arms: he gives up), in the leg it drops and lames him; through a scope it has the kill cam too (`BG_CALIBRE_LIVES`).
-- **Testicles and bladder** are organs too (`organs.obj`, with the ducts that join them): a round through the testicles drops him for good.
+- **Testicles and bladder** are organs too (`organs.obj`, with the ducts that join them): a round through the testicles drops him for good. They are
+  looked up where they are drawn (`Gore_OrgansOnPath`): between the legs, the nearest bone's cells as often as not aren't the pelvis's.
 - **Dogs** have a dog's skeleton and organs, testicles too (`Gore_SetDog`, `SkelDog`; `models/brutalgore/dog.obj`, made by
   `misc/brutalgore/dog/make_dog.py` from a CC0 model, fitted to the game's German shepherd as he stands idle). A model with a
-  `Bip01 Tail` is a dog; without the file it gets plain rods, never a man's bones.
+  `Bip01 Tail` is a dog; his lower jaw is a piece of its own (`jaw`) on `helper jawbone`, and opens with his mouth; without the file it gets plain rods, never a man's bones.
 - The clock stops before the rifle's fire animation has been seen, so its sound is played by the kill cam (`CG_EntitySoundCommands`),
   and what that animation does is left out when the clock goes on (`CG_XRay_Mutes`).
 - The player's model and rifle in the first shot: `PB_Stand`, cg_playerbody.cpp.
+- A skull breaks in it (`Gore_XRay`, `Shard`): driven in a little where the round goes in, burst outward in shards where it comes out.
 - The server marks the shot (`BG_CALIBRE_XRAY`, `BrutalGore_XRay` in weaputils.cpp); the caption names the organ on the bullet's path.
 - The bullet is the lead of the game's own Springfield round, read from the player's files when it is first needed and rounded off.
   None of it is in this repository; without the model a plain round takes its place. Its copper

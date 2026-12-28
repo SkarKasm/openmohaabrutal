@@ -231,9 +231,9 @@ def head_table(vs):
 
 A, H = 'Bip01 L ', 'Bip01 R '
 out = []                    # (from, to, kind, vertices, triangles)
-def put(name, a, b, f, both=True):
+def put(name, a, b, f, both=True, kind='fill'):
     v, t = piece(B[name]); w = [f(p) for p in v]
-    out.append((a, b, 'fill', w, t))
+    out.append((a, b, kind, w, t))
     if both:                # its mirror image, hung on the right leg as that stands
         m = [[p[0], -p[1], p[2]] for p in w]
         ra, rb = a.replace(A, H), b.replace(A, H); s, e = [J[a][0], -J[a][1], J[a][2]], [J[b][0], -J[b][1], J[b][2]]
@@ -246,7 +246,21 @@ put('tail', 'Bip01 Tail', 'Bip01 Tail2', to_tail, False)
 for s in 'lr':
     sg = 1 if s == 'l' else -1
     put('hip_' + s, 'Bip01 Pelvis', 'Bip01 Spine', lambda p: [-43 + (p[0] + 25) * .44, sg * (5.6 + (abs(p[1]) - 15) * .30 - max(0, p[2] - 24) * .07), 52.6 + (p[2] - 27) * .33], False)
-put('skull', 'Bip01 Head', 'eyes bone', head_table(piece(B['skull'])[0]), False)
+# (his lower jaw is one with the skull in the mesh: cut off through the gap between his teeth, and up behind the
+# last of them to its joint. It is placed with the skull, and hangs on his jaw's bone: cg_gore.cpp SkelDog)
+HEAD = head_table(piece(B['skull'])[0])
+MOUTH = [(11.4, 70.6), (13, 71.6), (15.8, 71.6), (17.7, 69.5), (19, 69.1), (21, 68.6), (23, 68.15), (25, 68.35), (28, 68.5)]
+def of_jaw(q):
+    x, y, z = HEAD(centre(q))
+    return x > 11.4 and z < curve(MOUTH, min(x, 28))
+B['jaw'] = [q for q in B['skull'] if of_jaw(q)]
+B['skull'] = [q for q in B['skull'] if not of_jaw(q)]
+put('skull', 'Bip01 Head', 'eyes bone', HEAD, False)
+CHIN = [(16, 66.6), (18, 65.7), (20, 65.3), (22, 65.3), (24, 65.8), (26, 66.6), (27, 67.2)]
+def jaw(p):                 # (lower in front: his lip is no higher, with his mouth open it stood out of it)
+    x, y, z = HEAD(p); b = curve(CHIN, max(16, min(27, x)))
+    return [x, y, b + (z - b) * (1 - .45 * max(0, min(1, (x - 16) / 5))) if z > b else z]
+put('jaw', 'Bip01 Head', 'eyes bone', jaw, False, 'jaw')
 put('blade_l', A + 'Clavicle', A + 'UpperArm', rod((30, 17, 22), (24, 12, 49), (-2.5, 7.3, 51.5), (-6.5, 4.6, 64.0), .42))
 put('upper_l', A + 'UpperArm', A + 'Forearm', rod((35, 21, 22), (34.5, 21, -21.5), (-2.6, 7.4, 53.2), J[A + 'Forearm'], .42))
 put('fore_l', A + 'Forearm', A + 'Hand', rod((34.5, 21, -21.5), (35, 21.5, -73), J[A + 'Forearm'], J[A + 'Hand'], .42))
