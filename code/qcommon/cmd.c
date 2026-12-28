@@ -305,8 +305,9 @@ void Cmd_Exec_f( void ) {
 		Com_Printf ("execing %s\n", filename);
 	
 #ifndef DEDICATED
-	if (!Q_stricmp(filename, "default.cfg")) {
-		// Brutally MoHAA: our keys over the game's own (this comes after the file, which is put before it)
+	if (!Q_stricmp(filename, "default.cfg") || !Q_stricmp(filename, "recombind.cfg")) {
+		// Brutally MoHAA: our keys over the game's own (this comes after the file, which is put before it),
+		// and over the other set in Warchest Restored's controls menu
 		Cbuf_InsertText ("brutal_keys default\n");
 	}
 #endif

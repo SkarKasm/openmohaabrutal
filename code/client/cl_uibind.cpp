@@ -313,6 +313,16 @@ void bindlistener::NewItem(Event *ev)
     bt->nameMaterial = mat;
 
     bind->binds.AddObject(bt);
+
+    if (!Q_stricmp(c, "+movedown")) {
+        // Brutally MoHAA: prone goes below crouch, whichever mod the menu is from
+        bt               = new bind_item_t;
+        bt->name         = "Prone";
+        bt->command      = "prone";
+        bt->nameMaterial = NULL;
+
+        bind->binds.AddObject(bt);
+    }
 }
 
 void bindlistener::Width(Event *ev)

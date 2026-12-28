@@ -1016,6 +1016,12 @@ static void Key_BrutalKeys_f(void)
         Key_SetBinding(Key_StringToKeynum("q"), "+leanleft");
     }
 
+    if (force && Key_IsBoundTo("q", "uselast") && Key_IsBoundTo("x", "")) {
+        // (Warchest Restored's recommended keys: holster is on H there)
+        Key_SetBinding(Key_StringToKeynum("x"), "uselast");
+        Key_SetBinding(Key_StringToKeynum("q"), "+leanleft");
+    }
+
     // prone on Z: lean left has left it for Q, or the player took it off Z himself in the controls menu
     // (3: that one was passed over before, and left without a prone key)
     if (Key_IsBoundTo("z", "") || (Key_IsBoundTo("z", "+leanleft") && Key_IsBoundTo("q", "+leanleft"))) {

@@ -147,3 +147,11 @@ files opened, the time spent waiting for them and the slowest.
 - **Keys.** F uses, Q and E lean, X holsters (`brutal_keys` in `cl_keys.cpp`): set after `default.cfg`, and once over an existing
   config, only where the keys still have the game's defaults. Z and C still lean.
 - **Arms while staggering:** a man shot on his feet no longer holds one arm stiff out to the side, wobbling, while the other is on his wound. His free arm comes in over his belly or hangs, and it's thrown out only to catch himself when he's really going over. `cg_ragdollArmCalm 0` brings back the old arms.
+
+### With Warchest Restored (1.2.0)
+
+Both can be installed together for Allied Assault and Spearhead: none of its files take the place of ours, the
+guns keep their names and models, and all its new pouches, caps and belts are known as gear, not flesh. Leave out
+`Restoration_AA_Pak2-Bash.pk3`: that button aims the sights here. Its two sets of keys in the controls menu keep
+lean, use and prone on our keys, and prone has a line of its own in the menu. A co-op pack that sorts after it
+(`zzzzzz_co-op_hzm_mod_mohaa.pk3`) hides nearly all of its Breakthrough part.

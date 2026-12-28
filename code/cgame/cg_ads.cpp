@@ -30,6 +30,7 @@ typedef struct {
     vec3_t      front;    // the front sight
     float       distance; // from the eye to the rear sight, game units
     float       roll;     // how far the mesh leans over, degrees
+    const char *mesh;     // only for this other model of the gun, from a weapon mod: part of the mesh's path
 } adsGun_t;
 
 static const adsGun_t adsGuns[] = {
@@ -55,6 +56,10 @@ static const adsGun_t adsGuns[] = {
     {"Vickers-Berthier", {5.0f, -2.4f, -13.5f}, {76.0f, -2.4f, -13.5f}, 12.0f, 0.0f},
     {"Walther P38", {0.6f, -1.1f, -6.25f}, {20.0f, -1.35f, -6.3f}, 16.0f, -2.5f},
     {"Webley Revolver", {8.4f, -1.48f, -8.6f}, {28.5f, -1.48f, -9.1f}, 16.0f, 0.0f},
+    // the Pacific Assault guns that go round as a mod for the game
+    {"BAR", {-3.2f, -1.07f, -8.1f}, {68.6f, -2.05f, -7.02f}, 9.0f, -4.0f, "weapons/bar_lmg/"},
+    {"Colt 45", {1.5f, -0.93f, -6.55f}, {20.95f, -1.23f, -6.39f}, 16.0f, -3.0f, "weapons/colt1911/"},
+    {"M1 Garand", {5.4f, -1.67f, -10.18f}, {68.7f, -0.87f, -10.66f}, 9.0f, 0.0f, "weapons/garand/"},
 };
 
 #define ADS_GUN_SCALE 0.52f // of every gun's tiki: cm to game units
@@ -128,6 +133,30 @@ CG_Ads_Update
 Once a frame, before the field of view is worked out
 ===============
 */
+// does he carry a gun of this mesh? (the guns hang on him as entities of their own)
+static qboolean Ads_HasMesh(const char *path)
+{
+    const entityState_t *es;
+    const char          *name;
+    dtiki_t             *tiki;
+    int                  i, j;
+
+    for (i = 0; i < cg.snap->numEntities; i++) {
+        es = &cg.snap->entities[i];
+        if (es->parent != cg.snap->ps.clientNum || es->modelindex <= 0 || es->modelindex >= MAX_MODELS) {
+            continue;
+        }
+        tiki = cgi.R_Model_GetHandle(cgs.model_draw[es->modelindex]);
+        for (j = 0; tiki && j < tiki->numMeshes; j++) {
+            name = cgi.Gore_GetSkelPath(tiki->mesh[j]);
+            if (name && Q_stristr(name, path)) {
+                return qtrue;
+            }
+        }
+    }
+    return qfalse;
+}
+
 void CG_Ads_Update(void)
 {
     const char *name = "";
@@ -155,7 +184,16 @@ void CG_Ads_Update(void)
         adsFrac = 0;
         adsRest = qfalse;
         for (i = 0; i < (int)ARRAY_LEN(adsGuns); i++) {
-            if (!Q_stricmp(name, adsGuns[i].name)) {
+            if (!adsGuns[i].mesh && !Q_stricmp(name, adsGuns[i].name)) {
+                adsGun = &adsGuns[i];
+                break;
+            }
+        }
+    }
+    if (adsGun && !adsGun->mesh && adsFrac <= 0) {
+        // (looked for while the gun is down: it can come a moment after its name)
+        for (i = 0; i < (int)ARRAY_LEN(adsGuns); i++) {
+            if (adsGuns[i].mesh && !Q_stricmp(name, adsGuns[i].name) && Ads_HasMesh(adsGuns[i].mesh)) {
                 adsGun = &adsGuns[i];
                 break;
             }
