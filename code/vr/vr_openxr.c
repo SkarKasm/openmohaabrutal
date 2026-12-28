@@ -2544,7 +2544,42 @@ void VR_UpdateInput(void)
 		vr.hudWasDown = down;
 	}
 
-	VR_UpdateHeldButton(vr.duckAction, &vr.duckWasDown, "+movedown\n", "-movedown\n");
+	// Crouch on the left thumbstick's click, held; pressed twice quickly, prone (lying down,
+	// the flatscreen's Z). The second press is not a crouch: a crouch held while prone gets
+	// him back up. Prone or not, one press gets him up to a crouch.
+	{
+		XrActionStateGetInfo getInfo;
+		XrActionStateBoolean state;
+		qboolean             down = qfalse;
+		static int           lastPress;
+		static qboolean      proned;
+
+		memset(&getInfo, 0, sizeof(getInfo));
+		getInfo.type   = XR_TYPE_ACTION_STATE_GET_INFO;
+		getInfo.action = vr.duckAction;
+		memset(&state, 0, sizeof(state));
+		state.type = XR_TYPE_ACTION_STATE_BOOLEAN;
+		if (XR_SUCCEEDED(xrGetActionStateBoolean(vr.session, &getInfo, &state)) && state.isActive && state.currentState) {
+			down = qtrue;
+		}
+		if (down != vr.duckWasDown) {
+			const int now = Sys_Milliseconds();
+			if (down) {
+				if (lastPress && now - lastPress < 350) {
+					Cbuf_AddText("prone\n");
+					proned    = qtrue;
+					lastPress = 0;
+				} else {
+					Cbuf_AddText("+movedown\n");
+					proned    = qfalse;
+					lastPress = now;
+				}
+			} else if (!proned) {
+				Cbuf_AddText("-movedown\n");
+			}
+			vr.duckWasDown = down;
+		}
+	}
 	VR_UpdateHeldButton(vr.useAction, &vr.useWasDown, "+use\n", "-use\n");
 
 	// Reload, on a tap of the weapon hand's grip. Held rather than tapped is

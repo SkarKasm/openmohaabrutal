@@ -335,6 +335,21 @@ void CG_PlayerBody_AddVR(centity_t *cent, const refEntity_t *worldModel, const v
     if (!pbNumBones || pbNumBones != cgi.Gore_GetPose(&body, pose, PB_MAX_BONES)) {
         return;
     }
+    if (cg.predicted_player_state.stats[STAT_BRUTAL] & STAT_BRUTAL_PRONE) {
+        // lying prone (the prone command, the crouch button pressed twice in VR): the soldiers'
+        // prone animations on his bones, crawling the way he moves, as on flatscreen
+        const float *v   = cg.predicted_player_state.velocity;
+        float        fwd = v[0] * body.axis[0][0] + v[1] * body.axis[0][1];
+        float        lft = v[0] * body.axis[1][0] + v[1] * body.axis[1][1];
+        const char  *a   = "rifle_prone_aim";
+        if (fabs(fwd) > 8 || fabs(lft) > 8) {
+            a = fabs(fwd) >= fabs(lft) ? (fwd > 0 ? "rifle_prone_walk_forward" : "rifle_prone_walk_back")
+                                       : (lft > 0 ? "rifle_prone_walk_left" : "rifle_prone_walk_right");
+        }
+        if (!CG_Ragdoll_BorrowPose(body.tiki, pose, pbNumBones, a, cg.time * 0.001f)) {
+            return;
+        }
+    }
     scale = body.tiki->load_scale * (body.scale > 0 ? body.scale : 1.0f);
     if (scale <= 0) {
         return;
