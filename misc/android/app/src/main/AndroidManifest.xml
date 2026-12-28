@@ -46,19 +46,44 @@
         android:hardwareAccelerated="true"
         android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
 
+        <!--
+            A flat panel first, to pick Allied Assault, Spearhead or
+            Breakthrough (com_target_game can only be set at start up). It
+            then starts the game in its own immersive activity, in its own
+            process and task, as Meta's hybrid app sample does.
+        -->
+        <activity
+            android:name=".GameLauncherActivity"
+            android:label="@string/app_name"
+            android:exported="true"
+            android:resizeableActivity="false"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+            <layout android:defaultWidth="1024dp" android:defaultHeight="640dp" />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="com.oculus.intent.category.2D" />
+            </intent-filter>
+        </activity>
+
         <activity
             android:name=".OpenMoHAAActivity"
             android:label="@string/app_name"
+            android:process=":vr_process"
+            android:taskAffinity="org.openmoh.openmohaa.game"
             android:alwaysRetainTaskState="true"
             android:launchMode="singleInstance"
+            android:excludeFromRecents="true"
             android:configChanges="layoutDirection|locale|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation"
             android:preferMinimalPostProcessing="true"
             android:exported="true">
 
+            <!-- MAIN + the VR categories mark it immersive, so the headset
+                 doesn't show it as one more flat panel. -->
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
                 <category android:name="com.oculus.intent.category.VR" />
+                <category android:name="org.khronos.openxr.intent.category.IMMERSIVE_HMD" />
             </intent-filter>
         </activity>
     </application>

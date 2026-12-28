@@ -1301,6 +1301,39 @@ extern "C" void CG_VRReload_Hands(refEntity_t *arms, const char *offHand)
 
 /*
 =================
+CG_VRReload_Wrist
+
+Where hand i (0 left, 1 right) has its wrist bone in the world this frame, for the body's
+arms to reach (cg_playerbody.cpp CG_PlayerBody_AddVR): the hand's own place when it is free,
+the view model's right hand when that one is on the gun. qfalse: no such hand this frame.
+=================
+*/
+extern "C" qboolean CG_VRReload_Wrist(const refEntity_t *arms, int i, vec3_t out)
+{
+    if (i < 0 || i > 1) {
+        return qfalse;
+    }
+    if (vrr.hand[i].active && vrr.hand[i].surf) {
+        VectorCopy(vrr.hand[i].at.o, out);
+        return qtrue;
+    }
+    if (i == 1 && arms && arms->tiki) {
+        int tag = cgi.Tag_NumForName(arms->tiki, "Bip01 R Hand");
+        if (tag >= 0) {
+            orientation_t t = cgi.TIKI_Orientation((refEntity_t *)arms, tag);
+            int           k;
+            VectorCopy(arms->origin, out);
+            for (k = 0; k < 3; k++) {
+                VectorMA(out, t.origin[k], arms->axis[k], out);
+            }
+            return qtrue;
+        }
+    }
+    return qfalse;
+}
+
+/*
+=================
 CG_VRReload_Draw
 
 The hands, each a copy of the arms with one hand showing, what they hold, and what fell

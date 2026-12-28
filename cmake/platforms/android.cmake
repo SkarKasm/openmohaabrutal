@@ -47,6 +47,11 @@ set(USE_INTERNAL_SDL OFF CACHE INTERNAL "")
 # No shell to attach a console to, and no desktop to install into.
 set(CMAKE_INSTALL_PREFIX ${CMAKE_BINARY_DIR}/install CACHE PATH "" FORCE)
 
+# ARM's plain char is unsigned, x86's is signed, and the game code (with its
+# scripts and network messages) has only ever been played with signed. Build it
+# the way it was tested, as the id Tech ARM ports do.
+add_compile_options(-fsigned-char)
+
 # Everything the engine prints ends up in logcat.
 list(APPEND COMMON_LIBRARIES log)
 

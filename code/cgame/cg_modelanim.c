@@ -1889,8 +1889,11 @@ void CG_ModelAnim(centity_t *cent, qboolean bDoShaderTime)
                 }
             }
 
-            if (!(s1->eFlags & EF_CLIMBWALL)) {
+            if (!(s1->eFlags & EF_CLIMBWALL) && !CG_VRHandsTracked()) {
                 // when the player is not climbing ladders show the entity
+                // (Brutally MoHAA: in a headset the hands and what they hold are in the world,
+                // drawn in their true depth, so the body's arms and the walls cover them as
+                // they should; drawn over everything they float in front of the arms)
                 model.renderfx |= RF_DEPTHHACK;
             }
 
@@ -1955,12 +1958,30 @@ void CG_ModelAnim(centity_t *cent, qboolean bDoShaderTime)
             model.renderfx |= RF_FIRST_PERSON;
 
             if (!(s1->renderfx & RF_DONTDRAW)) {
-                CG_PlayerBody_Add(
-                    cent, &worldModel,
-                    // (in VR his hands are where the controllers are: the body's own arms would be a second pair)
-                    !bVRHandTracked && ((cent->currentState.eFlags & EF_UNARMED) || cg_drawviewmodel->integer <= 1)
-                        ? qtrue : qfalse
-                );
+                if (bVRHandTracked) {
+                    //
+                    // Brutally MoHAA: in a headset the body's own arms lead up to the
+                    // tracked hands, which are drawn at its wrists: the wrist of each is
+                    // where the view model's hand bone lands once that hand is placed
+                    //
+                    vec3_t   vWrist[2];
+                    qboolean bWrist[2] = {qfalse, qfalse};
+                    int      iHand;
+
+                    (void)pszVROffHandSurf;
+                    for (iHand = 0; iHand < 2; iHand++) {
+                        bWrist[iHand] = CG_VRReload_Wrist(&model, iHand, vWrist[iHand]);
+                        if (!bWrist[iHand] && cgi.Cvar_Get("vr_bodyDebug", "0", 0)->integer) {
+                            cgi.Printf("VR body: no %s hand\n", iHand ? "right" : "left");
+                        }
+                    }
+                    CG_PlayerBody_AddVR(cent, &worldModel, (const vec3_t *)vWrist, bWrist);
+                } else {
+                    CG_PlayerBody_Add(
+                        cent, &worldModel,
+                        (cent->currentState.eFlags & EF_UNARMED) || cg_drawviewmodel->integer <= 1 ? qtrue : qfalse
+                    );
+                }
             }
         }
     }

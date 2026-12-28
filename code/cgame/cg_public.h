@@ -487,6 +487,13 @@ functions exported to the main executable
         qboolean (*VR_ReloadHands)(int mode, vrHands_t *hands);
         void (*VR_Haptic)(int hand, float amplitude, int ms);
 
+        /*
+         * Where the head is in the play space, from the tracking origin, in the
+         * same frame and units as VR_GetHandPose (so head = vieworg + bodyAxis *
+         * offset). For the player's own body, which stands under the head.
+         */
+        qboolean (*VR_GetHeadOffset)(vec3_t trackingOffset, float *baseYaw);
+
         cvar_t       *fsDebug;
         hdelement_t  *HudDrawElements;
         clientAnim_t *anim;

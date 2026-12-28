@@ -924,6 +924,7 @@ extern "C" {
     void     CG_VRReload_Frame(void);
     qboolean CG_VRReload_Gun(refEntity_t *gun, centity_t *cent);
     void     CG_VRReload_Hands(refEntity_t *arms, const char *offHand); // where his hands go
+    qboolean CG_VRReload_Wrist(const refEntity_t *arms, int i, vec3_t out); // a hand's wrist, for the body's arms
     void     CG_VRReload_Draw(const refEntity_t *arms);                 // and draws them, with what they hold
     qboolean CG_VRReload_Mutes(int entnum, const dtiki_t *tiki);
     const char *CG_GetVMAnimPrefix(void);
@@ -932,6 +933,7 @@ extern "C" {
     // cg_playerbody.cpp: the player's own body, seen when he looks down
     void CG_PlayerBody_Init(void);
     void CG_PlayerBody_Add(centity_t *cent, const refEntity_t *worldModel, qboolean armsShown);
+    void CG_PlayerBody_AddVR(centity_t *cent, const refEntity_t *worldModel, const vec3_t wrist[2], const qboolean valid[2]);
 
     //
     // cg_brutalblood.cpp
