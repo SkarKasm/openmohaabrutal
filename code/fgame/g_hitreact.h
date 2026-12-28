@@ -76,6 +76,7 @@ bool     G_HitReact_Mute(Actor *self); // shot through the neck: no voice (Actor
 // the player's first round into an arm or a leg of an enemy's doesn't kill him (g_limbShots): the damage it does
 float    G_HitReact_Limb(Sentient *self, Entity *attacker, int location, int mod, float damage);
 bool     G_HitReact_JustMaimed(Entity *ent); // this moment, by a rifle's round
+bool     G_HitReact_LastOfFight(Entity *dead); // the player's third kill or more in a row, and nobody is left to fight him
 void     G_HitReact_Died(Sentient *self, Entity *attacker); // killed
 void     G_HitReact_Hand(Sentient *self, Entity *attacker, int location, int mod); // a hand shot through (g_handDisarm)
 

@@ -2554,6 +2554,7 @@ float BulletAttack(
                             gi.MSG_WriteByte(
                                 BrutalGore_Calibre(weap, meansofdeath, damage) | (BrutalGore_Spared(ent) ? BG_CALIBRE_SPARED : 0)
                                 | (bScoped ? BG_CALIBRE_XRAY : 0) | (bScoped && !bKilledScoped ? BG_CALIBRE_LIVES : 0)
+                                | (bKilledScoped && G_HitReact_LastOfFight(ent) ? BG_CALIBRE_LAST : 0)
                             );
                             gi.MSG_EndCGM();
                         }

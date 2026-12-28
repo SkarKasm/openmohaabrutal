@@ -2371,7 +2371,7 @@ void CG_BrutalGore_ParseHit(void)
             return;
         }
     }
-    calibre &= ~BG_CALIBRE_LIVES;
+    calibre &= ~(BG_CALIBRE_LIVES | BG_CALIBRE_LAST);
     if (calibre & BG_CALIBRE_SPARED) {
         BG_Hold(entityNum, point, dir, damage, location, calibre & ~BG_CALIBRE_SPARED);
     } else {

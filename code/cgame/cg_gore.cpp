@@ -3994,7 +3994,32 @@ const vrGoreDraw_t *Gore_XRay( int body, const float *pose, const float from[3],
 		skullIn  = skullIn < 0 ? along : std::min( skullIn, along );
 		skullOut = std::max( skullOut, along );
 	}
-	const bool through = skullOut > skullIn + 0.04f;
+	const bool through = skullOut > skullIn + 0.06f;
+	// winged: it only clips the skull, or passes close over it. From where to where along its way, and the skull's middle
+	float clipIn = 1e9f, clipOut = -1;
+	V3 skullMid { 0, 0, 0 };
+	if ( hole.len > 0 && !through && m->headBone >= 0 && m->headBone < m->numBones ) {
+		// (close over his crown will do; his jaw has to be hit: a round through the neck passes near it)
+		const Xf head = PoseBone( pose, m->headBone );
+		const V3 joint = ToV3( head.t ) * METRES, crown = Dir( head, V3 { 1, 0, 0 } );
+		int num = 0;
+		for ( size_t t = 0; t + 2 < m->boneT.size(); t += 3 ) {
+			const int *q = &m->boneT[t];
+			if ( !OfSkull( q ) || ( t / 3 < b->boneGone.size() && b->boneGone[t / 3] ) ) {
+				continue;
+			}
+			const V3 p = ( at[q[0]].p + at[q[1]].p + at[q[2]].p ) * ( 1.0f / 3 );
+			const float s = gore::dot( p - hole.a, hole.d );
+			skullMid = skullMid + p;
+			num++;
+			if ( s > 0 && gore::len( p - ( hole.a + hole.d * s ) ) < ( gore::dot( p - joint, crown ) > 0.06f ? 0.040f : 0.018f ) ) {
+				clipIn  = std::min( clipIn, s );
+				clipOut = std::max( clipOut, s );
+			}
+		}
+		skullMid = skullMid * ( 1.0f / std::max( num, 1 ) );
+	}
+	const bool clipped = clipOut >= 0;
 	const auto Burst = [&]( float past, float over ) {      // how far on it is, 0 to 1, fast at first
 		const float k = std::max( 0.0f, std::min( 1.0f, past / over ) );
 		return 1.0f - ( 1.0f - k ) * ( 1.0f - k );
@@ -4025,6 +4050,30 @@ const vrGoreDraw_t *Gore_XRay( int body, const float *pose, const float from[3],
 		mid = Point( delta[m->boneV[q[0]].bone[0]], mid * ( 1.0f / METRES ) ) * METRES;
 		const float s = gore::dot( mid - hole.a, hole.d );
 		const V3 off = mid - ( hole.a + hole.d * s );
+		if ( clipped ) {
+			// a furrow along its way: the bone under it torn up and carried off with it, that beside it stove in
+			const float d = gore::len( mid - ( hole.a + hole.d * std::max( clipIn, std::min( clipOut, s ) ) ) );
+			const float f = 1.0f - d / 0.075f, k = Burst( hole.len - std::max( s, clipIn ), 0.20f );
+			if ( f <= 0 || k <= 0 ) {
+				return false;
+			}
+			const auto Rnd = [&]() {
+				rnd = rnd * 1664525u + 1013904223u;
+				return ( rnd >> 8 ) / 16777216.0f;
+			};
+			const V3 o = mid - skullMid, up = gore::norm( o - hole.d * gore::dot( o, hole.d ) );
+			const bool torn = d < 0.045f;
+			const float much = k * ( 0.7f + 0.6f * Rnd() ) * ( torn ? 0.4f + f : f );
+			const V3 move = torn ? hole.d * ( 0.034f * much ) + up * ( 0.026f * much ) : gore::norm( o ) * ( -0.011f * much );
+			const V3 axis = gore::norm( gore::cross( hole.d, up ) + V3 { Rnd() - 0.5f, Rnd() - 0.5f, Rnd() - 0.5f } * 0.9f );
+			const float tip = ( torn ? -0.9f : 0.4f ) * much, cs = cosf( tip ), sn = sinf( tip );
+			for ( int i = 0; i < 3; i++ ) {
+				const V3 p = c[i].p - mid, n = c[i].n;
+				c[i].p = mid + p * cs + gore::cross( axis, p ) * sn + axis * ( gore::dot( axis, p ) * ( 1 - cs ) ) + move;
+				c[i].n = n * cs + gore::cross( axis, n ) * sn + axis * ( gore::dot( axis, n ) * ( 1 - cs ) );
+			}
+			return true;
+		}
 		const float far = gore::len( off ), dIn = gore::len( mid - ( hole.a + hole.d * skullIn ) ), dOut = gore::len( mid - ( hole.a + hole.d * skullOut ) );
 		const bool out = through && dOut < dIn;
 		const float reach = out ? 0.085f : 0.050f, f = 1.0f - ( out ? dOut : dIn ) / reach, k = out ? kOut : kIn;
@@ -4106,7 +4155,7 @@ const vrGoreDraw_t *Gore_XRay( int body, const float *pose, const float from[3],
 		}
 		if ( hole.len > 0 ) {
 			Model::BoneVert c[3] = { at[q[0]], at[q[1]], at[q[2]] };
-			const bool moved = skullIn >= 0 && OfSkull( q ) && Shard( q, c );
+			const bool moved = ( skullIn >= 0 || clipped ) && OfSkull( q ) && Shard( q, c );
 			const V3 mid = ( c[0].p + c[1].p + c[2].p ) * ( 1.0f / 3 );
 			const float rad = std::max( gore::len( c[0].p - mid ), std::max( gore::len( c[1].p - mid ), gore::len( c[2].p - mid ) ) );
 			const float s = cut.Along( mid );
@@ -4152,6 +4201,12 @@ const vrGoreDraw_t *Gore_XRay( int body, const float *pose, const float from[3],
 			// (the shards it has burst out aren't struck again)
 			if ( r.facing < -0.1f && !( through && r.t > skullOut + 0.005f && r.a.bone[0] == m->headBone && !r.a.organ ) ) {
 				in.push_back( { r.t, r.a.organ } );
+			}
+		}
+		if ( clipped ) {        // (one crack as it clips him; the shards it tears up aren't struck again)
+			in.erase( std::remove_if( in.begin(), in.end(), [&]( const goreXHit_t &x ) { return !x.organ && x.t > clipIn - 0.03f && x.t < clipOut + 0.09f; } ), in.end() );
+			if ( hole.len > clipIn ) {
+				in.push_back( { clipIn, 0 } );
 			}
 		}
 		if ( through && hole.len > skullOut ) {

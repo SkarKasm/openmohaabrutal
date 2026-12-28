@@ -133,25 +133,6 @@ def xray_fly(secs=2.6, seed=31):
     return wav(out)
 
 
-def xray_hit(secs=1.3, seed=37):
-    # into bone, slowed down: a deep thud and a run of cracks
-    rnd = random.Random(seed)
-    n = int(secs * RATE)
-    out = [0.0] * n
-    ph = 0.0
-    for i in range(n):
-        t = i / RATE
-        ph += 2 * math.pi * (38 + 60 * math.exp(-t * 14)) / RATE
-        out[i] = 0.9 * math.sin(ph) * math.exp(-t * 5)
-    for _ in range(26):
-        at = int(RATE * 0.55 * rnd.random() ** 2.2)
-        f, d, g = rnd.uniform(700, 3400), rnd.uniform(60, 220), rnd.uniform(0.12, 0.6)
-        for i in range(at, min(n, at + RATE // 12)):
-            t = (i - at) / RATE
-            out[i] += g * math.exp(-t * d) * (0.6 * math.sin(2 * math.pi * f * t) + 0.7 * rnd.uniform(-1, 1))
-    return wav(out)
-
-
 def xray_out(secs=1.5, seed=41):
     # out of the back of him: a wet slap, and it is gone
     rnd = random.Random(seed)
@@ -248,13 +229,12 @@ def main():
         z.writestr('textures/brutalgore/bullettrail.tga', bullet_trail())
         z.writestr('textures/brutalgore/muzzleflash.tga', muzzle_flash())
         z.writestr('sound/brutalgore/xray_fly.wav', xray_fly())
-        z.writestr('sound/brutalgore/xray_hit.wav', xray_hit())
         z.writestr('sound/brutalgore/xray_out.wav', xray_out())
         # the prone animations' skeleton (names the stock files only)
         with open(os.path.join(HERE, 'models', 'prone_donor.tik'), 'rb') as f:
             z.writestr('models/brutalgore/prone_donor.tik', f.read())
-        # the neck wound's gurgles (CC0, sounds/SOURCES.txt)
-        for name in sorted(os.listdir(os.path.join(HERE, 'sounds'))):
+        # the neck wound's gurgles and the kill cam's bone breaks (CC0, sounds/SOURCES.txt)
+        for name in sorted(n for n in os.listdir(os.path.join(HERE, 'sounds')) if n.endswith(('.wav', '.txt'))):
             with open(os.path.join(HERE, 'sounds', name), 'rb') as f:
                 z.writestr('sound/brutalgore/' + name, f.read())
         for name in ('organs.obj', 'SOURCES.txt'):      # what is inside the bodies (organs/make_organs.py)

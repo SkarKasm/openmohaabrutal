@@ -309,9 +309,42 @@ float G_HitReact_ProneSpeed(void)
 
 // killed after he gave up, by the player (any way he did it), past the grace time
 // (cg_warCrimeGrace): the client counts a war crime
+// the player's kills with no more than 20 seconds from one to the next
+static struct {
+    int kills, lastAt;
+} hrFight;
+
+bool G_HitReact_LastOfFight(Entity *dead)
+{
+    Player *player = (Player *)G_GetEntity(0);
+    int     i, num = SentientList.NumObjects();
+
+    if (!player || hrFight.kills < 3) {
+        return false;
+    }
+    for (i = 1; i <= num; i++) {
+        Sentient *o = SentientList.ObjectAt(i);
+        if (o && o != dead && o->IsSubclassOfActor() && o->m_Team != player->m_Team && !o->IsDead() && o->health > 0
+            && o->m_Enemy && (o->origin - player->origin).length() < 4000) {
+            return false;
+        }
+    }
+    hrFight.kills = 0; // (the next one takes a fight of its own)
+    return true;
+}
+
 void G_HitReact_Died(Sentient *self, Entity *attacker)
 {
     hrState_t *s;
+
+    if (attacker && attacker->IsSubclassOfPlayer() && self->IsSubclassOfActor() && self->m_Team != ((Sentient *)attacker)->m_Team) {
+        int now = HR_Now();
+        if (now < hrFight.lastAt || now - hrFight.lastAt > 20000) {
+            hrFight.kills = 0;
+        }
+        hrFight.kills++;
+        hrFight.lastAt = now;
+    }
 
     if (!self->IsSubclassOfActor() || !(s = HR_Slot((Actor *)self)) || !s->surrendered || s->crimeSent) {
         return;

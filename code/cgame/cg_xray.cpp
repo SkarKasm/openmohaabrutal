@@ -33,6 +33,8 @@ Springfield (models/ammo/springfieldclip), read when it is first needed: nothing
 enum { XR_OFF, XR_MUZZLE, XR_FLY1, XR_FLY2, XR_NEAR, XR_BODY, XR_LINGER, XR_AFTER };
 
 #define XR_BEFORE   18.0f   // the bullet is this far short of where it hit him when he's first seen through
+#define XR_FAR      75.0f   // metres: a long shot
+#define XR_BREAKS   10      // sound/brutalgore/bone_break1.wav and on
 #define XR_BEHIND   27.0f   // and this far past it when it's out of him
 #define XR_SLOW     0.12f   // how slow the clock goes at the end
 #define XR_FIRES    0.12f   // into XR_MUZZLE: the shot
@@ -103,6 +105,7 @@ static struct {
     vec3_t   smokeAt;
     float    bored;     // how far past the start of the X-ray the bullet had got last frame
     int      flash;
+    qboolean shown;     // one worth a kill cam (cg_xrayBest): known when all he hit have been told of
 } xr;
 
 static xrChip_t xrChips[XR_CHIPS];
@@ -115,7 +118,7 @@ static struct {
     int entity, until, lastFire;
 } xrMute;
 
-static cvar_t *cg_xrayKill, *cg_xrayChance, *cg_xrayMinDist, *cg_xraySpeed, *cg_blastCam;
+static cvar_t *cg_xrayKill, *cg_xrayChance, *cg_xrayMinDist, *cg_xraySpeed, *cg_blastCam, *cg_xrayBest, *cg_xrayRest;
 
 static qboolean XB_Active(void);
 static void     XB_Stop(void);
@@ -306,6 +309,8 @@ void CG_XRay_Init(void)
 {
     cg_xrayKill    = cgi.Cvar_Get("cg_xrayKill", "1", CVAR_ARCHIVE);       // 0: no kill cam
     cg_xrayChance  = cgi.Cvar_Get("cg_xrayChance", "1", CVAR_ARCHIVE);     // how many of the kills have one (0 to 1)
+    cg_xrayBest    = cgi.Cvar_Get("cg_xrayBest", "1", CVAR_ARCHIVE);       // 1: the good kills (XR_Good), and some of the rest; 0: all alike
+    cg_xrayRest    = cgi.Cvar_Get("cg_xrayRest", "0.25", CVAR_ARCHIVE);    // how many of the rest (0 to 1)
     cg_xrayMinDist = cgi.Cvar_Get("cg_xrayMinDist", "250", CVAR_ARCHIVE);  // none nearer than this
     cg_xraySpeed   = cgi.Cvar_Get("cg_xraySpeed", "1", CVAR_ARCHIVE);      // 2: it goes twice as fast
     cg_blastCam    = cgi.Cvar_Get("cg_blastCam", "1", CVAR_ARCHIVE);       // kills by drums and rockets: 0 none, 2 grenades too
@@ -512,7 +517,7 @@ static void XR_AddMan(int entityNum, const vec3_t point, const vec3_t dir, int d
     m->damage    = damage;
     m->location  = location;
     m->lives     = calibre & BG_CALIBRE_LIVES ? qtrue : qfalse;
-    m->calibre   = calibre & ~BG_CALIBRE_LIVES;
+    m->calibre   = calibre & ~(BG_CALIBRE_LIVES | BG_CALIBRE_LAST);
     for (i = 0; i < xr.numMen; i++) {
         killed += !xr.men[i].lives;
     }
@@ -524,6 +529,11 @@ static void XR_AddMan(int entityNum, const vec3_t point, const vec3_t dir, int d
     }
     CG_BrutalGore_XRayCaption(entityNum, point, xr.dir, location, m->lives, what, sizeof(what));
     VectorSubtract(point, xr.start, d);
+    // a good kill: in the head or the testicles, the second of one bullet's, from far off, or the last of a fight
+    if (!m->lives && (killed || (calibre & BG_CALIBRE_LAST) || strstr(what, "HEADSHOT") || strstr(what, "TESTICLE")
+        || (VectorLength(d) + 30) * 0.0254f * 0.75f >= XR_FAR)) {
+        xr.shown = qtrue;
+    }
     Com_sprintf(m->caption, sizeof(m->caption), "%s%s   %d m", m->lives ? "" : kills[killed], what,
         (int)((VectorLength(d) + 30) * 0.0254f * 0.75f + 0.5f));
     xr.numMen++;
@@ -622,6 +632,7 @@ qboolean CG_XRay_Begin(int entityNum, const vec3_t point, const vec3_t dir, int 
     VectorCopy(xr.start, xr.bullet);
 
     XR_Axes();
+    xr.shown = !cg_xrayBest->integer || random() < cg_xrayRest->value ? qtrue : qfalse;
     XR_AddMan(entityNum, point, dir, damage, location, calibre);
     XR_Take(0);
     xr.heldButtons = XR_Buttons();
@@ -824,8 +835,11 @@ void CG_XRay_Struck(float along, qboolean bone)
     }
     XR_Puff(at, 120, 9, 7, 0.4f, 0.8f, 5, 0.9f);
     if (bone && !xr.flash) {
+        // (one break, not the last one again)
+        static int last;
+        last     = (last + 1 + rand() % (XR_BREAKS - 1)) % XR_BREAKS;
         xr.flash = 1;
-        XR_Sound("sound/brutalgore/xray_hit.wav", 1.0f, 0.95f + 0.1f * random());
+        XR_Sound(va("sound/brutalgore/bone_break%d.wav", last + 1), 1.0f, 1.0f);
     }
 }
 
@@ -1340,6 +1354,12 @@ void CG_XRay_Frame(void)
         return;
     }
     if (xr.phase == XR_OFF) {
+        return;
+    }
+    if (!xr.rocket && !xr.shown && xr.total <= 0) {
+        // all this bullet hit is known now, and it isn't worth one: as any other shot, nothing has been shown yet
+        XR_Wound(xr.numMen);
+        xr.phase = XR_OFF;
         return;
     }
     now       = cgi.Milliseconds();
