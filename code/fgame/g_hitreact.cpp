@@ -575,6 +575,11 @@ float G_HitReact_ByOrgans(Sentient *self, Entity *attacker, int location, int mo
     return self->health > 7 && damage > 1 ? 1 : 0.01f;
 }
 
+// how long a round's damage is held for the client's word of what it went through: a man far off, or one
+// of many new men at once, has his body made first (cg_brutalgore.cpp BG_ShotLater, up to 2 s), and his organs
+// decide then. (At half a second, those rounds came off his health as plain damage, or were lost)
+#define HR_WORD_WAIT 2500
+
 static void HR_Held(Actor *self, hrState_t *s)
 {
     Entity *by     = G_GetEntity(s->pendBy);
@@ -878,7 +883,7 @@ static void HR_OrganShot(int num, int kinds)
         }
         return;
     }
-    if (!HR_HeadTarget(self) || !hrShots[num].time || now < hrShots[num].time || now - hrShots[num].time > 1500) {
+    if (!HR_HeadTarget(self) || !hrShots[num].time || now < hrShots[num].time || now - hrShots[num].time > HR_WORD_WAIT + 500) {
         if (g_hitreact_debug->integer) {
             gi.Printf("hitreact: %d organ hit %x not taken (target %d, shot %d ms ago)\n", num, kinds, HR_HeadTarget(self) ? 1 : 0, hrShots[num].time ? now - hrShots[num].time : -1);
         }
@@ -891,13 +896,6 @@ static void HR_OrganShot(int num, int kinds)
     s->organs |= kinds;
     s->dieBy  = hrShots[num].by;
     s->dieMod = hrShots[num].mod;
-    if (s->pending > 0 && !kinds) {
-        // flesh alone: no organ to decide it, so the round does what it always did to his health (far off,
-        // a round in the flesh did nothing but bleed him, and he seemed not to be hit at all)
-        s->bled += hrShots[num].blood;
-        HR_Held(self, s);
-        return;
-    }
     if (s->pending > 0) {
         // (carved: from here on it is what it hit that counts, and the blood he loses by it)
         s->pending = 0;
@@ -1494,7 +1492,7 @@ void G_HitReact_Think(Actor *self)
         self->edict->s.eFlags &= ~(EF_HR_STUNNED | EF_HR_DOWNED);
         return;
     }
-    if (s->pending > 0 && (now < s->pendAt || now - s->pendAt > 500)) {
+    if (s->pending > 0 && (now < s->pendAt || now - s->pendAt > HR_WORD_WAIT)) {
         HR_Held(self, s);
         if (self->IsDead()) {
             return;
