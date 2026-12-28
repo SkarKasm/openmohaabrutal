@@ -2161,8 +2161,13 @@ static bool BrutalGore_Spared(Entity *ent)
 // Brutal gore: the player's round from a rifle with a scope killed an enemy (cg_xray.cpp)
 static bool BrutalGore_XRay(Entity *owner, const Weapon *weap, Entity *ent, float before, int mod)
 {
-    return owner && weap && owner->IsSubclassOfPlayer() && ent->IsSubclassOfActor() && before > 0 && ent->health <= 0
-        && mod != MOD_SHOTGUN && ((Weapon *)weap)->GetZoom() && ((Sentient *)ent)->m_Team != TEAM_AMERICAN;
+    if (!owner || !weap || !owner->IsSubclassOfPlayer() || !ent->IsSubclassOfActor() || before <= 0 || ent->health > 0
+        || mod == MOD_SHOTGUN || !((Weapon *)weap)->GetZoom() || ((Sentient *)ent)->m_Team == TEAM_AMERICAN) {
+        return false;
+    }
+    // the camera is beside him, the player far off: he is sent wherever he falls, in the player's sight or not
+    ent->edict->r.svFlags |= SVF_BROADCAST;
+    return true;
 }
 
 // Brutal gore: a blast, or someone it hurt (cg_brutalgore.cpp CG_BrutalGore_ParseBlast)

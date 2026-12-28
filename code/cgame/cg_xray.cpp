@@ -315,10 +315,17 @@ qboolean CG_XRay_Holds(void)
     return xr.phase != XR_OFF && xr.phase != XR_AFTER ? qtrue : qfalse;
 }
 
-// the shot from in front of his rifle: his own model is drawn, all of it (cg_playerbody.cpp)
+// the player is seen from outside: his own model is drawn, all of it (cg_playerbody.cpp). In every
+// shot: the last ones look back to where he stands.
 qboolean CG_XRay_ShowsPlayer(void)
 {
-    return xr.phase == XR_MUZZLE ? qtrue : qfalse;
+    return CG_XRay_Active();
+}
+
+// the man it is about: drawn as finely as can be, however many others are near
+qboolean CG_XRay_IsTarget(int entityNum)
+{
+    return xr.phase != XR_OFF && entityNum == xr.entityNum ? qtrue : qfalse;
 }
 
 // an entity's animation is about to do something: is it the shot that was shown here?

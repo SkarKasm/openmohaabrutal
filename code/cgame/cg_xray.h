@@ -10,6 +10,7 @@ void     CG_XRay_Stop(void);
 qboolean CG_XRay_Active(void);
 qboolean CG_XRay_Holds(void);
 qboolean CG_XRay_ShowsPlayer(void);
+qboolean CG_XRay_IsTarget(int entityNum);
 qboolean CG_XRay_Mutes(int entityNum, dtiki_t *tiki, int anim, qboolean entry);
 qboolean CG_XRay_Begin(int entityNum, const vec3_t point, const vec3_t dir, int damage, int location, int calibre);
 void     CG_XRay_Frame(void);

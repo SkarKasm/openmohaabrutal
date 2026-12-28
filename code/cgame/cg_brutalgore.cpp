@@ -2803,7 +2803,9 @@ void CG_BrutalGore_Body(centity_t *cent, refEntity_t *model, int parent)
         bgTimer_t t(SLOW_POSE);
         e->viewDist = BG_ViewDist(model->lightingOrigin);
         e->detail   = BG_Detail(e->detail, e->viewDist, BG_Rank(e, e->viewDist));
-        if (CG_FrustumCullSphere(model->lightingOrigin, 130)) {
+        if (CG_XRay_IsTarget(e->entityNum)) {
+            e->detail = 0;
+        } else if (CG_FrustumCullSphere(model->lightingOrigin, 130)) {
             e->detail = GORE_DETAILS - 1; // (behind him, or off to the side: the least there is)
         }
         Gore_SetDetail(e->body, e->detail);
@@ -2926,7 +2928,7 @@ void CG_BrutalGore_Player(centity_t *cent, refEntity_t *body, float *drawn, cons
         bgTimer_t t(SLOW_POSE);
         e->viewDist = 0;
         // (looking ahead, none of him is in sight)
-        e->detail = cg.refdefViewAngles[PITCH] > 8 ? 0 : GORE_DETAILS - 1;
+        e->detail = cg.refdefViewAngles[PITCH] > 8 || CG_XRay_ShowsPlayer() ? 0 : GORE_DETAILS - 1;
         Gore_SetDetail(e->body, e->detail);
         d = Gore_Draw(e->body, e->pose, bgWhite, bgNone, bgUp);
     }
