@@ -1744,6 +1744,11 @@ void Weapon::Shoot(Event *ev)
                                 vSpread *= 1.0f + fSpreadFactor * (m_fZoomSpreadMult - 1.0f);
                             }
                         }
+
+                        if (player->IsSubclassOfPlayer() && player->IsAimSteady() && player->GetActiveWeapon(WEAPON_MAIN) == this) {
+                            // Brutally MoHAA: down the sights he shoots straighter, a shotgun's pellets only a little
+                            vSpread *= bulletcount[mode] > 1.0f ? 0.8f : 0.35f;
+                        }
                     }
                 } else {
                     vSpread = (bulletspreadmax[mode] + bulletspread[mode]) * 0.5f;
@@ -3268,6 +3273,33 @@ void Weapon::DoneReloading(Event *ev)
 }
 
 //======================
+//Weapon::IsReloadedByHand
+// Brutally MoHAA: the player does it himself, in VR (cgame cg_vrreload.cpp says so, and when: "vrmag")
+//======================
+bool Weapon::IsReloadedByHand(void) const
+{
+    static cvar_t *byHand;
+
+    if (!byHand) {
+        byHand = gi.Cvar_Get("g_vrManualReload", "0", 0);
+    }
+    return byHand->integer && owner && owner->IsSubclassOfPlayer();
+}
+
+void Weapon::HandReload(qboolean in)
+{
+    if (!owner || !ammo_clip_size[FIRE_PRIMARY]) {
+        return;
+    }
+    if (in) {
+        FillAmmoClip(NULL);
+    } else if (ammo_in_clip[FIRE_PRIMARY] > 0) {
+        EmptyAmmoClip(NULL);
+        SetShouldReload(qfalse);
+    }
+}
+
+//======================
 //Weapon::CheckReload
 //======================
 qboolean Weapon::CheckReload(firemode_t mode)
@@ -3277,7 +3309,7 @@ qboolean Weapon::CheckReload(firemode_t mode)
 
     mode = m_bShareClip ? FIRE_PRIMARY : mode;
 
-    if (putaway) {
+    if (putaway || IsReloadedByHand()) {
         return false;
     }
 
@@ -3302,6 +3334,10 @@ void Weapon::SetShouldReload(qboolean should_reload)
 //======================
 qboolean Weapon::ShouldReload(void)
 {
+    if (IsReloadedByHand()) {
+        return qfalse;
+    }
+
     if (m_bShouldReload) {
         return qtrue;
     } else {

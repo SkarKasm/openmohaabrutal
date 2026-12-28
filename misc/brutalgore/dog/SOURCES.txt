@@ -1,0 +1,10 @@
+dog.obj: the skeleton and organs Brutal gore puts inside the dogs. Made by make_dog.py from:
+
+The skeleton: "Dog Skeleton" by Mint, CC0 1.0 (public domain)
+  https://mint.gg/free-3d-models/dog-skeleton   (dog-skeleton-obj.zip)
+
+The organs: the soldiers' (organs.obj), a dog's way round and size. Human Reference Atlas 3D Reference Object
+Library (HuBMAP) and BodyParts3D, (c) The Database Center for Life Science, both CC BY 4.0: see SOURCES.txt of
+the organs (misc/brutalgore/organs, models/brutalgore/SOURCES.txt in the pk3)
+
+Changed: the skeleton cut into its bones, fitted to a German shepherd's size and joints, one half mirrored.

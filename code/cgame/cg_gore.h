@@ -56,6 +56,8 @@ int         Gore_SetSkeleton( const char *text, int size );
 // the organs that go in with them: models/brutalgore/organs.obj's text (NULL: none), in the
 // skeleton's space. After Gore_SetSkeleton, before any model is loaded. Returns how many.
 int         Gore_SetOrgans( const char *text, int size );
+// the dogs' own skeleton and organs (dog.obj), after both of those. Returns how many pieces.
+int         Gore_SetDog( const char *text, int size );
 
 // may a round that goes through a skull leave a hole in it (1), or is the skull always whole (0)
 void        Gore_SkullOpens( int on );
@@ -172,6 +174,21 @@ int         Gore_Chop( int body, int from, int to, float t, float radius );
 
 // the bone a point of the pose is nearest (the one Gore_Shot / Gore_Slice would take it in through)
 int         Gore_NearBone( int body, const float *pose, const float point[3] );
+
+// All of the bones and organs in him as he is posed (the kill cam's X-ray, cg_xray.cpp), with the hole
+// a round has made so far: in at from, going dir, len of the way gone (the pose's space; 0: not
+// there yet). hits: what it has gone into, and how far along. One at a time: the next call's draw
+// takes the place of the last's.
+typedef struct {
+	float   t;
+	int     organ;          // 0: bone, else Gore_OrganName's
+} goreXHit_t;
+const vrGoreDraw_t *Gore_XRay( int body, const float *pose, const float from[3], const float dir[3], float len,
+							   const float lightDir[3], goreXHit_t *hits, int maxHits, int *numHits );
+
+// which organs a path through the body as posed crosses: bit n-1 for organ n (Gore_OrganName)
+int         Gore_OrgansOnPath( int body, const float *pose, const float from[3], const float to[3] );
+const char *Gore_OrganName( int n );
 
 // a blade into body at point along dir (the pose it was drawn in). limbRadius 0: a slit where it
 // went in, reach its half length (units), turned by roll. limbRadius over 0: a cut across the limb

@@ -35,6 +35,15 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 // Cvars:
 //   g_hitreact        0 off, 1 stun only, 2 stun and knockdown (default 2)
 //   g_headshotKills   1 a round into an enemy's head kills him (0: four times the damage)
+//   g_organDamage     1 where a round goes decides what it does (HR_OrganShot): brain, heart,
+//                     lungs, liver, the neck's artery or spine (single player, enemies). 0: off
+//   g_organHeartMin/Max  seconds from a heart shot to death (0.5 to 1.5)
+//   g_organNeckTime   the neck's artery: dead within this many seconds (20; three quarters at the soonest)
+//   g_organLiverTime  the liver: down, bleeding out within this many seconds (75)
+//   g_organLungsTime  both lungs: down, dead within this many seconds (45)
+//   g_organLungAim    one lung: his aim times this (0.5), worse as he tires
+//   g_organLungSpeed  one lung: his pace times this (0.75), slower as he tires
+//   g_organLungTire   one lung: seconds till he's as tired as he gets (60)
 //   cg_itemPhysics    1 what the dead drop is loose in the client's physics
 //   g_hitreact_debug  1 prints each stun, knockdown and get-up
 
@@ -60,6 +69,16 @@ qboolean G_HitReact_ClientCommand(gentity_t *ent, const char *cmd); // hrfell, h
 // a round into an enemy's head kills him, whatever health he has left (g_headshotKills)
 bool     G_HitReact_HeadKills(Sentient *self, Entity *attacker, int mod, int location);
 void     G_HitReact_ShotBy(Sentient *self, Entity *attacker, int mod); // each hit, for hrhead: who shot him
+class Player;
+bool     G_HitReact_Prone(Player *p, usercmd_t *ucmd, bool allowed); // lying prone this frame (g_prone)
+float    G_HitReact_ProneSpeed(void);
+bool     G_HitReact_Mute(Actor *self); // shot through the neck: no voice (Actor::EventSetSayAnim)
+// the player's first round into an arm or a leg of an enemy's doesn't kill him (g_limbShots): the damage it does
+float    G_HitReact_Limb(Sentient *self, Entity *attacker, int location, int mod, float damage);
+bool     G_HitReact_JustMaimed(Entity *ent); // this moment, by a rifle's round
+bool     G_HitReact_LastOfFight(Entity *dead); // the player's third kill or more in a row, and nobody is left to fight him
+void     G_HitReact_Died(Sentient *self, Entity *attacker); // killed
+void     G_HitReact_Hand(Sentient *self, Entity *attacker, int location, int mod); // a hand shot through (g_handDisarm)
 
 // dropped: the client's physics has it (EF_LOOSE_ITEM, cg_physitem.cpp) if it can
 bool     G_HitReact_LooseItem(Entity *ent);

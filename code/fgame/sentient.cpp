@@ -1417,6 +1417,10 @@ void Sentient::ArmorDamage(Event *ev)
     }
 
     G_HitReact_ShotBy(this, attacker, meansofdeath);
+    damage = G_HitReact_Limb(this, attacker, location, meansofdeath, damage);
+    if (damage < health) {
+        G_HitReact_Hand(this, attacker, location, meansofdeath);
+    }
     if (damage < health + 1 && G_HitReact_HeadKills(this, attacker, meansofdeath, location)) {
         damage = health + 1;
     }
@@ -1551,6 +1555,9 @@ void Sentient::ArmorDamage(Event *ev)
             if (act->IsImmortal()) {
                 health = 1;
             }
+        }
+        if (health <= 0) {
+            G_HitReact_Died(this, attacker); // (killed after he gave up: a war crime, the client counts it)
         }
     }
 

@@ -1062,7 +1062,9 @@ void ClientGameCommandManager::AddTempModels(void)
         newEnt.radius = 4.0;
 
         // Add to the ref
-        if (p->cgd.flags & T_DLIGHT) {
+        if (CG_XRay_HidesSmoke(newEnt.origin)) {
+            // (what a rocket left behind it, while the kill cam shows it on its way)
+        } else if (p->cgd.flags & T_DLIGHT) {
             // Tempmodel is a Dynamic Light
             cgi.R_AddLightToScene(
                 p->cgd.origin,

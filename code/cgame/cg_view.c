@@ -492,12 +492,16 @@ static int CG_CalcFov(void)
     float fov_x, fov_y;
     int   inwater;
     float fov_ratio;
+    float camera_fov;
+
+    // Brutally MoHAA: a little narrower while he aims down the sights
+    camera_fov = CG_Ads_Fov(cg.camera_fov);
 
     fov_ratio = (float)cg.refdef.width / (float)cg.refdef.height * (3.0 / 4.0);
     if (fov_ratio == 1) {
-        fov_x = cg.camera_fov;
+        fov_x = camera_fov;
     } else {
-        fov_x = RAD2DEG(atan(tan(DEG2RAD(cg.camera_fov / 2.0)) * fov_ratio)) * 2.0;
+        fov_x = RAD2DEG(atan(tan(DEG2RAD(camera_fov / 2.0)) * fov_ratio)) * 2.0;
     }
 
     x = cg.refdef.width / tan(fov_x / 360 * M_PI);
@@ -560,6 +564,21 @@ static int CG_CalcFov(void)
     cg.fRefFovYSin     = sin(fov_y / 114.0f);
     cg.zoomSensitivity = cg.refdef.fov_y / 75.0;
     return inwater;
+}
+
+// Brutally MoHAA: the kill cam's field of view (cg_xray.cpp), as cg_fov's is taken
+void CG_XRay_SetFov(float fov)
+{
+    float ratio = (float)cg.refdef.width / (float)cg.refdef.height * (3.0 / 4.0);
+    float fov_x = RAD2DEG(atan(tan(DEG2RAD(fov / 2.0)) * ratio)) * 2.0;
+    float fov_y = atan2(cg.refdef.height, cg.refdef.width / tan(fov_x / 360 * M_PI)) * 360 / M_PI;
+
+    cg.refdef.fov_x = fov_x;
+    cg.refdef.fov_y = fov_y;
+    cg.fRefFovXCos  = cos(fov_x / 114.0f);
+    cg.fRefFovXSin  = sin(fov_x / 114.0f);
+    cg.fRefFovYCos  = cos(fov_y / 114.0f);
+    cg.fRefFovYSin  = sin(fov_y / 114.0f);
 }
 
 /*
@@ -740,6 +759,9 @@ static int CG_CalcViewValues(void)
     if (cg.hyperspace) {
         cg.refdef.rdflags |= RDF_NOWORLDMODEL | RDF_HYPERSPACE;
     }
+
+    CG_Ads_Update();
+    CG_VRReload_Frame();
 
     // field of view
     return CG_CalcFov();
@@ -961,6 +983,9 @@ void CG_DrawActiveFrame(int serverTime, int frameTime, stereoFrame_t stereoView,
     // build cg.refdef
     CG_CalcViewValues();
 
+    // Brutally MoHAA: the sniper kill cam takes the view
+    CG_XRay_Frame();
+
     // display the intermission
     if (cg.snap->ps.pm_flags & PMF_INTERMISSION) {
         if (cgs.gametype != GT_SINGLE_PLAYER) {
@@ -1114,7 +1139,10 @@ void CG_DrawActiveFrame(int serverTime, int frameTime, stereoFrame_t stereoView,
     }
 
     CG_AddBulletTracers();
-    CG_AddBulletImpacts();
+    if (!CG_XRay_Holds()) { // (the kill cam: when its bullet gets there)
+        CG_AddBulletImpacts();
+    }
+    CG_XRay_Add();
     CG_AddBeams();
 
     if (cg_acidtrip->integer) {

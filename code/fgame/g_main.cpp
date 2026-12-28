@@ -47,7 +47,10 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #    include <intrin.h>
 #endif
 
-#define SAVEGAME_VERSION   80
+#define SAVEGAME_VERSION   81
+// Added in OPM
+//  the last one without the scripts' sums. Still loaded, unchecked
+#define SAVEGAME_VERSION_NOSUMS 80
 #define PERSISTANT_VERSION 2
 
 static char G_ErrorMessage[4096];
@@ -1350,12 +1353,27 @@ qboolean LevelArchiveValid(Archiver& arc)
         return qfalse;
     }
 
-    if (savegame_version < SAVEGAME_VERSION) {
+    if (savegame_version < SAVEGAME_VERSION_NOSUMS) {
         gi.Printf("Savegame from an older version (%d) of MoHAA.\n", version);
         return qfalse;
     } else if (savegame_version > SAVEGAME_VERSION) {
         gi.Printf("Savegame from version %d of MoHAA.\n", version);
         return qfalse;
+    }
+
+    // Added in OPM
+    //  A thread goes on from a place in its script's code: in another version of the script
+    //  that is anywhere, and the game crashed
+    if (savegame_version > SAVEGAME_VERSION_NOSUMS) {
+        str changed;
+
+        if (!Director.ArchiveScriptSums(arc, changed)) {
+            gi.Printf(
+                HUD_MESSAGE_YELLOW "This save doesn't fit the level any more: a mod changed %s. Start the level again.\n",
+                changed.c_str()
+            );
+            return qfalse;
+        }
     }
     return qtrue;
 }
@@ -1406,6 +1424,10 @@ qboolean G_ArchiveLevel(
             arc.ArchiveInteger(&temp);
             temp = SAVEGAME_VERSION;
             arc.ArchiveInteger(&temp);
+
+            // Added in OPM
+            str changed;
+            Director.ArchiveScriptSums(arc, changed);
 
             // Write out the pending events.  These are written first in case
             // later objects need to post events when reading the archive.

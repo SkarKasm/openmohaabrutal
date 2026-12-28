@@ -969,6 +969,76 @@ GameScript *ScriptMaster::GetScript(str filename, qboolean recompile)
     return NULL;
 }
 
+static int ScriptSum(const char *text, size_t length)
+{
+    unsigned int sum = 2166136261u;
+
+    for (size_t i = 0; i < length; i++) {
+        sum = (sum ^ (unsigned char)text[i]) * 16777619u;
+    }
+
+    return (int)sum;
+}
+
+bool ScriptMaster::ArchiveScriptSums(Archiver& arc, str& changed)
+{
+    int  num = 0;
+    int  sum;
+    str  filename;
+    bool same = true;
+
+    if (arc.Saving()) {
+        Container<GameScript *>          list;
+        MEM_BlockAlloc_enum<ScriptClass> en = ScriptClass_allocator;
+        ScriptClass                     *scriptClass;
+
+        for (scriptClass = en.NextElement(); scriptClass != NULL; scriptClass = en.NextElement()) {
+            GameScript *scr = scriptClass->GetScript();
+
+            if (scr && scriptClass->m_Threads && scr->m_SourceBuffer && scr->m_SourceLength) {
+                list.AddUniqueObject(scr);
+            }
+        }
+
+        num = list.NumObjects();
+        arc.ArchiveInteger(&num);
+
+        for (int i = 1; i <= num; i++) {
+            filename = list.ObjectAt(i)->Filename();
+            sum      = ScriptSum(list.ObjectAt(i)->m_SourceBuffer, list.ObjectAt(i)->m_SourceLength);
+            arc.ArchiveString(&filename);
+            arc.ArchiveInteger(&sum);
+        }
+
+        return true;
+    }
+
+    arc.ArchiveInteger(&num);
+
+    for (int i = 0; i < num; i++) {
+        void *buffer = NULL;
+        int   length;
+
+        arc.ArchiveString(&filename);
+        arc.ArchiveInteger(&sum);
+
+        length = gi.FS_ReadFile(filename.c_str(), &buffer, true);
+        if (length < 0 || !buffer) {
+            // (one made while playing, not a file: nothing to compare)
+            continue;
+        }
+
+        if (same && ScriptSum((const char *)buffer, length) != sum) {
+            same    = false;
+            changed = filename;
+        }
+
+        gi.FS_FreeFile(buffer);
+    }
+
+    return same;
+}
+
 void ScriptMaster::ArchiveString(Archiver& arc, const_str& s)
 {
     str  s2;

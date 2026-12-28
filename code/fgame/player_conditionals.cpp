@@ -950,9 +950,15 @@ qboolean Player::CondAttackSecondary(Conditional& condition)
         return false;
     }
 
+    weapon = GetActiveWeapon(WEAPON_MAIN);
+    if (weapon && g_gametype->integer == GT_SINGLE_PLAYER && !g_gunbash->integer
+        && weapon->GetFireType(FIRE_SECONDARY) == FT_MELEE) {
+        // Brutally MoHAA: that button aims the gun, it doesn't bash with it any more
+        return false;
+    }
+
     last_attack_button = BUTTON_ATTACKRIGHT;
 
-    weapon = GetActiveWeapon(WEAPON_MAIN);
     if (weapon) {
         return true;
     }

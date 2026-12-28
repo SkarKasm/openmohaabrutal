@@ -912,6 +912,18 @@ extern "C" {
     void CG_BrutalGore_ParsePath(void);
     void CG_BrutalGore_ParseBlast(void);
 
+    // cg_ads.cpp: aiming down the sights
+    void  CG_Ads_Init(void);
+    void  CG_Ads_Update(void);
+    float CG_Ads_Fraction(void);
+    float CG_Ads_Fov(float fov);
+    void  CG_Ads_PlaceArms(refEntity_t *arms);
+
+    // cg_vrreload.cpp: reloading by hand in VR
+    void     CG_VRReload_Init(void);
+    void     CG_VRReload_Frame(void);
+    qboolean CG_VRReload_Gun(refEntity_t *gun);
+
     // cg_playerbody.cpp: the player's own body, seen when he looks down
     void CG_PlayerBody_Init(void);
     void CG_PlayerBody_Add(centity_t *cent, const refEntity_t *worldModel, qboolean armsShown);
@@ -948,7 +960,15 @@ extern "C" {
     void CG_BrutalGore_PhysicsTime(double ms); // (cg_goreSlowLog)
     void CG_BrutalGore_FrameTime(int done);
     void CG_BrutalGore_Test_f(void);
+    void CG_Ragdoll_StaggerTest_f(void);
     void CG_Ragdoll_DumpDeathAnims_f(void);
+    void CG_Ragdoll_OrganTest_f(void);
+    void CG_Ragdoll_HandTest_f(void);
+    void CG_Prone_f(void);
+    void CG_WarCrime_Add(const char *what);
+    void CG_WarCrime_NewLevel(const char *mapname);
+    void CG_WarCrime_Charge(int entityNum, const char *what); // once for each man (BG_WarCrime's mark)
+    qboolean CG_BrutalGore_WarCrimeMark(int entityNum);      // true the first time
 
     //
     // cg_beam.cpp
@@ -1045,3 +1065,4 @@ qboolean CG_LightStyleColor(int style, int realtime, vec4_t color, qboolean clam
 
 // Brutally MoHAA: the ragdolls
 #include "cg_ragdoll.h"
+#include "cg_xray.h"

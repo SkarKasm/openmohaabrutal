@@ -126,6 +126,11 @@ public:
 
     void ArchiveString(Archiver& arc, const_str& s);
 
+    // Added in OPM
+    //  The scripts that have threads, and a sum of each one's text, as a savegame has them
+    //  (its threads go on from a place in their code). False: one is not the same any more
+    bool ArchiveScriptSums(Archiver& arc, str& changed);
+
     void Pause();
     void Unpause();
     void AllowPause(bool allow);

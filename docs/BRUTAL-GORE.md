@@ -101,6 +101,20 @@ The server and client messages changed: both sides must be this version.
 - **Movers.** Lifts, doors and the collision models trucks drive about with are in the ragdolls' physics (`cg_physworld.cpp`, `PW_Movers`): bodies lie on them and go with them. A truck that is only a model, with no brush model to collide with, still has nothing to lie on.
 - **In nobody's way.** A dying man's game body stops being solid as he dies, not when the stock death animation ends, and the client no longer takes a box only bullets hit (a soldier lying down) for one that stops the player.
 - **Head shots kill** (`g_headshotKills` 1; single player, the other side only, not those the level keeps alive). The server scores the head and the helmet; the client also tells it when a round went through the head as drawn (`hrhead`), which on a reeling man isn't where the server's copy of him has it.
+- **Organs decide the wound** (`g_organDamage` 1; 0 turns it all off; single player, the other side only). The round's path through the voxel body as drawn is checked against the organs in it (organs.obj) and the neck; the client tells the server what it went through (`hrorgan`) and the server decides (g_hitreact.cpp `HR_OrganShot`):
+  - brain, or the spine in the neck: dead at once;
+  - heart: a moment of shock, the weapon dropped, dead in `g_organHeartMin` to `g_organHeartMax` seconds (0.5 to 1.5);
+  - an artery in the neck (the spine missed): the weapon dropped, he locks up, head thrown back, twitches, then folds, legs first, and goes limp; it pumps out of his neck with each beat, and he dies within `g_organNeckTime` (20) seconds;
+  - both lungs: down for good, the weapon dropped, fighting for air, trying to get up and failing; dead within `g_organLungsTime` (45);
+  - the liver: down for good, the weapon dropped, bleeding out within `g_organLiverTime` (75);
+  - one lung: fights on, coughing blood, his aim times `g_organLungAim` (0.5) and his pace times `g_organLungSpeed` (0.75), worse as he tires over `g_organLungTire` (60) seconds.
+  A man down for good is counted dead by the game at once (`g_organKillDowned` 1; 0 leaves him alive till his wound kills him): the mission's scripts, kill count and death triggers go on as for any kill, while his body goes on bleeding, gasping and trying to rise till the wound's time is up. He sounds hurt, in the game's own German voices (`cg_organVoices` 1): drawn-out groans and now and then a frightened shout for the liver, short gasps for both lungs, a cry as the neck locks him up and then choked gasps, weaker and further apart, and a last dying sound at the end.
+- **Pistol or rifle round, kidneys, spleen, gut** (on the organ outcomes above; `g_organRifleBleed` 0.5, `g_organAdrenalineMin`/`Max` 3 and 8, `g_organKidneyTime` 45). A rifle or machine gun round counts as a rifle round, a pistol, SMG or shotgun pellet as a pistol round. The liver or spleen: a rifle round puts him down at once and he bleeds out in half the time; a pistol round lets him fight on 3 to 8 seconds before he goes down. A kidney: the shock buckles his legs; a rifle round puts him down for good, dead within 15 to 45 s; a pistol round knocks him down, then he fights on hurt, slower and worse, and lives. One lung from a rifle round tires him twice as fast. The gut doubles him over, then he fights on slower.
+- **Hands** (`g_handDisarm` 1, `g_surrender` 1, `cg_handMirror` 1, `cg_surrenderPose` 1). A round through one hand: he drops his weapon and fights on with his pistol (Walther P38, Beretta for the Italians, Colt for Americans); his right hand gone, the client draws his whole animation mirrored so the pistol's in his left. Both hands: he gives up. The game counts him dead at once (scripts, kill counts, death triggers) and a man just like him stands in his place, out of the fight (no AI, nobody's target), hands up in the game's one surrender animation (the scientist's, put onto the soldier's own skeleton). Killing him once the grace time (`cg_warCrimeGrace`) has passed since he gave up is a war crime.
+- **The neck makes no voice.** A man shot through the neck says nothing, no German pain or death line from the stock scripts (`G_HitReact_Mute`): only wet gurgles from his throat (`sound/brutalgore/neck_gurgle1-2.wav`, made from CC0 sounds, misc/brutalgore/sounds/SOURCES.txt), weaker and further apart as he bleeds out. The other wounds keep the game's own German voices.
+- **Prone** (`g_prone` 1, Z; `g_proneSpeed` 0.3). The prone key lays him on his belly and takes him back up; jump stands him up, crouch takes him to a crouch, and he gets up only where there's room. Lying down he's 20 units high with his eyes at 16, crawls at 0.3 of his pace and can't jump. The player models have no prone animations, so his body, first person and third, takes the soldiers' (rifle_prone_*), crawling the way he moves; models/brutalgore/prone_donor.tik names those stock animations so they're there on every map.
+- **War crimes** (`cg_warCrimes` 1, 0 off): a round of the player's into an enemy who is dead, or down and dying, counts once for each body, and not before `cg_warCrimeGrace` seconds (2) since he went down, so the rest of the burst that dropped him isn't one. A red line comes up like a new objective with the mission's count, and the mission's end screen has a War Crimes row under the kills (`ui_WarCrimes`; the count starts again on a mission's first level).
+- **Blasts throw bodies less high** (`cg_ragdollBlastThrow` 0.4 of the old throw, 1 as before), and away along the ground more than up: a grenade at his feet no longer sends him straight up.
 - **What the dead drop is loose** (`cg_itemPhysics` 1, `cg_physitem.cpp`): weapons, items and helmets are rigid boxes in the ragdolls' physics, marked by the server with `EF_LOOSE_ITEM`. The client tells the server where they lie (`hritem`), so they are picked up there.
 
 ## Files read ahead (`fs_readAhead`, 1)
@@ -117,4 +131,86 @@ files opened, the time spent waiting for them and the slowest.
   the hole push out through it. Behind the ribs nothing comes out until ribs are gone. `cg_goreGuts 0` turns it off.
 - A blast that kills from close by breaks ribs away where it caught his chest, never the backbone: `cg_goreBlastRibs 0`
   turns that off. Other bones still hold against blasts.
-- It needs the organs (`cg_goreOrgans`), so there is none of it where they are off (Quest).
+- It needs the organs (`cg_goreOrgans`), so there is none of it where they are off.
+
+## Aiming, leaning and keys (flat screen, single player)
+
+- **Aiming down the sights.** Hold the secondary attack button (right mouse). `cg_ads.cpp` moves the arms and the gun until the
+  gun's rear and front sight line up with the eye: the game has no animations for it, so the sights of 22 guns were measured on
+  their meshes (`adsGuns`). The view narrows (`cg_adsZoom`, 0.25), the crosshair goes, shots spread to 35% (a shotgun's pellets
+  80%) and he walks at 60% (`Player::UpdateAds`). Reloading and changing guns bring it down. Guns with a scope keep the scope.
+  `g_ads 0` turns it off. Nothing sways the gun while it is up, and firing kicks it a tenth of what it does at the hip
+  (`cg_adsRecoil` 0.1).
+- **No bashing.** That button used to bash with the pistols (and in the expansions with most guns). `g_gunbash 1` brings it back.
+  Grenades still use it for the short throw.
+- **Leaning**, as multiplayer has it, on the move too. `g_lean 0` turns it off.
+- **Keys.** F uses, Q and E lean, X holsters (`brutal_keys` in `cl_keys.cpp`): set after `default.cfg`, and once over an existing
+  config, only where the keys still have the game's defaults. Z and C still lean.
+- **Arms while staggering:** a man shot on his feet no longer holds one arm stiff out to the side, wobbling, while the other is on his wound. His free arm comes in over his belly or hangs, and it's thrown out only to catch himself when he's really going over. `cg_ragdollArmCalm 0` brings back the old arms.
+
+### With Warchest Restored (1.2.0)
+
+Both can be installed together for Allied Assault and Spearhead: none of its files take the place of ours, the
+guns keep their names and models, and all its new pouches, caps and belts are known as gear, not flesh. Leave out
+`Restoration_AA_Pak2-Bash.pk3`: that button aims the sights here. Its two sets of keys in the controls menu keep
+lean, use and prone on our keys, and prone has a line of its own in the menu. A co-op pack that sorts after it
+(`zzzzzz_co-op_hzm_mod_mohaa.pk3`) hides nearly all of its Breakthrough part.
+
+## The sniper kill cam (flat screen, single player)
+
+- A kill with a scoped rifle from at least `cg_xrayMinDist` (250) units stops the clock (`com_killCam`, common.c) and is
+  shown in cuts (`cg_xray.cpp`): the player from in front of his rifle as it fires, the bullet from its side, from behind it, then
+  from beside the man as it comes in. He is seen through, and it goes through his skeleton and organs, boring its hole (`Gore_XRay`),
+  while the camera goes round from where it went in to where it came out. Then the wound is cut as any other and he falls in slow
+  motion. Fire, use or jump skips it. With no room in front of the rifle the first shot is left out.
+- One bullet, several kills (up to `XR_MEN`, 4): a scoped round that kills goes on into whoever is behind (`bKilledScoped`, `BulletAttack`),
+  and the kill cam follows it out of each into the next. All the hits of a shot come in one message, before its first frame (`XR_Another`).
+- Blasts (`cg_blastCam`: 1 drums and rockets, 2 grenades too, 0 none; `CG_XRay_Blast`, `XB_*`): the game goes on at 0.12-0.5 of its speed;
+  the whole of it, then close by up to two of the dead, then back. The server marks the kills (`BG_BLAST_CAM`, `BrutalGore_BlastCam`):
+  the player's rockets, and drums he shot within 2.5 s or that another blast of his set off. The physics takes shorter steps meanwhile
+  (`CG_XRay_Rate`).
+- A rocket that hits a man itself (`BG_BLAST_DIRECT`, `CG_XRay_Rocket`) is shown on its way first, with the sniper's shots up to `XR_NEAR`:
+  the clock stands still, the real rocket and its smoke are hidden, and the blast's messages wait (`CG_BrutalGore_BlastsHeld`) till it arrives.
+- Where a round hit (`sv_bodyParts`, `qcommon/cm_bodypart.h`): the enemy's parts as capsules of his real size, the first one the round comes to. The
+  stock balls, tried in a fixed order, called over half the hits in the upper arm the chest and the top of the chest the neck or the head.
+  One into an arm or a leg that goes on into the skull or the spine in the neck counts as there (`BP_Behind`): he dies of it.
+- Arms and legs (`g_limbShots`, `G_HitReact_Limb`): the player's first round into each doesn't kill. A rifle's in the arm disarms him as a hand
+  shot does (both arms: he gives up), in the leg it drops and lames him; through a scope it has the kill cam too (`BG_CALIBRE_LIVES`).
+- **Testicles and bladder** are organs too (`organs.obj`, with the ducts that join them): a round through the testicles drops him for good. They are
+  looked up where they are drawn (`Gore_OrgansOnPath`): between the legs, the nearest bone's cells as often as not aren't the pelvis's.
+- **Dogs** have a dog's skeleton and organs, testicles too (`Gore_SetDog`, `SkelDog`; `models/brutalgore/dog.obj`, made by
+  `misc/brutalgore/dog/make_dog.py` from a CC0 model, fitted to the game's German shepherd as he stands idle). A model with a
+  `Bip01 Tail` is a dog; his lower jaw is a piece of its own (`jaw`) on `helper jawbone`, and opens with his mouth; without the file it gets plain rods, never a man's bones.
+- The clock stops before the rifle's fire animation has been seen, so its sound is played by the kill cam (`CG_EntitySoundCommands`),
+  and what that animation does is left out when the clock goes on (`CG_XRay_Mutes`).
+- The player's model and rifle in the first shot: `PB_Stand`, cg_playerbody.cpp.
+- A skull breaks in it (`Gore_XRay`, `Shard`): driven in a little where the round goes in, burst outward in shards where it comes out; one that only clips it, or passes within 4 cm of the bone, tears a furrow.
+- Which kills (`cg_xrayBest` 1): headshots, testicle shots, double kills, 75 m and over (`XR_LONGSHOT`), the last of a fight (three kills or more,
+  nobody left who is after the player: `G_HitReact_LastOfFight`), and `cg_xrayRest` (0.25) of the others. `cg_xrayBest` 0: all of them.
+  `cg_xrayChance` thins out whatever is left, blasts too.
+- The server marks the shot (`BG_CALIBRE_XRAY`, `BrutalGore_XRay` in weaputils.cpp); the caption names the organ on the bullet's path.
+- The bullet is the lead of the game's own Springfield round, read from the player's files when it is first needed and rounded off.
+  None of it is in this repository; without the model a plain round takes its place. Its copper
+  is made by `make_brutalgore_pk3.py`.
+- In a shader, `rgbGen const r g b` takes no brackets: with them the renderer drops the whole shader.
+- `cg_xrayKill 0` turns it off, `cg_xrayChance` (0 to 1) is how many kills have it, `cg_xraySpeed` how fast it goes.
+- **The organs lie inside the ribs.** They came from other models than the skeleton, and some stuck out between the ribs. As they are
+  loaded they are drawn in to what the ribs leave free (`HoldInRibs`, cg_gore.cpp).
+
+## In a headset
+
+- **Reloading by hand** (`vr_manualReload` 1, saved; 0: a tap of the weapon hand's grip reloads, as before; `cg_vrreload.cpp`, single player).
+  A tap drops the magazine (what was left in it goes back with the rest). The free hand takes a new one at the belt or chest (its grip, held)
+  and holds it to the gun. If the gun was empty, and always on the bolt rifles, the bolt is worked too: the free hand's grip at it, back 5 cm, let
+  go; or another tap. The Garand throws its clip out and closes itself. Where the magazine and bolt are is read from the gun's own mesh, and the
+  magazine in the hand is that part of it. The rounds are the server's (`vrmag out`, `vrmag in`; `g_vrManualReload` stops the game reloading by
+  itself). The shotgun, the rocket launchers, guns of other mods and a free hand that isn't tracked reload as before. `vr_traceReload` 1 logs it.
+- **The kill cams** play on the big screen in front of him (as cinematics do), not in his two eyes: their camera flies about on its own.
+- **Aiming down the sights** does nothing to the picture; the button still steadies the shot.
+- The Quest has the organs too now (`cg_goreOrgans` 1, with `z_vr_skeleton.pk3`). Nothing of this chapter has been tried in a headset yet.
+
+## Saves and changed level scripts
+
+A save keeps the place each level script had got to in its code. Loading one after a mod changed that script went on from
+somewhere in the middle of another, and crashed. A save now has a sum of each running script's text, and is refused, with a message,
+if one is different (`ScriptMaster::ArchiveScriptSums`). Older saves (version 80) still load, unchecked.

@@ -562,6 +562,10 @@ movement on the server game.
         STAT_LAST_STAT
     } playerstat_t;
 
+// Brutally MoHAA: the last stat slot is ours (bits): the player is lying prone (g_hitreact.cpp)
+#define STAT_BRUTAL        STAT_LAST_STAT
+#define STAT_BRUTAL_PRONE  1
+
     extern const char *means_of_death_strings[];
 
     typedef enum {
@@ -758,10 +762,21 @@ movement on the server game.
 #define BG_CALIBRE_HEAVY  4 // a mounted gun's
     // (added to it in a hit: one of ours who is still alive. He isn't cut open unless he dies)
 #define BG_CALIBRE_SPARED 128
+    // (and: the player's, from a rifle with a scope, and it killed an enemy. The kill cam: cg_xray.cpp)
+#define BG_CALIBRE_XRAY 64
+// and with that: he lives, but his arm or leg is no more use to him
+#define BG_CALIBRE_LIVES 32
+// or: he was the last of a fight (G_HitReact_LastOfFight)
+#define BG_CALIBRE_LAST 16
     // and a blast that does damage (the game's own explosions send the client no effect to know
     // them by): whom it hurt (short, ENTITYNUM_NONE: the blast itself), where it went off (3 floats),
     // its radius (float), the damage (short), whether that killed him (byte; 2: one of ours, alive)
 #define CGM_BRUTAL_GORE_BLAST 62
+// with the byte that says whether it killed him (1; 2: one of ours, alive): the player did it
+#define BG_BLAST_CAM         4 // a drum he shot, or his rocket
+#define BG_BLAST_CAM_GRENADE 8 // his grenade
+#define BG_BLAST_DIRECT      16 // his rocket hit this one itself. After the byte: the rocket's entity (short), its
+                                // model (short), and where it was fired from (3 floats)
 
     enum cg_message_ver_15_e {
         CGM_NONE,

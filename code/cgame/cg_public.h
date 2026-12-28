@@ -483,6 +483,9 @@ functions exported to the main executable
          */
         qboolean (*VR_GetWheel)(int *selection, const char **names, int maxNames, int *count);
 
+        // Brutally MoHAA: the hands while a gun is reloaded by hand (cg_vrreload.cpp, vr_common.h)
+        qboolean (*VR_ReloadHands)(int mode, qboolean *offGrip, qboolean *tap, vec3_t offBody);
+
         cvar_t       *fsDebug;
         hdelement_t  *HudDrawElements;
         clientAnim_t *anim;

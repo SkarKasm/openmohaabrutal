@@ -255,6 +255,7 @@ static void CG_ParseStats()
     cgi.Cvar_Set("ui_gotmedal", cgi.Argv(18));
     cgi.Cvar_Set("ui_success", cgi.Argv(19));
     cgi.Cvar_Set("ui_failed", cgi.Argv(20));
+    cgi.Cvar_Set("ui_WarCrimes", cgi.Cvar_Get("cg_warCrimeCount", "0", 0)->string);
 }
 
 /*
@@ -392,6 +393,20 @@ static void CG_ServerCommand(qboolean modelOnly)
 
     if (!strcmp(cmd, "stats")) {
         CG_ParseStats();
+        return;
+    }
+
+    // Brutally MoHAA (fgame g_hitreact.cpp): down for good of a wound, a hand wound's pose, a war crime
+    if (!strcmp(cmd, "hrdown")) {
+        CG_Ragdoll_OrganDown(atoi(cgi.Argv(1)), atoi(cgi.Argv(2)), atof(cgi.Argv(3)));
+        return;
+    }
+    if (!strcmp(cmd, "hrpose")) {
+        CG_Ragdoll_SetPose(atoi(cgi.Argv(1)), atoi(cgi.Argv(2)));
+        return;
+    }
+    if (!strcmp(cmd, "hrcrime")) {
+        CG_WarCrime_Charge(atoi(cgi.Argv(1)), cgi.Argv(2));
         return;
     }
 

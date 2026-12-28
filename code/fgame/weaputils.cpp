@@ -24,6 +24,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include "g_phys.h"
 #include "g_spawn.h"
+#include "g_hitreact.h"
 #include "weaputils.h"
 #include "specialfx.h"
 #include "sentient.h"
@@ -1135,6 +1136,15 @@ void Projectile::DoDecal(void)
     }
 }
 
+static void BrutalGore_Blast(int entnum, const Vector& origin, float radius, float damage, int killed);
+static bool BrutalGore_IsBlast(int mod);
+static int  BrutalGore_BlastCam(Entity *attacker, const Vector& origin, float radius, const Weapon *weap);
+static int  BrutalGore_BlastKilled(Entity *ent, int cam);
+
+// the rocket that is hitting someone just now
+static Projectile *goreRocket;
+static Entity     *goreRocketHit;
+
 void Projectile::Touch(Event *ev)
 {
     Entity *other;
@@ -1257,10 +1267,30 @@ void Projectile::Touch(Event *ev)
     }
 
     // Damage the thing that got hit
+    goreRocket    = NULL;
+    goreRocketHit = NULL;
+    if (m_bExplodeOnTouch && !m_bHurtOwnerOnly && other->IsSubclassOfSentient() && m_vFiredFrom != vec_zero) {
+        goreRocket    = this;
+        goreRocketHit = other;
+    }
     if (other->takedamage) {
+        const float goreHealth = other->health;
+
         other->Damage(
             this, owner, damage, origin, velocity, level.impact_trace.plane.normal, knockback, 0, meansofdeath
         );
+
+        // Brutal gore: hit by the rocket itself. Its blast only finds him dead, and says nothing of him
+        if (m_bExplodeOnTouch && BrutalGore_IsBlast(meansofdeath) && other->IsSubclassOfSentient() && goreHealth > 0
+            && other->health <= 0) {
+            BrutalGore_Blast(
+                other->entnum,
+                origin,
+                300,
+                damage,
+                BrutalGore_BlastKilled(other, BrutalGore_BlastCam(owner, origin, 300, weap))
+            );
+        }
 
         if (g_gametype->integer == GT_SINGLE_PLAYER && weap) {
             if (other->IsSubclassOfSentient() || other->IsSubclassOfVehicle() || other->IsSubclassOfVehicleTank()
@@ -1303,6 +1333,8 @@ void Projectile::Touch(Event *ev)
     explEv = new Event(EV_Projectile_Explode);
     explEv->AddEntity(other);
     ProcessEvent(explEv);
+    goreRocket    = NULL;
+    goreRocketHit = NULL;
 
     //
     // Added in 2.30
@@ -1966,6 +1998,7 @@ Projectile *ProjectileAttack(
 
     proj->setSize(proj->mins, proj->maxs);
     proj->setOrigin(start);
+    proj->m_vFiredFrom = start;
     proj->origin.copyTo(proj->edict->s.origin2);
 
     if (proj->m_beam) {
@@ -2158,6 +2191,19 @@ static bool BrutalGore_Spared(Entity *ent)
     return ent->IsSubclassOfActor() && ent->health > 0 && ((Sentient *)ent)->m_Team == TEAM_AMERICAN;
 }
 
+// Brutal gore: the player's round from a rifle with a scope killed an enemy, or cost him an arm or a leg (cg_xray.cpp)
+static bool BrutalGore_XRay(Entity *owner, const Weapon *weap, Entity *ent, float before, int mod)
+{
+    if (!owner || !weap || !owner->IsSubclassOfPlayer() || !ent->IsSubclassOfActor() || before <= 0
+        || (ent->health > 0 && !G_HitReact_JustMaimed(ent))
+        || mod == MOD_SHOTGUN || !((Weapon *)weap)->GetZoom() || ((Sentient *)ent)->m_Team == TEAM_AMERICAN) {
+        return false;
+    }
+    // the camera is beside him, the player far off: he is sent wherever he falls, in the player's sight or not
+    ent->edict->r.svFlags |= SVF_BROADCAST;
+    return true;
+}
+
 // Brutal gore: a blast, or someone it hurt (cg_brutalgore.cpp CG_BrutalGore_ParseBlast)
 static void BrutalGore_Blast(int entnum, const Vector& origin, float radius, float damage, int killed)
 {
@@ -2170,6 +2216,13 @@ static void BrutalGore_Blast(int entnum, const Vector& origin, float radius, flo
     gi.MSG_WriteFloat(radius);
     gi.MSG_WriteShort((int)(damage < 0 ? 0 : (damage > 32767 ? 32767 : damage)));
     gi.MSG_WriteByte(killed);
+    if (killed & BG_BLAST_DIRECT) {
+        gi.MSG_WriteShort(goreRocket->entnum);
+        gi.MSG_WriteShort(goreRocket->edict->s.modelindex);
+        gi.MSG_WriteFloat(goreRocket->m_vFiredFrom[0]);
+        gi.MSG_WriteFloat(goreRocket->m_vFiredFrom[1]);
+        gi.MSG_WriteFloat(goreRocket->m_vFiredFrom[2]);
+    }
     gi.MSG_EndCGM();
 }
 
@@ -2178,6 +2231,68 @@ static bool BrutalGore_IsBlast(int mod)
     return g_gametype->integer == GT_SINGLE_PLAYER
         && (mod == MOD_EXPLOSION || mod == MOD_EXPLODEWALL || mod == MOD_GRENADE || mod == MOD_ROCKET || mod == MOD_LANDMINE
             || mod == MOD_AAGUN);
+}
+
+/*
+Brutal gore: is a blast the player's doing (the kill cam: cg_xray.cpp CG_XRay_Blast)? His rockets
+say so themselves. A drum doesn't: it goes off in its own name, or in the world's (global/barrel.scr).
+It is his if he has just shot something right there, or it was caught in another blast of his.
+*/
+typedef struct {
+    Vector at;
+    float  time, reach;
+} goreCause_t;
+static goreCause_t goreCauses[32];
+static int         goreNextCause;
+
+static void BrutalGore_Cause(const Vector& at, float reach)
+{
+    goreCause_t *c = &goreCauses[goreNextCause++ & 31];
+    c->at          = at;
+    c->time        = level.time;
+    c->reach       = reach;
+}
+
+static int BrutalGore_BlastCam(Entity *attacker, const Vector& origin, float radius, const Weapon *weap)
+{
+    int i, cam = 0;
+
+    if (g_gametype->integer != GT_SINGLE_PLAYER) {
+        return 0;
+    }
+    if (attacker && attacker->IsSubclassOfPlayer()) {
+        Player *player = static_cast<Player *>(attacker);
+        // (not from a tank or a mounted gun: there it would be one after another)
+        if (!player->GetVehicle() && !player->GetTurret()) {
+            cam = weap && (weap->GetWeaponClass() & WEAPON_CLASS_GRENADE) ? BG_BLAST_CAM_GRENADE : BG_BLAST_CAM;
+        }
+    } else if (!attacker || !attacker->IsSubclassOfSentient()) {
+        for (i = 0; i < 32 && !cam; i++) {
+            const goreCause_t *c = &goreCauses[i];
+            if (c->reach > 0 && level.time >= c->time && level.time - c->time < 2.5f
+                && (Vector(origin) - c->at).length() < c->reach) {
+                cam = BG_BLAST_CAM;
+            }
+        }
+    }
+    if (cam) {
+        BrutalGore_Cause(origin, radius + 40);
+    }
+    return cam;
+}
+
+// how a blast left him, for BrutalGore_Blast
+static int BrutalGore_BlastKilled(Entity *ent, int cam)
+{
+    if (ent->health > 0) {
+        return BrutalGore_Spared(ent) ? 2 : 0;
+    }
+    if (cam && ent->IsSubclassOfActor() && ((Sentient *)ent)->m_Team != TEAM_AMERICAN) {
+        // (the camera goes to him: he is sent wherever he lands)
+        ent->edict->r.svFlags |= SVF_BROADCAST;
+        return 1 | cam | (cam == BG_BLAST_CAM && goreRocket && goreRocketHit == ent ? BG_BLAST_DIRECT : 0);
+    }
+    return 1;
 }
 
 float BulletAttack(
@@ -2228,6 +2343,8 @@ float BulletAttack(
     float    throughThingFrac;
     float    oldfrac;
     int      bulletbits;
+    bool     bKilledScoped; // Brutal gore: it just killed an enemy, from a rifle with a scope
+    bool     bScoped = false; // that, or it maimed him
 
     lastSurfaceFlags = 0;
     iNumHit          = 0;
@@ -2381,6 +2498,8 @@ float BulletAttack(
                     ent = NULL;
                 }
 
+                bKilledScoped = bScoped = false;
+
                 if (ent && ent != world && ent != owner) {
                     if (ent->takedamage) {
                         if (g_gametype->integer == GT_SINGLE_PLAYER && !iNumHit) {
@@ -2388,6 +2507,10 @@ float BulletAttack(
                         }
 
                         iNumHit++;
+
+                        if (owner && owner->IsSubclassOfPlayer() && !ent->IsSubclassOfSentient()) {
+                            BrutalGore_Cause(trace.endpos, 110); // (a drum?)
+                        }
 
                         // Get the original value of the victims health or water
 
@@ -2410,6 +2533,10 @@ float BulletAttack(
 
                         damage_total += original_value - ent->health;
 
+                        bScoped = g_gametype->integer == GT_SINGLE_PLAYER
+                               && BrutalGore_XRay(owner, weap, ent, original_value, meansofdeath);
+                        bKilledScoped = bScoped && ent->health <= 0;
+
                         // Brutal gore: the client carves the wound into the body (cg_brutalgore.cpp)
                         if (g_gametype->integer == GT_SINGLE_PLAYER && ent->IsSubclassOfSentient()
                             && !(trace.contents & CONTENTS_CLAYPIDGEON)) {
@@ -2426,6 +2553,8 @@ float BulletAttack(
                             gi.MSG_WriteShort((int)(newdamage < 0 ? 0 : (newdamage > 32767 ? 32767 : newdamage)));
                             gi.MSG_WriteByte(
                                 BrutalGore_Calibre(weap, meansofdeath, damage) | (BrutalGore_Spared(ent) ? BG_CALIBRE_SPARED : 0)
+                                | (bScoped ? BG_CALIBRE_XRAY : 0) | (bScoped && !bKilledScoped ? BG_CALIBRE_LIVES : 0)
+                                | (bKilledScoped && G_HitReact_LastOfFight(ent) ? BG_CALIBRE_LAST : 0)
                             );
                             gi.MSG_EndCGM();
                         }
@@ -2476,6 +2605,7 @@ float BulletAttack(
                     if (trace.surfaceFlags & (SURF_FOLIAGE | SURF_GLASS | SURF_PUDDLE | SURF_PAPER)
                         || trace.contents & (CONTENTS_CLAYPIDGEON | CONTENTS_WATER)
                         || (g_protocol < protocol_e::PROTOCOL_MOHTA && trace.startsolid)
+                        || bKilledScoped // Brutal gore: a sniper's round goes on into whoever is behind him
                         || (bulletlarge && trace.ent
                             && (g_protocol < protocol_e::PROTOCOL_MOHTA || (trace.ent->r.contents & CONTENTS_BBOX))
                             && !trace.ent->r.bmodel && trace.ent->entity->takedamage)
@@ -2878,6 +3008,7 @@ Projectile *HeavyAttack(Vector start, Vector dir, str projectileModel, float rea
 
     proj->setSize(proj->mins, proj->maxs);
     proj->setOrigin(start);
+    proj->m_vFiredFrom = start;
     proj->origin.copyTo(proj->edict->s.origin2);
 
     if (proj->m_beam) {
@@ -3143,6 +3274,7 @@ void RadiusDamage(
 
     // Brutal gore: before the damage, so the client knows of the blast when it sees who died of it
     const bool goreBlast = BrutalGore_IsBlast(mod) && !hurtOwnerOnly;
+    const int  goreCam   = goreBlast ? BrutalGore_BlastCam(attacker, origin, radius, weap) : 0;
     if (goreBlast) {
         BrutalGore_Blast(ENTITYNUM_NONE, origin, radius, damage, 0);
     }
@@ -3224,7 +3356,7 @@ void RadiusDamage(
                 ent->Damage(inflictor, attacker, points, org, dir, vec_zero, knockback, DAMAGE_RADIUS, mod);
 
                 if (goreBlast && ent->IsSubclassOfSentient() && goreHealth > 0 && ent->health < goreHealth) {
-                    BrutalGore_Blast(ent->entnum, origin, radius, points, ent->health <= 0 ? 1 : BrutalGore_Spared(ent) ? 2 : 0);
+                    BrutalGore_Blast(ent->entnum, origin, radius, points, BrutalGore_BlastKilled(ent, goreCam));
                 }
 
                 if (g_gametype->integer == GT_SINGLE_PLAYER && weap) {

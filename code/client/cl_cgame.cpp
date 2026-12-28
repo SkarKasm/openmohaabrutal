@@ -574,6 +574,15 @@ static qboolean CL_VR_GetWheel( int *selection, const char **names, int maxNames
 #endif
 }
 
+// Brutally MoHAA: reloading by hand (cgame cg_vrreload.cpp)
+static qboolean CL_VR_ReloadHands( int mode, qboolean *offGrip, qboolean *tap, vec3_t offBody ) {
+#if defined(USE_OPENXR)
+	return VR_ReloadHands( mode, offGrip, tap, offBody );
+#else
+	return qfalse;
+#endif
+}
+
 /*
 ====================
 CL_GetShaderPointer
@@ -938,6 +947,7 @@ void CL_InitCGameDLL( clientGameImport_t *cgi, clientGameExport_t **cge ) {
 	cgi->VR_GetWeaponPose            = CL_VR_GetWeaponPose;
 	cgi->VR_GetHandPose              = CL_VR_GetHandPose;
 	cgi->VR_GetWheel                 = CL_VR_GetWheel;
+	cgi->VR_ReloadHands              = CL_VR_ReloadHands;
 
 	cgi->fsDebug					= fs_debug;
 	cgi->TIKI_GetSkeleton			= TIKI_GetSkeletonInternal;

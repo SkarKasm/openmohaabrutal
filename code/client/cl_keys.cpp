@@ -982,12 +982,64 @@ void Key_KeynameCompletion(void (*callback)(const char *s))
 CL_InitKeyCommands
 ===================
 */
+static bool Key_IsBoundTo(const char *key, const char *binding)
+{
+    const char *now = Key_GetBinding(Key_StringToKeynum(key));
+
+    return !Q_stricmp(now ? now : "", binding);
+}
+
+/*
+===================
+Key_BrutalKeys_f
+
+Brutally MoHAA: F uses, Q and E lean, X holsters. The game's default.cfg has use on E, holster on Q
+and nothing on F and X. Run after default.cfg, and once over the player's own config: only the keys that
+still do what default.cfg gave them are changed, so a key he chose himself stays his.
+===================
+*/
+static void Key_BrutalKeys_f(void)
+{
+    cvar_t    *done  = Cvar_Get("cl_brutalKeys", "0", CVAR_ARCHIVE);
+    const bool force = !Q_stricmp(Cmd_Argv(1), "default");
+
+    if (!force && done->integer >= 3) {
+        return;
+    }
+
+    if (Key_IsBoundTo("e", "+use") && Key_IsBoundTo("f", "")) {
+        Key_SetBinding(Key_StringToKeynum("f"), "+use");
+        Key_SetBinding(Key_StringToKeynum("e"), "+leanright");
+    }
+    if (Key_IsBoundTo("q", "holster") && Key_IsBoundTo("x", "")) {
+        Key_SetBinding(Key_StringToKeynum("x"), "holster");
+        Key_SetBinding(Key_StringToKeynum("q"), "+leanleft");
+    }
+
+    if (force && Key_IsBoundTo("q", "uselast") && Key_IsBoundTo("x", "")) {
+        // (Warchest Restored's recommended keys: holster is on H there)
+        Key_SetBinding(Key_StringToKeynum("x"), "uselast");
+        Key_SetBinding(Key_StringToKeynum("q"), "+leanleft");
+    }
+
+    // prone on Z: lean left has left it for Q, or the player took it off Z himself in the controls menu
+    // (3: that one was passed over before, and left without a prone key)
+    if (Key_IsBoundTo("z", "") || (Key_IsBoundTo("z", "+leanleft") && Key_IsBoundTo("q", "+leanleft"))) {
+        Key_SetBinding(Key_StringToKeynum("z"), "prone");
+    }
+
+    if (!force) {
+        Cvar_Set("cl_brutalKeys", "3");
+    }
+}
+
 void CL_InitKeyCommands(void)
 {
     int i;
 
     // register our functions
     Cmd_AddCommand("bind", Key_Bind_f);
+    Cmd_AddCommand("brutal_keys", Key_BrutalKeys_f);
     Cmd_AddCommand("unbind", Key_Unbind_f);
     Cmd_AddCommand("altbind", Key_AltBind_f);
     Cmd_AddCommand("unaltbind", Key_Unaltbind_f);

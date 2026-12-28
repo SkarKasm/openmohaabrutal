@@ -96,3 +96,99 @@ brutalgore/bloodpool
 		alphaGen vertex
 	}
 }
+
+// (A colour here is written without brackets: with them the renderer drops the whole shader, and
+// draws whatever asked for it as if it had none.)
+
+// the sniper kill cam (cg_xray.cpp). The man seen through: the far side of his skin and clothes,
+// dark, behind everything in him; his bones and organs, lit by the cgame; and the near side, no
+// more than a sheen at its edges
+brutalgore/xrayback
+{
+	nopicmip
+	cull back
+	{
+		map $whiteimage
+		blendFunc blend
+		rgbGen const 0.055 0.012 0.012
+		alphaGen const 0.80
+	}
+}
+
+brutalgore/xraybone
+{
+	nopicmip
+	cull none
+	{
+		map $whiteimage
+		rgbGen exactVertex
+	}
+}
+
+brutalgore/xray
+{
+	nopicmip
+	{
+		map textures/brutalgore/xray.tga
+		blendFunc GL_ONE GL_ONE
+		alphaGen oneMinusDot 0.0 0.5
+	}
+}
+
+// its bullet: a copper jacket with the rifling's marks (make_brutalgore_pk3.py), then the light on it
+brutalgore/bullet
+{
+	nopicmip
+	nomipmaps
+	cull none
+	{
+		map textures/brutalgore/bullet.tga
+		rgbGen exactVertex
+	}
+	{
+		map $whiteimage
+		blendFunc GL_SRC_ALPHA GL_ONE
+		rgbGen const 1.0 0.86 0.68
+		alphaGen vertex
+	}
+}
+
+// the air behind it
+brutalgore/bullettrail
+{
+	nopicmip
+	cull none
+	{
+		clampmap textures/brutalgore/bullettrail.tga
+		blendFunc blend
+		rgbGen vertex
+		alphaGen vertex
+	}
+}
+
+// his rifle going off
+brutalgore/muzzleflash
+{
+	nopicmip
+	cull none
+	{
+		clampmap textures/brutalgore/muzzleflash.tga
+		blendFunc GL_SRC_ALPHA GL_ONE
+		rgbGen vertex
+		alphaGen vertex
+	}
+}
+
+// it again, faintly, through the bones and the flesh it is in
+brutalgore/bulletglow
+{
+	nopicmip
+	cull none
+	sort nearest
+	{
+		map $whiteimage
+		blendFunc GL_ONE GL_ONE
+		noDepthTest
+		rgbGen exactVertex
+	}
+}

@@ -1768,7 +1768,7 @@ void CG_ModelAnim(centity_t *cent, qboolean bDoShaderTime)
     memcpy(model.surfaces, s1->surfaces, MAX_MODEL_SURFACES);
 
     if (!(s1->renderfx & RF_ALWAYSDRAW) && s1->parent != ENTITYNUM_NONE && s1->parent == cg.snap->ps.clientNum
-        && ((!cg_drawviewmodel->integer && !bThirdPerson) || cg.snap->ps.stats[STAT_INZOOM])) {
+        && ((!cg_drawviewmodel->integer && !bThirdPerson) || cg.snap->ps.stats[STAT_INZOOM] || CG_XRay_Active())) {
         // hide all surfaces while zooming or if the viewmodel shouldn't be shown
         for (i = 0; i < MAX_MODEL_SURFACES; i++) {
             model.surfaces[i] |= MDL_SURFACE_NODRAW;
@@ -1886,7 +1886,8 @@ void CG_ModelAnim(centity_t *cent, qboolean bDoShaderTime)
             refEntity_t worldModel = model;
             // first person view
 
-            if (!(cg.predicted_player_state.pm_flags & PMF_CAMERA_VIEW)
+            // Brutally MoHAA: (and not while the kill cam has the view: these put it back at his eyes)
+            if (!(cg.predicted_player_state.pm_flags & PMF_CAMERA_VIEW) && !CG_XRay_Active()
                 && (cg.snap->ps.stats[STAT_HEALTH] <= 0 || cg_animationviewmodel->integer)) {
                 // use world position for this case
                 CG_OffsetFirstPersonView(&model, qtrue);
@@ -1938,7 +1939,7 @@ void CG_ModelAnim(centity_t *cent, qboolean bDoShaderTime)
             cgi.ForceUpdatePose(&model);
 
             if ((cent->currentState.eFlags & EF_UNARMED) || cg_drawviewmodel->integer <= 1
-                || cg.snap->ps.stats[STAT_INZOOM] || cg.snap->ps.stats[STAT_HEALTH] <= 0) {
+                || cg.snap->ps.stats[STAT_INZOOM] || cg.snap->ps.stats[STAT_HEALTH] <= 0 || CG_XRay_Active()) {
                 //
                 //  Added in OPM
                 //
@@ -1961,7 +1962,7 @@ void CG_ModelAnim(centity_t *cent, qboolean bDoShaderTime)
                 //
                 if ((cent->currentState.eFlags & EF_UNARMED) && cg_drawviewmodel->integer > 1
                     && !cg.snap->ps.stats[STAT_INZOOM] && cg.snap->ps.stats[STAT_HEALTH] > 0
-                    && CG_VRHandsTracked()) {
+                    && !CG_XRay_Active() && CG_VRHandsTracked()) {
                     const int iGarandHand = cgi.Surface_NameToNum(model.tiki, "garandhand");
 
                     if (iGarandHand >= 0) {
@@ -2025,7 +2026,7 @@ void CG_ModelAnim(centity_t *cent, qboolean bDoShaderTime)
                 model.renderfx |= RF_DEPTHHACK;
             }
 
-            if (!(cg.predicted_player_state.pm_flags & PMF_CAMERA_VIEW)) {
+            if (!(cg.predicted_player_state.pm_flags & PMF_CAMERA_VIEW) && !CG_XRay_Active()) {
                 //
                 // Added in OPM
                 //
@@ -2073,6 +2074,11 @@ void CG_ModelAnim(centity_t *cent, qboolean bDoShaderTime)
                 }
 
                 AnglesToAxis(cg.refdefViewAngles, cg.refdef.viewaxis);
+
+                if (cg.snap->ps.stats[STAT_HEALTH] > 0 && !cg_animationviewmodel->integer) {
+                    // Brutally MoHAA: the gun up at the eye while he aims
+                    CG_Ads_PlaceArms(&model);
+                }
             }
 
             model.renderfx &= ~(RF_FIRST_PERSON | RF_THIRD_PERSON);
@@ -2102,7 +2108,17 @@ void CG_ModelAnim(centity_t *cent, qboolean bDoShaderTime)
         CG_BrutalGore_Body(cent, &model, s1->parent);
 
         // add to refresh list
-        cgi.R_AddRefEntityToScene(&model, s1->parent);
+        {
+            // Brutally MoHAA: a gun being reloaded by hand is drawn without what is out of it
+            refEntity_t gun;
+
+            if (s1->parent == cg.snap->ps.clientNum && s1->parent != ENTITYNUM_NONE && !bThirdPerson
+                && (gun = model, CG_VRReload_Gun(&gun))) {
+                cgi.R_AddRefEntityToScene(&gun, s1->parent);
+            } else {
+                cgi.R_AddRefEntityToScene(&model, s1->parent);
+            }
+        }
         model.goreDraw  = NULL;
         model.goreMode  = 0;
         model.goreBones = NULL;

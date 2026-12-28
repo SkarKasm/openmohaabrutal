@@ -160,6 +160,10 @@ cvar_t *g_ai_noticescale;
 // Brutally MoHAA: the dead stay where they fell (the ragdolls)
 cvar_t *g_keepcorpses;
 cvar_t *g_maxcorpses;
+// Brutally MoHAA: aiming down the sights, leaning in single player, no bashing with the gun
+cvar_t *g_ads;
+cvar_t *g_lean;
+cvar_t *g_gunbash;
 cvar_t *g_ai_soundscale;
 cvar_t *ai_debug_grenades;
 
@@ -483,6 +487,9 @@ void CVAR_Init(void)
 
     g_ai_notifyradius = gi.Cvar_Get("g_ai_notifyradius", "1024", 0);
     g_ai_noticescale  = gi.Cvar_Get("g_ai_noticescale", "1", 0);
+    g_ads             = gi.Cvar_Get("g_ads", "1", CVAR_ARCHIVE);
+    g_lean            = gi.Cvar_Get("g_lean", "1", CVAR_ARCHIVE);
+    g_gunbash         = gi.Cvar_Get("g_gunbash", "0", CVAR_ARCHIVE);
     g_keepcorpses     = gi.Cvar_Get("g_keepcorpses", "1", CVAR_ARCHIVE);
     g_maxcorpses      = gi.Cvar_Get("g_maxcorpses", "24", CVAR_ARCHIVE);
     g_ai_soundscale   = gi.Cvar_Get("g_ai_soundscale", "1", 0);

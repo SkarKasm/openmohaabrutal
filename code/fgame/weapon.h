@@ -377,6 +377,8 @@ public:
 
     qboolean CheckReload(firemode_t mode);
     qboolean ShouldReload(void);
+    bool     IsReloadedByHand(void) const;
+    void     HandReload(qboolean in);
     void     SetShouldReload(qboolean should_reload);
     void     StartReloading(void);
 

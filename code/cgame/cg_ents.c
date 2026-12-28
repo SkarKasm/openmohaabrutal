@@ -535,6 +535,10 @@ void CG_AddCEntity(centity_t *cent)
         return;
     }
 
+    if (CG_XRay_HidesEntity(&cent->currentState)) {
+        return; // (the rocket, which the kill cam shows on its way)
+    }
+
     // calculate the current origin
     CG_CalcEntityLerpPositions(cent);
 

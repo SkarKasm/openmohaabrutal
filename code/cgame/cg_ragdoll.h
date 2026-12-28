@@ -68,6 +68,13 @@ extern "C" {
     // is a ragdoll); before the body becomes one (the shot that kills), the hit is kept for a
     // moment and used when it does. Host (MoHAA) space.
     void CG_Ragdoll_Hit(int entityNum, const vec3_t point, const vec3_t dir, float speed);
+    // g_organDamage: what a round went through (cg_brutalgore.cpp BG_Organs, bits as there): his
+    // body shows it (a neck that locks up, a lung coughing blood, a man who can't get up)
+    void CG_Ragdoll_Organ(int entityNum, int kinds);
+    int  CG_Ragdoll_DownedSince(int entityNum);
+    void CG_Ragdoll_OrganDown(int entityNum, int kinds, float secs); // "hrdown"
+    void CG_Ragdoll_SetPose(int entityNum, int pose);
+    int  CG_Ragdoll_BorrowPose(dtiki_t *tiki, float *raw, int n, const char *anim, float secs); // the player prone                 // "hrpose": 1 mirrored, 2 surrendering // down for good of an organ wound since then (0: not)
 
     // An explosion throws every ragdoll within radius (strength: the speed at its centre)
     void CG_Ragdoll_Explosion(const vec3_t origin, float radius, float strength);

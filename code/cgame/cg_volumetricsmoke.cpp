@@ -1340,7 +1340,9 @@ void ClientGameCommandManager::AddVSSSources()
                 }
 
                 newEnt.shaderTime = (float)(pCurrent->roll + cg.time - pCurrent->lifeTime) * 0.001;
-                cgi.R_AddRefSpriteToScene(&newEnt);
+                if (!CG_XRay_HidesSmoke(newEnt.origin)) {
+                    cgi.R_AddRefSpriteToScene(&newEnt);
+                }
             }
         } else {
             FreeVSSSource(pCurrent);

@@ -1438,6 +1438,11 @@ void CG_DrawCrosshair()
         return;
     }
 
+    if (CG_Ads_Fraction() > 0.3f) {
+        // Brutally MoHAA: he has the sights to aim with
+        return;
+    }
+
     // Fixed in OPM: R_RegisterShaderNoMip
     //  Use R_RegisterShaderNoMip, as it's UI stuff
 
@@ -1651,7 +1656,83 @@ static void CG_DrawVRWheel(void)
         cgi.R_SetColor(colour);
         cgi.R_DrawString(cgs.media.objectiveFont, names[i], x / textScale[0], y / textScale[1], -1, textScale);
     }
+    cgi.R_SetColor(NULL);
+}
 
+/*
+================
+War crimes (cg_warCrimes)
+
+A shot into an enemy who is dead, or down and dying, counts once for each body, after a grace
+time from when he went down (cg_warCrimeGrace: the rest of a burst that killed him doesn't count).
+A line comes up like a new objective, and the mission's tally goes on its end screen
+(ui_WarCrimes, cl_ui.cpp adds the row).
+================
+*/
+static int  cgWarCrimeTime;
+static char cgWarCrimeLine[64];
+
+void CG_WarCrime_Add(const char *what)
+{
+    cvar_t *n = cgi.Cvar_Get("cg_warCrimeCount", "0", 0);
+    int     count = n->integer + 1;
+
+    cgi.Cvar_Set("cg_warCrimeCount", va("%d", count));
+    cgi.Cvar_Set("ui_WarCrimes", va("%d", count));
+    Com_sprintf(cgWarCrimeLine, sizeof(cgWarCrimeLine), "War crime: %s (%d this mission)", what, count);
+    cgWarCrimeTime = cg.time ? cg.time : 1;
+    cgi.Printf("%s\n", cgWarCrimeLine);
+    cgi.S_StartLocalSound("objective_text1", qfalse);
+}
+
+// the server's word: he was killed after he gave up ("hrcrime")
+void CG_WarCrime_Charge(int entityNum, const char *what)
+{
+    static cvar_t *on;
+    if (!on) {
+        on = cgi.Cvar_Get("cg_warCrimes", "1", CVAR_ARCHIVE);
+    }
+    if (!on->integer || !CG_BrutalGore_WarCrimeMark(entityNum)) {
+        return;
+    }
+    CG_WarCrime_Add(!Q_stricmp(what, "surrendered") ? "killing a man who surrendered" : "killing a disarmed man");
+}
+
+// a new mission (its first level): the tally starts again
+void CG_WarCrime_NewLevel(const char *mapname)
+{
+    const char *base = strrchr(mapname, '/');
+    size_t      len;
+
+    base = base ? base + 1 : mapname;
+    len  = strlen(base);
+    if (len >= 2 && (base[len - 1] == '1') && (base[len - 2] == 'l' || base[len - 2] == 'L')) {
+        cgi.Cvar_Set("cg_warCrimeCount", "0");
+    }
+    cgi.Cvar_Set("ui_WarCrimes", cgi.Cvar_Get("cg_warCrimeCount", "0", 0)->string);
+    cgWarCrimeTime = 0;
+}
+
+static void CG_DrawWarCrime(void)
+{
+    float  c[4] = {1.0f, 0.22f, 0.18f, 1.0f}, x, y, w;
+    int    t = cg.time - cgWarCrimeTime;
+
+    if (!cgWarCrimeTime || t < 0 || t > 4000 || !cgs.media.objectiveFont) {
+        return;
+    }
+    c[3] = t < 3000 ? 1.0f : 1.0f - (t - 3000) / 1000.0f;
+    w    = cgi.UI_FontStringWidth(cgs.media.objectiveFont, cgWarCrimeLine, -1) * cgs.uiHiResScale[0];
+    x    = (cgs.glconfig.vidWidth - w) * 0.5f;
+    y    = cgs.glconfig.vidHeight * 0.18f;
+    {
+        // (a dark edge under it, so it reads over a bright sky or grass)
+        float sh[4] = {0, 0, 0, c[3] * 0.85f};
+        cgi.R_SetColor(sh);
+        cgi.R_DrawString(cgs.media.objectiveFont, cgWarCrimeLine, x / cgs.uiHiResScale[0] + 1, y / cgs.uiHiResScale[1] + 1, -1, cgs.uiHiResScale);
+    }
+    cgi.R_SetColor(c);
+    cgi.R_DrawString(cgs.media.objectiveFont, cgWarCrimeLine, x / cgs.uiHiResScale[0], y / cgs.uiHiResScale[1], -1, cgs.uiHiResScale);
     cgi.R_SetColor(NULL);
 }
 
@@ -1667,6 +1748,10 @@ void CG_Draw2D(void)
     if (pass) {
         // Keep damage feedback current even when the wrist panel is hidden.
         CG_UpdateVRHud();
+    }
+    if (CG_XRay_Draw2D()) {
+        CG_UpdateCountdown();
+        return; // the kill cam: no scope, no crosshair, no HUD
     }
 
     if (pass != 2) {
@@ -1687,6 +1772,7 @@ void CG_Draw2D(void)
             CG_DrawObjectives();
         }
 
+        CG_DrawWarCrime();
         CG_DrawIcons();
         CG_DrawStopwatch();
         CG_DrawSpectatorView();

@@ -7193,6 +7193,9 @@ void Actor::EventSetSayAnim(Event *ev)
     if (m_bLevelSayAnim) {
         return;
     }
+    if (G_HitReact_Mute(this)) {
+        return; // Brutally MoHAA: shot through the neck, he can't cry out (g_hitreact.cpp)
+    }
 
     name         = ev->GetConstString(1);
     parm.sayfail = true;

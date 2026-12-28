@@ -30,6 +30,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include "cg_local.h"
 #include "cg_ragdoll.h"
+#include "cg_xray.h"
 #include "../fgame/navigation_bsp.h"
 #include "../script/scriptexception.h"
 #include "../hitreact/hitreact.h"
@@ -568,6 +569,13 @@ void CG_Physics_Frame(void)
     }
 
     stepMs = cg_ragdollRealWeights->integer ? PW_STEP_MS / 2 : PW_STEP_MS;
+    {
+        // the kill cam's slow motion: shorter steps, or the bodies move only a few times a second
+        float slow = CG_XRay_Rate();
+        if (slow < 0.7f) {
+            stepMs = slow < 0.25f ? 2 : slow < 0.4f ? 4 : 8;
+        }
+    }
     budget = cg_ragdollBudget->integer;
     t0     = cgi.Milliseconds();
     PW_Movers();

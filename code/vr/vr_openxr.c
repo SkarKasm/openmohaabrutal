@@ -488,6 +488,7 @@ static struct {
 	// would be missing two frames out of three; one buffer it keeps returning
 	// to behaves like the single screen the engine thinks it has.
 	GLuint          uiTexture;
+	GLuint          uiDepth;        // for the kill cam: a scene, not only flat content
 	GLuint          uiFramebuffer;
 	qboolean        screenLayerActive;
 	qboolean        layerReady;
@@ -674,6 +675,11 @@ static struct {
 	qboolean        reloadWasDown;
 	qboolean        reloadRelease;
 	int             reloadPressedAt;
+	// Brutally MoHAA: reloading by hand (cgame cg_vrreload.cpp). 1: the tap is its, not
+	// the reload command; 2: and the free hand's grip too. Kept only while it keeps asking.
+	int             handReload;
+	int             handReloadAt;
+	qboolean        handReloadTap;
 
 	// Climbing. Both grips, because a ladder is climbed hand over hand and
 	// which hand reaches next is the player's business.
@@ -810,6 +816,7 @@ static qboolean VR_CheckResult(XrResult result, const char *what)
 
 static void VR_CreateActions(void);
 static qboolean VR_TryHolsterDraw(int hand);
+static int      VR_HandReload(void);
 static void VR_UpdateWheel(void);
 static void VR_DestroySwapchain(vrSwapchain_t *swapchain);
 static void VR_CreateBeam(void);
@@ -1903,6 +1910,11 @@ void VR_CreateSession(void)
 	VR_GenFramebuffers(1, &vr.uiFramebuffer);
 	VR_BindFramebuffer(vr.uiFramebuffer);
 	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, vr.uiTexture, 0);
+	glGenRenderbuffers(1, &vr.uiDepth);
+	glBindRenderbuffer(GL_RENDERBUFFER, vr.uiDepth);
+	glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, vr.eyeWidth, vr.eyeHeight);
+	glBindRenderbuffer(GL_RENDERBUFFER, 0);
+	glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, vr.uiDepth);
 	VR_GLDisable(GL_SCISSOR_TEST);
 	glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
 	glClear(GL_COLOR_BUFFER_BIT);
@@ -2764,8 +2776,12 @@ void VR_UpdateInput(void)
 			vr.reloadPressedAt = now;
 		} else if (!down && vr.reloadWasDown) {
 			if (now - vr.reloadPressedAt < tapMs) {
-				Cbuf_AddText("+reload\n");
-				vr.reloadRelease = qtrue;
+				if (VR_HandReload() > 0) {
+					vr.handReloadTap = qtrue;
+				} else {
+					Cbuf_AddText("+reload\n");
+					vr.reloadRelease = qtrue;
+				}
 			}
 		} else if (vr.reloadRelease) {
 			// A frame later, the way the reference does it: the game wants to
@@ -2797,7 +2813,7 @@ void VR_UpdateInput(void)
 		// The off hand draws too. Reaching across to the other hip is how a
 		// second weapon gets held, and it is half of what makes this feel like
 		// a body rather than a menu.
-		if (vr.gripHeld[0] && !vr.gripWasDown[0]) {
+		if (vr.gripHeld[0] && !vr.gripWasDown[0] && VR_HandReload() < 2) {
 			VR_TryHolsterDraw(0);
 		}
 
@@ -2805,7 +2821,7 @@ void VR_UpdateInput(void)
 
 		// Steadying a rifle with the off hand means nothing on a ladder, and
 		// the hand is busy holding on.
-		vr.stabiliseHeld = vr.climbing ? qfalse : vr.gripHeld[0];
+		vr.stabiliseHeld = (vr.climbing || VR_HandReload() >= 2) ? qfalse : vr.gripHeld[0];
 	}
 
 	VR_UpdateWheel();
@@ -3460,6 +3476,40 @@ static int VR_HolsterZone(int hand, vec3_t bodyRel)
 
 /*
 ==================
+VR_HandReload / VR_ReloadHands
+
+Brutally MoHAA: what the hands do for cgame's reloading by hand. offGrip: the free hand's grip.
+tap: the weapon hand's grip was tapped since last asked. offBody: the free hand from the head, in
+the body's frame (ahead, left, up), in engine units.
+==================
+*/
+static int VR_HandReload(void)
+{
+	return Sys_Milliseconds() - vr.handReloadAt < 300 ? vr.handReload : 0;
+}
+
+qboolean VR_ReloadHands(int mode, qboolean *offGrip, qboolean *tap, vec3_t offBody)
+{
+	if (!vr.enabled) {
+		return qfalse;
+	}
+	vr.handReload = mode;
+	vr.handReloadAt = Sys_Milliseconds();
+	if (offGrip) {
+		*offGrip = vr.climbing ? qfalse : vr.gripHeld[0];
+	}
+	if (tap) {
+		*tap = vr.handReloadTap;
+	}
+	vr.handReloadTap = qfalse;
+	if (offBody) {
+		VR_HolsterZone(0, offBody);
+	}
+	return qtrue;
+}
+
+/*
+==================
 VR_TryHolsterDraw
 
 A grip closing on a holster draws from it. Returns true when it did, so the
@@ -3818,6 +3868,8 @@ void VR_DestroySession(void)
 	if (vr.uiFramebuffer) {
 		VR_DeleteFramebuffers(1, &vr.uiFramebuffer);
 		vr.uiFramebuffer = 0;
+		glDeleteRenderbuffers(1, &vr.uiDepth);
+		vr.uiDepth = 0;
 	}
 
 	if (vr.uiTexture) {
@@ -5172,6 +5224,12 @@ world behind them.
 qboolean VR_UseScreenLayer(void)
 {
 	if (clc.state != CA_ACTIVE) {
+		return qtrue;
+	}
+
+	// Brutally MoHAA: the kill cam. Its camera flies about on its own, which on a screen in
+	// front of him is a film, and in his own two eyes a way to make him ill.
+	if (Com_KillCam() > 0) {
 		return qtrue;
 	}
 

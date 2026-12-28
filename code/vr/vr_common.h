@@ -299,6 +299,10 @@ player's feet, so the caller should skip drawing instead of using zeroes.
 */
 qboolean VR_GetHandPose(int hand, vec3_t trackingOffset, vec3_t angles, float *baseYaw);
 
+// Brutally MoHAA: the hands, for cgame's reloading by hand (see vr_openxr.c). mode 0: it isn't at it,
+// 1: the weapon hand's tap is its, 2: and the free hand's grip.
+qboolean VR_ReloadHands(int mode, qboolean *offGrip, qboolean *tap, vec3_t offBody);
+
 // How much of the head's heading the client has already written into the game's
 // view angles. The renderer takes it back off before composing the headset onto
 // the game's camera, so the same rotation is not applied twice.

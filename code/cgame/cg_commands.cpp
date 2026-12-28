@@ -5301,6 +5301,11 @@ qboolean CG_ProcessEntityCommands(int frame, int anim, int entnum, refEntity_t *
 
     tiki_cmd_t tikicmds;
 
+    if (cent && CG_XRay_Mutes(entnum, ent->tiki, anim, frame == TIKI_FRAME_ENTRY ? qtrue : qfalse)) {
+        // Brutally MoHAA: the kill cam has shown this shot already
+        return qtrue;
+    }
+
     if (cgi.Frame_Commands(ent->tiki, anim, frame, &tikicmds)) {
         current_entity        = ent;
         current_centity       = cent;
@@ -5332,6 +5337,36 @@ qboolean CG_ProcessEntityCommands(int frame, int anim, int entnum, refEntity_t *
     }
 
     return qtrue;
+}
+
+// Brutally MoHAA: only the sounds an animation starts with (the kill cam's shot, cg_xray.cpp)
+void CG_EntitySoundCommands(int anim, int entnum, refEntity_t *ent, centity_t *cent)
+{
+    tiki_cmd_t tikicmds;
+    int        i, j;
+
+    if (!cgi.Frame_Commands(ent->tiki, anim, TIKI_FRAME_ENTRY, &tikicmds)) {
+        return;
+    }
+    current_entity        = ent;
+    current_centity       = cent;
+    current_entity_number = entnum;
+    current_tiki          = ent->tiki;
+    for (i = 0; i < tikicmds.num_cmds; i++) {
+        Event *ev;
+        if (tikicmds.cmds[i].num_args < 2 || Q_stricmp(tikicmds.cmds[i].args[0], "sound")) {
+            continue;
+        }
+        ev = new Event(tikicmds.cmds[i].args[0]);
+        for (j = 1; j < tikicmds.cmds[i].num_args; j++) {
+            ev->AddToken(tikicmds.cmds[i].args[j]);
+        }
+        commandManager.SelectProcessEvent(ev);
+    }
+    current_tiki          = NULL;
+    current_entity_number = -1;
+    current_entity        = NULL;
+    current_centity       = NULL;
 }
 
 //=================

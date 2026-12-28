@@ -708,7 +708,11 @@ void CG_GameStateReceived(void)
     CG_HitReact_Clear();
 
     CG_BrutalGore_Init();
+    CG_WarCrime_NewLevel(cgs.mapname);
     CG_PlayerBody_Init();
+    CG_Ads_Init();
+    CG_VRReload_Init();
+    CG_XRay_Init();
 
     CG_RegisterSounds();
 
@@ -837,6 +841,7 @@ void CG_Shutdown(void)
     // Brutally MoHAA: the ragdolls and their physics
     CG_Ragdoll_Shutdown();
 
+    CG_XRay_Stop();
     CG_BrutalGore_Shutdown();
     L_ShutdownEvents();
     // Shutdown radar

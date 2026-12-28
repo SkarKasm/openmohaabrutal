@@ -1936,7 +1936,7 @@ void UI_Update(void)
         //  Read the current cvar value so the retail HUD can be restored
         //  without a rebuild. Desktop frames always keep their own HUD.
         //
-        if (ui_hud && !view3d->LetterboxActive() && !vrHudActive) {
+        if (ui_hud && !view3d->LetterboxActive() && !vrHudActive && !(Com_KillCam() > 0)) {
             // draw the health hud
             if (hud_health) {
                 hud_health->ForceShow();
@@ -2086,7 +2086,7 @@ void UI_Update(void)
     //  thing that covers both routes.
     if (!ui_hud || clc.state != CA_ACTIVE || view3d->LetterboxActive() || (currentMenu && currentMenu->isFullscreen())
         || server_loading || ((cl.snap.ps.pm_flags & PMF_NO_HUD) || (cl.snap.ps.pm_flags & PMF_INTERMISSION))
-        || vrHudActive) {
+        || vrHudActive || Com_KillCam() > 0) {
         if (crosshairhud) {
             crosshairhud->ForceHide();
         }
