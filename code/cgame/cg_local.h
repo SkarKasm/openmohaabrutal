@@ -913,6 +913,7 @@ extern "C" {
     void CG_BB_Clear(void);
     void CG_BB_Frame(void);
     void CG_BB_Impact(const vec3_t point, const vec3_t dir, int entityNum, int damage);
+    qboolean CG_BB_IntoWater(const vec3_t p, float amount);
     void CG_BB_Spurt(const vec3_t origin, const vec3_t dir, float speed, int count, float spread);
     void CG_BB_Drip(const vec3_t pos, const vec3_t vel, int owner);
     // a wound that keeps bleeding (cg_brutalgore.cpp keeps one of these for each)

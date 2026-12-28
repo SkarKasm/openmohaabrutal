@@ -3798,7 +3798,18 @@ int Gore_Blast( int body, const float *pose, const float origin[3], float depth,
 	return Gore_BlastAt( body, pose, origin, depth, seed, nullptr );
 }
 
+static int BlastWithin( int body, const float *pose, const float origin[3], float depth, unsigned seed, float at[3], float within );
+
 int Gore_BlastAt( int body, const float *pose, const float origin[3], float depth, unsigned seed, float at[3] ) {
+	return BlastWithin( body, pose, origin, depth, seed, at, 0 );
+}
+
+int Gore_Open( int body, const float *pose, const float origin[3], float depth, float reach, unsigned seed ) {
+	return BlastWithin( body, pose, origin, depth, seed, nullptr, reach );
+}
+
+// within: 0, or only his trunk and only so far round the place
+static int BlastWithin( int body, const float *pose, const float origin[3], float depth, unsigned seed, float at[3], float within ) {
 	Body *b = GetBody( body );
 	Model *m = b ? GetModel( b->model ) : nullptr;
 	if ( !m || !pose || b->piece || ( m->numBones < 2 && !m->head ) || depth <= 0 ) {
@@ -3867,14 +3878,15 @@ int Gore_BlastAt( int body, const float *pose, const float origin[3], float dept
 	}
 	const V3 blast = from * METRES;
 	auto Posed = [&]( V3 p, int bone ) { return Point( toPose[bone], p * ( 1.0f / METRES ) ) * METRES; };
-	const float chance = std::max( 0.05f, std::min( 0.5f, ( nearest - 0.25f ) * 0.4f ) );
+	const float chance = within > 0 ? 0.0f : std::max( 0.05f, std::min( 0.5f, ( nearest - 0.25f ) * 0.4f ) );
+	auto Spared = [&]( int bone ) { return within > 0 && ( m->side[bone] != 0 || bone == head ); };
 	V3 centre { 0, 0, 0 };
 	float least = 1e9f;
 	for ( int z = 0; z < vb.nz; z++ ) {
 		for ( int y = 0; y < vb.ny; y++ ) {
 			for ( int x = ( y + z ) & 1; x < vb.nx; x += 2 ) {
 				const int i = vb.id( x, y, z );
-				if ( vb.state[i] != gore::SOLID || vb.depth[i] != 0 || vb.boneOf[i] >= nb ) {
+				if ( vb.state[i] != gore::SOLID || vb.depth[i] != 0 || vb.boneOf[i] >= nb || Spared( vb.boneOf[i] ) ) {
 					continue;
 				}
 				const V3 q = Posed( vb.centre( x, y, z ), vb.boneOf[i] );
@@ -3900,9 +3912,10 @@ int Gore_BlastAt( int body, const float *pose, const float origin[3], float dept
 	// The side of him it was on is torn up and full of splinters, the worst of it where it caught him,
 	// less and less further along him, and none on the far end or the far side: right by it that's
 	// a limb and what's next to it, from further off more of him.
-	const float reach = 0.60f + std::max( 0.0f, std::min( 0.14f, ( nearest - 0.3f ) * 0.2f ) );
+	const float reach = within > 0 ? within : 0.60f + std::max( 0.0f, std::min( 0.14f, ( nearest - 0.3f ) * 0.2f ) );
+	const float full = within > 0 ? within * 0.5f : 0.12f;      // (torn as deep as it goes this far round it)
 	auto Near = [&]( float away, float r ) {
-		const float t = std::max( 0.0f, std::min( 1.0f, ( r - away ) / ( r - 0.12f ) ) );
+		const float t = std::max( 0.0f, std::min( 1.0f, ( r - away ) / ( r - full ) ) );
 		return t * ( 2.0f - t );
 	};
 	if ( head >= 0 && head < nb ) {     // one side of the face more than the other
@@ -3916,7 +3929,7 @@ int Gore_BlastAt( int body, const float *pose, const float origin[3], float dept
 		for ( int y = 0; y < vb.ny; y++ ) {
 			for ( int x = 0; x < vb.nx; x++ ) {
 				const int i = vb.id( x, y, z );
-				if ( vb.state[i] != gore::SOLID || vb.boneOf[i] >= nb || vb.depth[i] * vb.cell > depth * 1.7f || vb.organAt( i ) ) {
+				if ( vb.state[i] != gore::SOLID || vb.boneOf[i] >= nb || vb.depth[i] * vb.cell > depth * 1.7f || vb.organAt( i ) || Spared( vb.boneOf[i] ) ) {
 					continue;
 				}
 				const Part &pt = part[vb.boneOf[i]];
@@ -3934,7 +3947,10 @@ int Gore_BlastAt( int body, const float *pose, const float origin[3], float dept
 				}
 				const float n = Ragged( p * ( 1.0f / 0.085f ), seed ) * 0.8f + Ragged( p * ( 1.0f / 0.03f ), seed + 7 ) * 0.2f;
 				const float side = std::max( 0.0f, std::min( 1.0f, pt.head ? ( face * 2.5f + ( n - 0.5f ) * 1.2f > 0 ? 1.0f : 0.0f ) : ( face + 0.25f ) / 0.6f ) );
-				const float rag = std::max( 0.0f, std::min( 1.2f, ( n - 0.42f ) * 7.0f ) );
+				float rag = std::max( 0.0f, std::min( 1.2f, ( n - 0.42f ) * 7.0f ) );
+				if ( within > 0 ) {
+					rag = std::max( rag, std::min( 1.0f, ( close - 0.8f ) * 5.0f ) );      // (the middle of it is open, ragged or not)
+				}
 				// (his face down to the skull, not the brains behind it)
 				const float deep = pt.head ? side * std::min( 0.042f, depth * 1.6f ) * std::min( 1.0f, close * 2.0f ) : much * side * rag;
 				// (torn open or not at all: a scrape a cell deep only speckled him)
@@ -3998,14 +4014,14 @@ int Gore_BlastAt( int body, const float *pose, const float origin[3], float dept
 			rnd = rnd * 1664525u + 1013904223u;
 			return ( rnd >> 8 ) / 16777216.0f;
 		};
-		int left = 16 + (int)( std::min( depth, 0.06f ) * 550.0f );
+		int left = within > 0 ? 6 : 16 + (int)( std::min( depth, 0.06f ) * 550.0f );
 		for ( int tries = 0; tries < 4000 && left > 0 && !skin.empty(); tries++ ) {
 			const int i = skin[std::min( skin.size() - 1, (size_t)( next() * skin.size() ) )];
 			const Part &pt = part[vb.boneOf[i]];
 			const V3 p = vb.centre( i % vb.nx, ( i / vb.nx ) % vb.ny, i / ( vb.nx * vb.ny ) ), e = pt.c - pt.a;
 			const float ee = gore::dot( e, e ), t = ee > 1e-8f ? std::max( 0.0f, std::min( 1.0f, gore::dot( p - pt.a, e ) / ee ) ) : 0;
 			const float roll = next(), wide = next(), in = next();
-			if ( vb.state[i] != gore::SOLID || gore::dot( gore::norm( p - ( pt.a + e * t ) ), pt.d ) < 0.25f ||
+			if ( vb.state[i] != gore::SOLID || Spared( vb.boneOf[i] ) || gore::dot( gore::norm( p - ( pt.a + e * t ) ), pt.d ) < 0.25f ||
 				 roll > Near( gore::len( Posed( p, vb.boneOf[i] ) - centre ), reach * 1.45f ) ) {
 				continue;
 			}

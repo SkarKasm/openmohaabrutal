@@ -167,8 +167,8 @@ static qboolean BB_InWater(const vec3_t p, float *top)
     if (!(cgi.CM_PointContents(p, 0) & CONTENTS_WATER)) {
         return qfalse;
     }
-    if (cgi.R_WaterHeight) {
-        return cgi.R_WaterHeight(p, cg.time, top) && p[2] <= *top;
+    if (cgi.R_WaterHeight && cgi.R_WaterHeight(p, cg.time, top)) {
+        return p[2] <= *top;
     }
     VectorCopy(p, q);
     for (i = 0; i < 64; i++) {
@@ -220,9 +220,20 @@ static void BB_IntoWater(const vec3_t p, float top, float amount)
         w->y += (p[1] - w->y) * f;
     }
     w->z = top;
-    w->amount += amount;
+    w->amount += amount * 3;
     w->amount = w->amount > 40 ? 40 : w->amount;
     w->last   = cg.time ? cg.time : 1;
+}
+
+// blood let out here, if here is in water (or a hand's breadth into it, over the bottom): it is in the water, not on the ground
+qboolean CG_BB_IntoWater(const vec3_t p, float amount)
+{
+    float top;
+    if (!BB_On() || !bbWaterShader || !BB_InWater(p, &top) || top - p[2] < 3) {
+        return qfalse;
+    }
+    BB_IntoWater(p, top, amount);
+    return qtrue;
 }
 
 static void BB_DrawWater(float sec)
@@ -267,7 +278,7 @@ static void BB_DrawWater(float sec)
             top = w->z;
         }
         alpha = w->amount * 0.7f + 0.15f;
-        alpha = (alpha > 1 ? 1 : alpha) * (age < 0.4f ? 1 : (1 - age) / 0.6f) * 0.62f;
+        alpha = (alpha > 1 ? 1 : alpha) * (age < 0.4f ? 1 : (1 - age) / 0.6f) * 0.8f;
         // a cloud in the middle and four about it, stirred by the water
         for (n = 0; n < 5; n++) {
             polyVert_t verts[4];
@@ -278,7 +289,7 @@ static void BB_DrawWater(float sec)
                 float x = (k == 0 || k == 3 ? -r : r), y = (k < 2 ? -r : r);
                 verts[k].xyz[0] = cx + x * c - y * s;
                 verts[k].xyz[1] = cy + x * s + y * c;
-                verts[k].xyz[2] = top + dx * (verts[k].xyz[0] - w->x) + dy * (verts[k].xyz[1] - w->y) + 0.5f + n * 0.04f;
+                verts[k].xyz[2] = top + dx * (verts[k].xyz[0] - w->x) + dy * (verts[k].xyz[1] - w->y) + 1.0f + n * 0.04f;
                 verts[k].st[0]  = x > 0 ? 1 : 0;
                 verts[k].st[1]  = y > 0 ? 1 : 0;
                 // (thinned by the water, light comes through it: redder than on the ground)
@@ -1523,6 +1534,10 @@ void CG_BB_Frame(void)
                 CG_Trace(&tr, d->traced, vec3_origin, vec3_origin, d->pos, ENTITYNUM_NONE, MASK_SOLID, qfalse, qfalse, "BrutalBlood drop");
                 d->lastTrace = cg.time;
                 if (!tr.startsolid && tr.fraction < 1.0f && BB_Glance(d, &tr)) {
+                    continue;
+                }
+                if ((tr.fraction < 1.0f || tr.startsolid) && CG_BB_IntoWater(tr.startsolid ? d->traced : tr.endpos, 0.15f * d->amount)) {
+                    d->life = 0; // (through the water to the bottom in one step)
                     continue;
                 }
                 if (tr.fraction < 1.0f || tr.startsolid) {

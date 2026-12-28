@@ -1075,6 +1075,7 @@ typedef struct {
     int iNumMarkFragment;
     int frameCount;
     qboolean hasLightmap;
+    int shownFrame; // Brutal gore: tr.frameCount as it was last in a scene (R_WaterHeight)
 } bmodel_t;
 
 typedef struct {

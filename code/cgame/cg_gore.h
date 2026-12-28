@@ -134,6 +134,8 @@ float       Gore_FromNeck( int body, const float *pose, const float from[3], con
 // at: that place (the pose's space).
 int         Gore_Blast( int body, const float *pose, const float origin[3], float depth, unsigned seed );
 int         Gore_BlastAt( int body, const float *pose, const float origin[3], float depth, unsigned seed, float at[3] );
+// the same, but only his trunk where it is nearest origin, and no further round that than reach (metres)
+int         Gore_Open( int body, const float *pose, const float origin[3], float depth, float reach, unsigned seed );
 
 // a blast right at his chest breaks his ribs away where it caught him (at: Gore_BlastAt's, the pose's
 // space; radius in metres), never his backbone: how much bone went, 0 if there are no ribs there

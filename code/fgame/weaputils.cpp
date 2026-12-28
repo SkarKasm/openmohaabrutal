@@ -2203,7 +2203,9 @@ it off his health, and he fell over with nothing on him. The rounds that did it 
 */
 void BrutalGore_ScriptHit(Entity *ent, Vector dir, float damage)
 {
-    const int rounds = damage >= ent->health ? 3 : 2;
+    // (a machine gun's burst: more of it in the one that kills him)
+    const bool kills  = damage >= ent->health;
+    const int  rounds = kills ? 6 : 3;
     int       i;
 
     if (dir.length() < 0.01f) {
@@ -2228,8 +2230,8 @@ void BrutalGore_ScriptHit(Entity *ent, Vector dir, float damage)
         gi.MSG_WriteFloat(dir[2]);
         gi.MSG_WriteByte(location + 1);
         gi.MSG_WriteShort(60);
-        gi.MSG_WriteByte(BG_CALIBRE_RIFLE | (BrutalGore_Spared(ent) ? BG_CALIBRE_SPARED : 0));
-        gi.MSG_WriteByte(BG_HIT_SCRIPT);
+        gi.MSG_WriteByte(BG_CALIBRE_HEAVY | (BrutalGore_Spared(ent) ? BG_CALIBRE_SPARED : 0));
+        gi.MSG_WriteByte(BG_HIT_SCRIPT | (kills && i == rounds - 1 ? BG_HIT_SCRIPTKILL : 0));
         gi.MSG_WriteShort(-1);
         gi.MSG_EndCGM();
     }

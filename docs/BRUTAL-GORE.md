@@ -256,10 +256,14 @@ if one is different (`ScriptMaster::ArchiveScriptSums`). Older saves (version 80
   seconds and seep for 40, whether he is dead or not.
 - **Blood in water.** A drop that falls in water, or a wound under it, colours it: patches that spread, join and thin
   out in `cg_bloodTime` (cg_brutalblood.cpp). The renderer says how high the water is drawn there, waves with it
-  (`R_WaterHeight`): the water brush is often higher than what is seen.
+  (`R_WaterHeight`): the water brush is often higher than what is seen. A sheet that a script has hidden doesn't
+  count (Omaha has a calm sea and a rough one), and what reaches the bottom through the water is in the water.
 - **Our own men are wounded** like anyone, alive too. `g_allyWounds 0`: only once they are dead, as before. What kills
   them has not changed: the organ and head rules are still for the enemy only.
-- **The medics' patient** (`*_patient` models) has his belly torn open and his guts out (`BG_Patient`).
+- **The medics' patient** (`*_patient` models) has his belly torn open and his guts out (`BG_Patient`). Only that: `Gore_Open`
+  cuts his trunk and nothing further round the place than it is told.
+- **Shot by the script** (`global/bullethit.scr`): the damage says 17, `MOD_IMPACT`, and means a bullet. The burst
+  that kills him (`BG_HIT_SCRIPTKILL`) tears his chest and his belly open.
 - **Riding with others** (cg_playerbody.cpp, `cg_playerRide 1`). In the landing craft and in Spearhead's C-47 the
   player's body does as the man beside him does, in that man's animation as it plays, with a copy of what he holds (on the boat his own
   Thompson, which the script only gives him as the ramp goes down). His view ducks with that man's.

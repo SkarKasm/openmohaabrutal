@@ -920,6 +920,10 @@ static void BG_Pool(bgEnt_t *e, const refEntity_t *model)
     end[2] -= 96;
     CG_Trace(&tr, start, vec3_origin, vec3_origin, end, e->entityNum, MASK_SOLID, qfalse, qfalse, "BrutalGore pool");
     e->nextPool = cg.time + 600;
+    if (CG_BB_IntoWater(start, 0.8f)) {
+        e->poolSteps++;
+        return; // (lying in water: it goes red round him)
+    }
     if (tr.fraction >= 1.0f || tr.startsolid || tr.plane.normal[2] < 0.6f) {
         return; // (nothing level under him yet: still falling, or on a slope it would run off)
     }
@@ -2548,6 +2552,40 @@ static qboolean BG_XRay(bgEnt_t *e, refEntity_t *model, int parent)
 
 /*
 =================
+BG_OpenFront
+
+Torn open in front, so high above the small of his back (0.13 his belly, 0.30 his chest): no deeper
+than depth and no further round it than reach (metres), and the rest of him left alone. How much came off, -1 if it can't be done now.
+=================
+*/
+static int BG_OpenFront(bgEnt_t *e, bgModel_t *m, float height, float depth, float reach, unsigned seed)
+{
+    vec3_t up, left, front, from, spine;
+    int    k, b[4];
+
+    b[0] = BG_BoneIndex(m, "Spine");
+    b[1] = BG_BoneIndex(m, "Spine2");
+    b[2] = BG_BoneIndex(m, "L UpperArm");
+    b[3] = BG_BoneIndex(m, "R UpperArm");
+    if (b[0] < 0 || b[1] < 0 || b[2] < 0 || b[3] < 0 || !BG_Pose(e) || !BG_EnsureBody(e)) {
+        return -1;
+    }
+    VectorCopy(e->pose + b[0] * 12 + 9, spine);
+    VectorSubtract(e->pose + b[1] * 12 + 9, spine, up);
+    VectorSubtract(e->pose + b[2] * 12 + 9, e->pose + b[3] * 12 + 9, left);
+    VectorNormalize(up);
+    CrossProduct(left, up, front);
+    if (VectorNormalize(front) < 0.001f) {
+        return -1;
+    }
+    for (k = 0; k < 3; k++) {
+        from[k] = spine[k] + (front[k] * 0.45f + up[k] * height) / bgUnitLoaded;
+    }
+    return Gore_Open(e->body, e->pose, from, depth, reach, seed);
+}
+
+/*
+=================
 BG_ScriptShot
 
 A script's bullet (BG_HIT_SCRIPT) has no place on him: it goes in at his breastbone or his belly, a
@@ -2663,6 +2701,13 @@ void CG_BrutalGore_ParseHit(void)
         BG_Hold(entityNum, point, dir, damage, location, calibre & ~BG_CALIBRE_SPARED);
     } else {
         BG_QueueShot(entityNum, point, dir, damage, location, calibre);
+        bgEnt_t *e = (maybe & BG_HIT_SCRIPTKILL) ? BG_Ent(entityNum) : NULL;
+        if (e && e->model >= 0 && e->model < BG_MAX_MODELS
+            && BG_OpenFront(e, &bgModels[e->model], 0.11f, 0.055f, 0.14f + 0.04f * random(), (unsigned)rand()) > 0) {
+            BG_OpenFront(e, &bgModels[e->model], 0.30f, 0.045f, 0.12f + 0.05f * random(), (unsigned)rand());
+            e->edgeLeft = 4; // (and it pours out of what is torn)
+            e->edgeNext = cg.time;
+        }
     }
 
     // Brutally MoHAA: the same bullet pushes the body, alive (HitReact stagger) or dead (ragdoll)
@@ -3249,8 +3294,7 @@ bleeding a while.
 static void BG_Patient(bgEnt_t *e, refEntity_t *model)
 {
     bgModel_t *m;
-    vec3_t     up, left, front, from, at, spine;
-    int        mi, k, b[5];
+    int        mi, k;
 
     if (!e->tiki || !Q_stristr(e->tiki->name, "_patient") || !cg_goreGuts->integer) {
         return;
@@ -3272,25 +3316,10 @@ static void BG_Patient(bgEnt_t *e, refEntity_t *model)
     m           = &bgModels[mi];
     e->model    = mi;
     e->numBones = m->numBones;
-    b[0]        = BG_BoneIndex(m, "Spine");
-    b[1]        = BG_BoneIndex(m, "Spine2");
-    b[2]        = BG_BoneIndex(m, "L UpperArm");
-    b[3]        = BG_BoneIndex(m, "R UpperArm");
-    if (b[0] < 0 || b[1] < 0 || b[2] < 0 || b[3] < 0 || !BG_Pose(e) || !BG_EnsureBody(e)) {
+    k           = BG_OpenFront(e, m, 0.13f, 0.055f, 0.13f, 29);
+    if (k < 0) {
         return;
     }
-    VectorCopy(e->pose + b[0] * 12 + 9, spine);
-    VectorSubtract(e->pose + b[1] * 12 + 9, spine, up);
-    VectorSubtract(e->pose + b[2] * 12 + 9, e->pose + b[3] * 12 + 9, left);
-    VectorNormalize(up);
-    CrossProduct(left, up, front);
-    if (VectorNormalize(front) < 0.001f) {
-        return;
-    }
-    for (k = 0; k < 3; k++) {
-        from[k] = spine[k] + (front[k] * 0.45f + up[k] * 0.09f) / bgUnitLoaded;
-    }
-    k = Gore_BlastAt(e->body, e->pose, from, 0.055f, 29, at);
     if (cg_goreDebug->integer) {
         cgi.Printf("brutal gore: %d, a medic's patient, opened: %d voxels\n", e->entityNum, k);
     }

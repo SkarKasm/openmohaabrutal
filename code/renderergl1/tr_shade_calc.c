@@ -1958,6 +1958,7 @@ static qboolean R_WaterTriangle( const shader_t *shader, const vec3_t at, float 
 
 qboolean R_WaterHeight( const vec3_t at, int time, float *height ) {
 	static int			list[MAX_WATER_SURFACES], num, listSurfaces;
+	static bmodel_t		*of[MAX_WATER_SURFACES];    // the script's brush model it belongs to, NULL: the world itself
 	static msurface_t	*listFor;
 	static char			listName[MAX_QPATH];
 	float				found[8], best;
@@ -1972,6 +1973,13 @@ qboolean R_WaterHeight( const vec3_t at, int time, float *height ) {
 			const msurface_t *s = &tr.world->surfaces[i];
 			if ( s->shader && s->data && ( s->shader->contentFlags & CONTENTS_WATER )
 				&& ( *s->data == SF_GRID || *s->data == SF_FACE || *s->data == SF_TRIANGLES ) ) {
+				of[num] = NULL;
+				for ( j = 1; j < tr.world->numBmodels; j++ ) {
+					bmodel_t *b = &tr.world->bmodels[j];
+					if ( s >= b->firstSurface && s < b->firstSurface + b->numSurfaces ) {
+						of[num] = b;
+					}
+				}
 				list[num++] = i;
 			}
 		}
@@ -1985,6 +1993,10 @@ qboolean R_WaterHeight( const vec3_t at, int time, float *height ) {
 		float				z;
 		qboolean			on = qfalse;
 
+		// (Omaha has two seas, and the script hides one)
+		if ( of[i] && tr.frameCount - of[i]->shownFrame > 4 ) {
+			continue;
+		}
 		if ( *s->data == SF_GRID ) {
 			const srfGridMesh_t *g = (const srfGridMesh_t *)s->data;
 			if ( at[0] < g->meshBounds[0][0] || at[0] > g->meshBounds[1][0] || at[1] < g->meshBounds[0][1] || at[1] > g->meshBounds[1][1] ) {

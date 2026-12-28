@@ -775,6 +775,8 @@ movement on the server game.
 // or: a script's doing (global/bullethit.scr: damage out of nowhere, no round and no place). The client puts it in
 // his chest or his belly, by the hit location, and he bleeds hard from it
 #define BG_HIT_SCRIPT 4
+// and it is the one that killed him (it tears his belly open)
+#define BG_HIT_SCRIPTKILL 8
     // and a blast that does damage (the game's own explosions send the client no effect to know
     // them by): whom it hurt (short, ENTITYNUM_NONE: the blast itself), where it went off (3 floats),
     // its radius (float), the damage (short), whether that killed him (byte; 2: one of ours, alive)
