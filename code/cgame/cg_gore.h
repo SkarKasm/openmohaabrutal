@@ -39,7 +39,7 @@ typedef struct {
 	float   restEntry[3], restExit[3], restDir[3];     // the same in the rest pose (Gore_RestToPose)
 } goreShot_t;
 
-#define GORE_DETAILS    3
+#define GORE_DETAILS    4
 
 // one blood: the flesh, the runs, the soaked cloth, what is in the air and what is on the ground
 #define GORE_BLOOD_R    0.19f

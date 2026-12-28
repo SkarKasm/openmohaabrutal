@@ -248,6 +248,17 @@ somewhere in the middle of another, and crashed. A save now has a sum of each ru
 if one is different (`ScriptMaster::ArchiveScriptSums`). Older saves (version 80) still load, unchecked.
 
 
+## Many wounded in sight
+
+- A man's voxel body takes about a fifteenth of a second to make, on another thread. Nothing in a fight waits for it:
+  a shot at someone whose body isn't there yet waits in the queue (`BG_ShotLater`), and men of the same meshes and
+  skeleton share one (`bgModel_t.sameAs`). Only one blast, tearing or severing is worked out in a frame.
+- Four details (`GORE_DETAILS`, `BG_Detail`), by distance and by how many wounded are nearer. From the second on the
+  cut skin and the soaked cloth are coarser too (`SkinViews`, `SoakViews`), not only the walls and bones; the furthest
+  has no soak, no runs and no inside. A badly blasted man is about 80000, 35000, 16000 and 7000 triangles.
+- `MAX_BODIES` (48) wounded and pieces are kept. Out of room, the one longest unseen, then the furthest, loses his
+  wounds; the medic's patient goes last, and is opened again if he does.
+
 ## Omaha, and other scenes the scripts play
 
 - **Men a script shoots.** `global/bullethit.scr` sends damage with no shooter and from no place, so the men on the

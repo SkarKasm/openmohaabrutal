@@ -140,6 +140,8 @@ functions exported to the main executable
         int (*FS_WriteFile)(const char *qpath, const void *buffer, int size);
         // Brutally MoHAA: the time spent waiting for files since last asked (cg_goreSlowLog)
         void (*FS_WaitStats)(double *ms, int *files, char *slowest, int size);
+        // and by the parts of the engine since last asked: commands, server, client, sending the picture, sound
+        void (*Com_SlowTimes)(int ms[5]);
         void (*FS_WriteTextFile)(const char *qpath, const void *buffer, int size);
         char** (*FS_ListFilteredFiles)(const char* path, const char* extension, const char* filter, qboolean wantSubs, int* numfiles, qboolean allowNonPureFilesOnDisk);
         void (*FS_FreeFileList)(char **list);

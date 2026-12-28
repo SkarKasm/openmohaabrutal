@@ -61,7 +61,7 @@ namespace {
 float METRES = 0.0254f;             // a model unit in metres (RTCW: an inch; Gore_SetUnits)
 const float INCH = 0.0254f;         // an inch in metres, for sizes given in inches
 const int MAX_MODELS = 64;
-const int MAX_BODIES = 36;          // bodies and the pieces shot off them
+const int MAX_BODIES = 48;          // bodies and the pieces shot off them
 const int MAX_BONES = 128;
 
 // --------------------------------------------------------------------------- the .mds file
@@ -295,7 +295,13 @@ struct Body {
 	std::vector<std::vector<int>> subI;
 	// the walls and the bones, all of them (0) and coarser for further off (BuildViews): which
 	// vertexes, and the triangles between those
-	struct View { std::vector<int> fv, fi, bv, bt; };
+	struct View {
+		std::vector<int> fv, fi, bv, bt;
+		// (coarser ones only: the cut skin's pieces as subV and subI, and which of soakV with its triangles)
+		std::vector<std::vector<float>> subV;
+		std::vector<std::vector<int>> subI;
+		std::vector<int> sv, si;
+	};
 	View view[GORE_DETAILS];
 	int detail = 0;
 	// blood soaked into the cloth round the wounds (BuildSoak): points of the skin, how far each
@@ -1286,6 +1292,7 @@ int BoneCell( const gore::VoxelBody &vb, V3 p ) {
 void BonesShown( Body &b, const Model &m );
 void BuildViews( Body &b, const Model &m );
 void BuildSoak( Body &b, const Model &m );
+void SoakViews( Body &b, const Model &m );
 
 void Rebuild( Body &b ) {
 	Model *m = GetModel( b.model );
@@ -1300,6 +1307,7 @@ void Rebuild( Body &b ) {
 	BonesShown( b, *m );
 	BuildViews( b, *m );
 	BuildSoak( b, *m );
+	SoakViews( b, *m );
 	b.dirty = false;
 	b.rebuilds++;
 }
@@ -1527,8 +1535,108 @@ void BonesShown( Body &b, const Model &m ) {
 // drawn as one of them. And what is drawn close up shares its corners.
 
 float ViewCell( int detail ) {
-	static const float size[GORE_DETAILS] = { 0, 0.022f, 0.045f };      // metres
+	static const float size[GORE_DETAILS] = { 0, 0.022f, 0.045f, 0.09f };      // metres
 	return size[detail];
+}
+
+// The cut skin is as many triangles as the walls behind it, and the soaked cloth as many again: coarser
+// too, on a grid of its own in each of the model's triangles (so a piece stays in the plane it was in).
+struct SkinGrid {
+	int n;
+	SkinGrid( const Surf &sf, int tri, float cell ) {
+		const V3 a = sf.xyz[sf.tri[tri * 3]], b = sf.xyz[sf.tri[tri * 3 + 1]], c = sf.xyz[sf.tri[tri * 3 + 2]];
+		const float most = std::max( gore::len( a - b ), std::max( gore::len( b - c ), gore::len( c - a ) ) );
+		n = std::max( 1, std::min( 1000, (int)lrintf( most / cell ) ) );
+	}
+	void Snap( const float *w, int &x, int &y ) const {
+		x = std::max( 0, std::min( n, (int)lrintf( w[0] * n ) ) );
+		y = std::max( 0, std::min( n - x, (int)lrintf( w[1] * n ) ) );
+	}
+};
+
+void SkinViews( Body &b, const Model &m ) {
+	static const float size[GORE_DETAILS] = { 0, 0.012f, 0.03f, 0.07f };      // metres
+	for ( int d = 1; d < GORE_DETAILS; d++ ) {
+		Body::View &v = b.view[d];
+		v.subV.assign( b.sub.size(), std::vector<float>() );
+		v.subI.assign( b.sub.size(), std::vector<int>() );
+		for ( size_t s = 0; s < b.sub.size() && s < m.surfs.size(); s++ ) {
+			const std::vector<float> &sub = b.sub[s];
+			std::vector<float> &sv = v.subV[s];
+			std::unordered_map<int, int> at;
+			std::unordered_map<uint64_t, bool> have;
+			SkinGrid g( m.surfs[s], 0, size[d] );
+			int tri = -1;
+			for ( size_t i = 0; i + VRG_SUB_FLOATS <= sub.size(); i += VRG_SUB_FLOATS ) {
+				if ( (int)sub[i] != tri ) {
+					tri = (int)sub[i];
+					at.clear();
+					have.clear();
+					g = SkinGrid( m.surfs[s], tri, size[d] );
+				}
+				const float *w = &sub[i + 1];
+				int x[3], y[3], id[3];
+				for ( int k = 0; k < 3; k++ ) {
+					g.Snap( w + k * 3, x[k], y[k] );
+				}
+				// (gone to a line, or turned over by it)
+				const int area = ( x[1] - x[0] ) * ( y[2] - y[0] ) - ( x[2] - x[0] ) * ( y[1] - y[0] );
+				const float was = ( w[3] - w[0] ) * ( w[7] - w[1] ) - ( w[6] - w[0] ) * ( w[4] - w[1] );
+				if ( !area || ( area > 0 ) != ( was > 0 ) ) {
+					continue;
+				}
+				for ( int k = 0; k < 3; k++ ) {
+					auto in = at.emplace( x[k] * 1024 + y[k], (int)( sv.size() / VRG_SUBVERT_FLOATS ) );
+					if ( in.second ) {
+						const float p = x[k] / (float)g.n, q = y[k] / (float)g.n;
+						sv.insert( sv.end(), { sub[i], p, q, 1.0f - p - q } );
+					}
+					id[k] = in.first->second;
+				}
+				int o[3] = { id[0], id[1], id[2] };
+				std::sort( o, o + 3 );
+				if ( have.emplace( ( (uint64_t)( o[0] & 0x1fffff ) << 42 ) | ( (uint64_t)( o[1] & 0x1fffff ) << 21 ) | ( o[2] & 0x1fffff ), true ).second ) {
+					v.subI[s].insert( v.subI[s].end(), id, id + 3 );
+				}
+			}
+		}
+	}
+}
+
+// (after BuildSoak; none at all on the furthest)
+void SoakViews( Body &b, const Model &m ) {
+	static const float size[GORE_DETAILS] = { 0, 0.02f, 0.045f, 0 };      // metres
+	for ( int d = 1; d < GORE_DETAILS; d++ ) {
+		Body::View &v = b.view[d];
+		v.sv.clear();
+		v.si.clear();
+		if ( size[d] <= 0 || b.soakV.empty() ) {
+			continue;
+		}
+		std::vector<int> to( b.soakV.size() );
+		std::unordered_map<uint64_t, int> at;
+		std::unordered_map<uint64_t, bool> have;
+		for ( size_t i = 0; i < b.soakV.size(); i++ ) {
+			const Body::Soak &k = b.soakV[i];
+			int x, y;
+			SkinGrid( m.surfs[k.surf], k.tri, size[d] ).Snap( k.b, x, y );
+			auto in = at.emplace( ( (uint64_t)k.surf << 48 ) | ( (uint64_t)k.tri << 24 ) | ( x * 1024 + y ), (int)v.sv.size() );
+			if ( in.second ) {
+				v.sv.push_back( (int)i );
+			}
+			to[i] = in.first->second;
+		}
+		for ( size_t t = 0; t + 2 < b.soakI.size(); t += 3 ) {
+			const int id[3] = { to[b.soakI[t]], to[b.soakI[t + 1]], to[b.soakI[t + 2]] };
+			int o[3] = { id[0], id[1], id[2] };
+			std::sort( o, o + 3 );
+			// (once only: twice over the same place would darken it twice)
+			if ( o[0] != o[1] && o[1] != o[2] &&
+				 have.emplace( ( (uint64_t)( o[0] & 0x1fffff ) << 42 ) | ( (uint64_t)( o[1] & 0x1fffff ) << 21 ) | ( o[2] & 0x1fffff ), true ).second ) {
+				v.si.insert( v.si.end(), id, id + 3 );
+			}
+		}
+	}
 }
 
 void BuildViews( Body &b, const Model &m ) {
@@ -1565,7 +1673,7 @@ void BuildViews( Body &b, const Model &m ) {
 			const int q0 = to[i0], q1 = to[i1], q2 = to[i2];
 			// not a triangle joining parts far apart in the skeleton (an arm and the hip it touched
 			// in the base pose): posed, it stretched into a strip across the gap
-			if ( q0 == q1 || q1 == q2 || q0 == q2 || BoneDist( m, f.bone[i0], f.bone[i1] ) > 2 ||
+			if ( q0 == q1 || q1 == q2 || q0 == q2 || ( d >= 2 && !f.wound[i0] && !f.wound[i1] && !f.wound[i2] ) || BoneDist( m, f.bone[i0], f.bone[i1] ) > 2 ||
 				 BoneDist( m, f.bone[i1], f.bone[i2] ) > 2 || BoneDist( m, f.bone[i0], f.bone[i2] ) > 2 ) {
 				continue;
 			}
@@ -1594,6 +1702,7 @@ void BuildViews( Body &b, const Model &m ) {
 			}
 		}
 	}
+	SkinViews( b, m );
 	// the cut skin's pieces, corners shared
 	b.subV.assign( b.sub.size(), std::vector<float>() );
 	b.subI.assign( b.sub.size(), std::vector<int>() );
@@ -1777,8 +1886,10 @@ void BuildSoak( Body &b, const Model &m ) {
 void SoakColours( Body &b ) {
 	const int now = goreNow;
 	const float wet[3] = { GORE_BLOOD_R * 1.5f, GORE_BLOOD_G * 3.0f, GORE_BLOOD_B * 3.0f };
-	for ( size_t i = 0; i < b.soakV.size(); i++ ) {
-		const Body::Soak &k = b.soakV[i];
+	const std::vector<int> &sv = b.view[b.detail].sv;
+	const size_t num = b.detail ? sv.size() : b.soakV.size();
+	for ( size_t i = 0; i < num; i++ ) {
+		const Body::Soak &k = b.soakV[b.detail ? sv[i] : i];
 		const float age = std::max( 0, now - k.born ) / (float)SOAK_MS;
 		const float far = SOAK_REACH * ( age >= 1 ? 1.0f : 0.25f + 0.75f * ( 1 - ( 1 - age ) * ( 1 - age ) ) );
 		float a = std::max( 0.0f, std::min( 1.0f, ( far - k.dist ) / ( SOAK_REACH * 0.45f ) ) );
@@ -1910,6 +2021,7 @@ void RebuildSoon( Body &b, Model *m ) {
 		BonesShown( *s, *m );
 		BuildViews( *s, *m );
 		BuildSoak( *s, *m );
+		SoakViews( *s, *m );
 	};
 	rebuilder.Add( b.job );
 }
@@ -5672,7 +5784,7 @@ static const vrGoreDraw_t *RunsIntoDraw( Body &b ) {
 	vrGoreDraw_t &dr = b.draw;
 	BodyRuns *r = b.runs.get();
 	const int rv = r && r->built ? (int)r->rxyz.size() / 3 : 0;
-	const bool runs = rv && !r->ridx.empty();
+	const bool runs = rv && !r->ridx.empty() && b.detail < GORE_DETAILS - 1;
 	if ( !runs && b.gidx.empty() ) {
 		dr.numFleshVerts = b.fleshVerts;
 		dr.numFleshIndexes = b.fleshIndexes;
@@ -6274,9 +6386,14 @@ const vrGoreDraw_t *Gore_Draw( int body, const float *pose, const float ambient[
 		o.keep = b->keep[s].data();
 		o.numSub = (int)( b->sub[s].size() / VRG_SUB_FLOATS );
 		o.sub = b->sub[s].data();
-		o.numSubVerts = (int)( b->subV[s].size() / VRG_SUBVERT_FLOATS );
-		o.subVerts = b->subV[s].data();
-		o.subIndexes = b->subI[s].data();
+		const Body::View &skin = b->view[b->detail];
+		const bool far = b->detail && skin.subV.size() == b->subV.size();
+		const std::vector<float> &sv = far ? skin.subV[s] : b->subV[s];
+		const std::vector<int> &si = far ? skin.subI[s] : b->subI[s];
+		o.numSub = (int)( si.size() / 3 );
+		o.numSubVerts = (int)( sv.size() / VRG_SUBVERT_FLOATS );
+		o.subVerts = sv.data();
+		o.subIndexes = si.data();
 	}
 
 	std::vector<Xf> bones( m->numBones );
@@ -6515,13 +6632,14 @@ const vrGoreDraw_t *Gore_Draw( int body, const float *pose, const float ambient[
 	b->fleshVerts = dr.numFleshVerts;
 	b->fleshIndexes = dr.numFleshIndexes;
 	// the soaked cloth: points of the skin as it is posed
-	if ( !b->soakI.empty() ) {
-		const size_t ns = b->soakV.size();
+	const std::vector<int> &soakIdx = b->detail ? vw.si : b->soakI;
+	if ( !soakIdx.empty() ) {
+		const size_t ns = b->detail ? vw.sv.size() : b->soakV.size();
 		b->sxyz.resize( ns * 3 );
 		b->snrm.resize( ns * 3 );
 		b->srgba.resize( ns * 4 );
 		for ( size_t i = 0; i < ns; i++ ) {
-			const Body::Soak &k = b->soakV[i];
+			const Body::Soak &k = b->soakV[b->detail ? vw.sv[i] : i];
 			const Surf &sf = m->surfs[k.surf];
 			V3 p { 0, 0, 0 }, n { 0, 0, 0 };
 			for ( int c = 0; c < 3; c++ ) {
@@ -6536,11 +6654,11 @@ const vrGoreDraw_t *Gore_Draw( int body, const float *pose, const float ambient[
 			memcpy( &b->snrm[i * 3], &n, sizeof( float ) * 3 );
 		}
 		dr.numSoakVerts = (int)ns;
-		dr.numSoakIndexes = (int)b->soakI.size();
+		dr.numSoakIndexes = (int)soakIdx.size();
 		dr.soakXyz = b->sxyz.data();
 		dr.soakNormal = b->snrm.data();
 		dr.soakRGBA = b->srgba.data();
-		dr.soakIndexes = b->soakI.data();
+		dr.soakIndexes = soakIdx.data();
 		SoakColours( *b );
 	}
 	return RunsIntoDraw( *b );

@@ -503,12 +503,14 @@ void SCR_SimpleUpdateScreen( void ) {
 		UpdateStereoSide( STEREO_CENTER );
 	}
 
+	const int from = Sys_Milliseconds();
 	if( com_speeds->integer ) {
 		re.EndFrame( &time_frontend, &time_backend );
 	}
 	else {
 		re.EndFrame( NULL, NULL );
 	}
+	time_slow[3] += Sys_Milliseconds() - from;
 }
 
 /*

@@ -139,6 +139,16 @@ int protocol_version_full;
 
 // com_speeds times
 int		time_game;
+int		time_slow[5];
+
+// Brutally MoHAA: where the time went since last asked (cgame cg_goreSlowLog)
+void Com_SlowTimes( int ms[5] ) {
+	int i;
+	for ( i = 0; i < 5; i++ ) {
+		ms[i] = time_slow[i];
+		time_slow[i] = 0;
+	}
+}
 int		time_frontend;		// renderer frontend time
 int		time_backend;		// renderer backend time
 
@@ -2403,10 +2413,14 @@ void Com_Frame( void ) {
     msec = com_frameTime - lastTime;
 
 #ifndef DEDICATED
+	{
+		const int from = Sys_Milliseconds();
 	if (com_dedicated->integer || CL_FinishedIntro())
 	{
 		Cbuf_Execute(0);
 		SV_CheckSaveGame();
+	}
+		time_slow[0] += Sys_Milliseconds() - from;
 	}
 #else
 	// Fixed in OPM
@@ -2431,7 +2445,11 @@ void Com_Frame( void ) {
         timeBeforeServer = Sys_Milliseconds();
     }
 
-	SV_Frame( msec );
+	{
+		const int from = Sys_Milliseconds();
+		SV_Frame( msec );
+		time_slow[1] += Sys_Milliseconds() - from;
+	}
 
 	// if "dedicated" has been modified, start up
 	// or shut down the client system.
@@ -2476,7 +2494,11 @@ void Com_Frame( void ) {
 		timeBeforeClient = Sys_Milliseconds ();
 	}
 
-	CL_Frame( msec );
+	{
+		const int from = Sys_Milliseconds();
+		CL_Frame( msec );
+		time_slow[2] += Sys_Milliseconds() - from;
+	}
 
 	if ( com_speeds->integer ) {
 		timeAfter = Sys_Milliseconds ();
