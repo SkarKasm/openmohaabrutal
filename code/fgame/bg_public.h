@@ -772,6 +772,9 @@ movement on the server game.
 // it went through (g_organsOnly); and he is the last of the fight if he does
 #define BG_HIT_MAYBE 1
 #define BG_HIT_MAYBELAST 2
+// or: a script's doing (global/bullethit.scr: damage out of nowhere, no round and no place). The client puts it in
+// his chest or his belly, by the hit location, and he bleeds hard from it
+#define BG_HIT_SCRIPT 4
     // and a blast that does damage (the game's own explosions send the client no effect to know
     // them by): whom it hurt (short, ENTITYNUM_NONE: the blast itself), where it went off (3 floats),
     // its radius (float), the damage (short), whether that killed him (byte; 2: one of ours, alive)

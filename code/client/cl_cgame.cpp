@@ -888,6 +888,7 @@ void CL_InitCGameDLL( clientGameImport_t *cgi, clientGameExport_t **cge ) {
 	cgi->Gore_GetLocalChannel		= CL_RefTIKI_GetLocalChannel;
 	cgi->Gore_GetPose				= CL_Gore_GetPose;
 	cgi->Gore_GetSkelPath			= TIKI_GetSkelPath;
+	cgi->R_WaterHeight				= re.WaterHeight;
 	// FIXME
 	//cgi->pUnknownVar				= NULL;
 

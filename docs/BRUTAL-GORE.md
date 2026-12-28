@@ -246,3 +246,19 @@ A man knocked down gets up with the game's own animations (`RD_GetUpAnimBegin`, 
 A save keeps the place each level script had got to in its code. Loading one after a mod changed that script went on from
 somewhere in the middle of another, and crashed. A save now has a sum of each running script's text, and is refused, with a message,
 if one is different (`ScriptMaster::ArchiveScriptSums`). Older saves (version 80) still load, unchecked.
+
+
+## Omaha, and other scenes the scripts play
+
+- **Men a script shoots.** `global/bullethit.scr` sends damage with no shooter and from no place, so the men on the
+  ramp fell over with nothing on them. `BrutalGore_ScriptHit` (fgame) now sends two rounds for each, three if it kills
+  him, and the client puts them in his chest or belly (`BG_ScriptShot`), with a tracer. Those wounds pump for 14
+  seconds and seep for 40, whether he is dead or not.
+- **Blood in water.** A drop that falls in water, or a wound under it, colours it: patches that spread, join and thin
+  out in `cg_bloodTime` (cg_brutalblood.cpp). The renderer says how high the water is drawn there, waves with it
+  (`R_WaterHeight`): the water brush is often higher than what is seen.
+- **Our own men are wounded** like anyone, alive too. `g_allyWounds 0`: only once they are dead, as before. What kills
+  them has not changed: the organ and head rules are still for the enemy only.
+- **The medics' patient** (`*_patient` models) has his belly torn open and his guts out (`BG_Patient`).
+- **Riding with others** (cg_playerbody.cpp, `cg_playerRide 1`). In the landing craft and in Spearhead's C-47 the
+  player's body does as the man beside him does, in that man's animation as it plays, with a copy of what he holds. His view ducks with that man's.

@@ -55,6 +55,8 @@ any later version.
 #define BG_MAX_WOUNDS       8               // wounds that keep bleeding, a body
 #define BG_PUMP_MS          5000            // a fresh wound pumps this long, then seeps
 #define BG_SEEP_MS          12000           // and stops
+#define BG_PUMP_HARD_MS     14000           // (one the story gave him)
+#define BG_SEEP_HARD_MS     40000
 #define BG_PUMP_RANGE       2000            // further from the eye than this: no blood from his wounds
 #define BG_PUMPS_A_FRAME    6               // wounds pumping at once (the rest seep: a shotgun's eight)
 
@@ -96,6 +98,7 @@ typedef struct {
     float     rate;
     qboolean  artery;               // the neck, the head, a thigh, or where the round came out
     qboolean  dead;                 // made after he died: no heart to pump it, it only seeps
+    qboolean  hard;                 // shot by the story (BG_HIT_SCRIPT): it runs long, dead or not
     bbWound_t pump;
 } bgWound_t;
 
@@ -126,6 +129,9 @@ typedef struct {
     int         numBones;
     qboolean    posed;              // pose worked out for ref
     int         numWounds, nextWound;
+    int         hardUntil;          // wounds made till then are the story's (bgWound_t hard)
+    int         openedBody;         // the medic's patient: the body his belly was opened in (BG_Patient)
+    int         openedNext, openedLeft;
     int         nextLand;           // blood landing on him starts a run no more often than this
     int         blastTime;          // the last blast that hurt him, how far he was from it, how hard it hit (0 to 1)
     float       blastDist, blastPower;
@@ -902,7 +908,7 @@ static void BG_Pool(bgEnt_t *e, const refEntity_t *model)
     vec3_t  start, end;
     int     max = cg_gorePool ? cg_gorePool->integer : 0;
 
-    if (max <= 0 || !e->deadAt || e->poolSteps >= max || cg.time < e->nextPool || !bgDropShader
+    if (max <= 0 || (!e->deadAt && !e->openedBody) || e->poolSteps >= max || cg.time < e->nextPool || !bgDropShader
         || !cg_addMarks->integer) {
         return;
     }
@@ -1052,6 +1058,10 @@ static void BG_AddWound(bgEnt_t *e, const vec3_t restPoint, const vec3_t restHin
     w->rate       = rate;
     w->artery     = artery;
     w->dead       = e->dead;
+    if (e->hardUntil && cg.time < e->hardUntil) {
+        w->hard = w->artery = qtrue;
+        w->rate = rate < 1 ? 1 : rate;
+    }
     w->pump.owner = e->entityNum;
 }
 
@@ -1075,7 +1085,9 @@ static void BG_Pump(bgEnt_t *e)
         int        age = cg.time - w->born;
         vec3_t     tip, p, q, wp, wq, n, down;
 
-        if (age < 0 || age > BG_SEEP_MS || w->bone < 0 || BG_Folded(e, w->bone)) {
+        const int  pumpMs = w->hard ? BG_PUMP_HARD_MS : BG_PUMP_MS, seepMs = w->hard ? BG_SEEP_HARD_MS : BG_SEEP_MS;
+
+        if (age < 0 || age > seepMs || w->bone < 0 || BG_Folded(e, w->bone)) {
             continue;
         }
         Gore_RestToPose(e->body, e->pose, w->bone, w->restPoint, p);
@@ -1093,19 +1105,19 @@ static void BG_Pump(bgEnt_t *e)
             PerpendicularVector(down, n);
         }
         // (his own: no jets up into his eyes)
-        if (age < BG_PUMP_MS && !w->dead && pumps < BG_PUMPS_A_FRAME && !BG_IsPlayer(e->entityNum)) {
+        if (age < pumpMs && (!w->dead || w->hard) && pumps < BG_PUMPS_A_FRAME && !BG_IsPlayer(e->entityNum)) {
             pumps++;
             CG_BB_Wound(
                 &w->pump, wp, n, down, w->artery ? BB_ARTERY : BB_FLOW,
-                (1.0f - age / (float)BG_PUMP_MS) * (w->rate > 1 ? 1 : w->rate)
+                (1.0f - age / (float)pumpMs) * (w->rate > 1 ? 1 : w->rate)
             );
         } else {
-            CG_BB_Wound(&w->pump, wp, n, down, BB_SEEP, 0.6f * (1.0f - age / (float)BG_SEEP_MS));
+            CG_BB_Wound(&w->pump, wp, n, down, BB_SEEP, 0.6f * (1.0f - age / (float)seepMs));
         }
     }
     // (the oldest ones done with: their slots free)
     for (i = k = 0; i < e->numWounds; i++) {
-        if (cg.time - e->wounds[i].born <= BG_SEEP_MS) {
+        if (cg.time - e->wounds[i].born <= (e->wounds[i].hard ? BG_SEEP_HARD_MS : BG_SEEP_MS)) {
             e->wounds[k++] = e->wounds[i];
         }
     }
@@ -2534,6 +2546,44 @@ static qboolean BG_XRay(bgEnt_t *e, refEntity_t *model, int parent)
     return qtrue;
 }
 
+/*
+=================
+BG_ScriptShot
+
+A script's bullet (BG_HIT_SCRIPT) has no place on him: it goes in at his breastbone or his belly, a
+hand's breadth either way, from where the guns are. False if he hasn't been drawn: nothing to see.
+=================
+*/
+static qboolean BG_ScriptShot(int entityNum, const vec3_t dir, qboolean chest, vec3_t point)
+{
+    bgEnt_t   *e = BG_Ent(entityNum);
+    bgModel_t *m;
+    vec3_t     p, side, up, start;
+    int        mi, bone;
+
+    if (!BG_On() || !e || cg.time - e->lastSeen > 500 || (mi = BG_Model(e->tiki, e->ref.hModel, 2)) < 0 || bgModels[mi].gore <= 0) {
+        return qfalse;
+    }
+    m           = &bgModels[mi];
+    e->model    = mi;
+    e->numBones = m->numBones;
+    bone        = BG_BoneIndex(m, chest ? "Spine2" : "Spine");
+    if (bone < 0 || !BG_Pose(e)) {
+        return qfalse;
+    }
+    BG_ToWorld(e->origin, e->axis, e->scale, e->pose + bone * 12 + 9, p, qfalse);
+    PerpendicularVector(side, dir);
+    CrossProduct(dir, side, up);
+    VectorMA(p, crandom() * 3.5f, side, p);
+    VectorMA(p, crandom() * 3.5f, up, p);
+    VectorMA(p, -11, dir, point);
+    e->hardUntil = cg.time + 400; // (the shot may wait its turn a frame or two)
+    // and it is seen to come
+    VectorMA(point, -1400, dir, start);
+    CG_BrutalGore_Tracer(start, point);
+    return qtrue;
+}
+
 void CG_BrutalGore_ParseHit(void)
 {
     vec3_t point, dir;
@@ -2578,6 +2628,9 @@ void CG_BrutalGore_ParseHit(void)
                 }
             }
         }
+    }
+    if ((maybe & BG_HIT_SCRIPT) && !BG_ScriptShot(entityNum, dir, location == HITLOC_TORSO_UPPER ? qtrue : qfalse, point)) {
+        return;
     }
     if ((maybe & BG_HIT_MAYBE) && CG_BrutalGore_XRayFatal(entityNum, point, dir, location, calibre & 7)) {
         // (still on his feet as the server has it, but he won't live through this)
@@ -2928,6 +2981,7 @@ is the lower one).
 =================
 */
 static void BG_Guts(bgEnt_t *e);
+static void BG_Patient(bgEnt_t *e, refEntity_t *model);
 
 static void BG_Edges(bgEnt_t *e)
 {
@@ -3133,6 +3187,10 @@ void CG_BrutalGore_Body(centity_t *cent, refEntity_t *model, int parent)
         return;
     }
 
+    if (!dead) {
+        BG_Patient(e, model);
+    }
+
     if (!e->body || !BG_Pose(e)) {
         return;
     }
@@ -3153,7 +3211,7 @@ void CG_BrutalGore_Body(centity_t *cent, refEntity_t *model, int parent)
             e->detail = GORE_DETAILS - 1; // (behind him, or off to the side: the least there is)
         }
         Gore_SetDetail(e->body, e->detail);
-        if (dead) {
+        if (dead || (e->openedBody && e->openedBody == e->body)) {
             BG_Guts(e);
         }
         d = Gore_Draw(e->body, e->pose, bgWhite, bgNone, bgUp);
@@ -3177,6 +3235,72 @@ void CG_BrutalGore_Body(centity_t *cent, refEntity_t *model, int parent)
     if (bgInsideShader) {
         BG_AddCopy(model, parent, bgInsideShader, GORE_DRAW_SKIN);
     }
+}
+
+/*
+=================
+BG_Patient
+
+The man the medics work on at Omaha says his guts have been torn out, and lay there whole. His belly is
+opened as a shell splinter would, once, as he comes into view, and BG_Guts does the rest. It keeps
+bleeding a while.
+=================
+*/
+static void BG_Patient(bgEnt_t *e, refEntity_t *model)
+{
+    bgModel_t *m;
+    vec3_t     up, left, front, from, at, spine;
+    int        mi, k, b[5];
+
+    if (!e->tiki || !Q_stristr(e->tiki->name, "_patient") || !cg_goreGuts->integer) {
+        return;
+    }
+    if (e->openedBody && e->openedBody == e->body) {
+        if (e->openedLeft > 0 && cg.time >= e->openedNext) {
+            e->openedLeft--;
+            e->openedNext = cg.time + 9000;
+            e->edgeLeft   = 1;
+            e->edgeNext   = cg.time;
+        }
+        BG_Pool(e, model);
+        return;
+    }
+    mi = BG_Model(e->tiki, model->hModel, 1);
+    if (mi < 0 || bgModels[mi].gore <= 0) {
+        return; // (being made: in a moment)
+    }
+    m           = &bgModels[mi];
+    e->model    = mi;
+    e->numBones = m->numBones;
+    b[0]        = BG_BoneIndex(m, "Spine");
+    b[1]        = BG_BoneIndex(m, "Spine2");
+    b[2]        = BG_BoneIndex(m, "L UpperArm");
+    b[3]        = BG_BoneIndex(m, "R UpperArm");
+    if (b[0] < 0 || b[1] < 0 || b[2] < 0 || b[3] < 0 || !BG_Pose(e) || !BG_EnsureBody(e)) {
+        return;
+    }
+    VectorCopy(e->pose + b[0] * 12 + 9, spine);
+    VectorSubtract(e->pose + b[1] * 12 + 9, spine, up);
+    VectorSubtract(e->pose + b[2] * 12 + 9, e->pose + b[3] * 12 + 9, left);
+    VectorNormalize(up);
+    CrossProduct(left, up, front);
+    if (VectorNormalize(front) < 0.001f) {
+        return;
+    }
+    for (k = 0; k < 3; k++) {
+        from[k] = spine[k] + (front[k] * 0.45f + up[k] * 0.09f) / bgUnitLoaded;
+    }
+    k = Gore_BlastAt(e->body, e->pose, from, 0.055f, 29, at);
+    if (cg_goreDebug->integer) {
+        cgi.Printf("brutal gore: %d, a medic's patient, opened: %d voxels\n", e->entityNum, k);
+    }
+    e->openedBody = e->body;
+    e->openedLeft = 8;
+    e->openedNext = cg.time + 6000;
+    e->edgeLeft   = 3;
+    e->edgeNext   = cg.time;
+    e->poolSteps  = 0;
+    e->nextPool   = cg.time;
 }
 
 // what comes out of him where he is torn open (cg_brutalguts.cpp)

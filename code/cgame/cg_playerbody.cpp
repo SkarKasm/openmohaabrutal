@@ -38,6 +38,23 @@ static int      pbJoint[4];             // the neck, and the bone each arm start
 static int      pbChest;                // the arms fold in between this and the neck
 static int      pbHand;                 // tag_weapon_right: what he holds hangs on it (-1: none)
 
+// the men he rides with (PB_Mate)
+#define PB_MAX_MEN 16
+
+typedef struct {
+    int         num, time;
+    qboolean    rides;                  // in one of those animations now
+    qboolean    leaves;                 // he goes out of the door before the player
+    refEntity_t ref;
+} pbMan_t;
+
+static pbMan_t pbMen[PB_MAX_MEN];
+static int     pbMate;                  // whom he does as (0: nobody)
+static float   pbMateDist;
+static cvar_t *cg_playerRide;
+static float   pbDuck;                  // how far his eyes are down with that man's
+static dtiki_t *pbFrontTiki;            // whose joints PB_Front knows
+
 // his model as the server has it, this frame's or the last one's (the kill cam's first shot)
 static refEntity_t pbWorld;
 static int         pbWorldFrame;
@@ -47,9 +64,177 @@ void CG_PlayerBody_Init(void)
     cg_playerBody     = cgi.Cvar_Get("cg_playerBody", "1", CVAR_ARCHIVE);
     cg_playerBodyBack = cgi.Cvar_Get("cg_playerBodyBack", "10", CVAR_ARCHIVE);
     cg_playerBodyBehind = cgi.Cvar_Get("cg_playerBodyBehind", "15", CVAR_ARCHIVE);
+    cg_playerRide     = cgi.Cvar_Get("cg_playerRide", "1", CVAR_ARCHIVE);
+    memset(pbMen, 0, sizeof(pbMen));
+    pbMate            = 0;
+    pbDuck            = 0;
+    pbFrontTiki       = NULL;
     pbTiki            = NULL;
     memset(&pbWorld, 0, sizeof(pbWorld));
     pbWorldFrame = -1000;
+}
+
+/*
+=================
+Riding with others
+
+In the landing craft at Omaha and the C-47 over Normandy he sat or stood as someone with nothing in his
+hands does anywhere, among men who sway, crouch from the shells, sit on the bench, get up and hook up. He
+does as one of them does: the nearest who faces the way he does (never one who jumps before him), in
+that man's own animation as it plays, his weapon in his hands if that man has one.
+=================
+*/
+
+void CG_PlayerBody_Watch(centity_t *cent, const refEntity_t *model)
+{
+    pbMan_t *m = NULL;
+    int      i, num = cent->currentState.number;
+    qboolean rides = qfalse, leaves = qfalse;
+
+    if (cgs.gametype != GT_SINGLE_PLAYER || num <= 0 || !model->tiki || !model->tiki->a || !model->tiki->a->bIsCharacter
+        || !cg_playerRide || !cg_playerRide->integer
+        || Distance(model->origin, cg.predicted_player_state.origin) > 320) {
+        return;
+    }
+    if (!(cent->currentState.eFlags & EF_DEAD)) {
+        for (i = 0; i < MAX_FRAMEINFOS; i++) {
+            const char *name;
+            if (model->frameInfo[i].weight <= 0 || !(name = cgi.Anim_NameForNum(model->tiki, model->frameInfo[i].index))) {
+                continue;
+            }
+            if (Q_stristr(name, "higgins_ride")) {
+                rides = qtrue;
+            } else if (!Q_stricmpn(name, "11A", 3) && Q_stristr(name, "airman")) {
+                rides  = qtrue;
+                leaves = Q_stristr(name, "airman01") || Q_stristr(name, "airman02") || Q_stristr(name, "airman03")
+                              || Q_stristr(name, "airman04")
+                           ? qtrue : qfalse;
+            }
+        }
+    }
+    if (!rides && num != pbMate) {
+        return;
+    }
+    for (i = 0; i < PB_MAX_MEN; i++) {
+        if (pbMen[i].num == num) {
+            m = &pbMen[i];
+            break;
+        }
+        if (!m || pbMen[i].time < m->time) {
+            m = &pbMen[i];
+        }
+    }
+    m->num    = num;
+    m->time   = cent->currentState.eFlags & EF_DEAD ? 0 : cg.time;
+    m->rides  = rides;
+    m->leaves = leaves;
+    m->ref    = *model;
+}
+
+// the way a man posed like that faces, level (his collarbones and his neck, by name)
+static qboolean PB_FrontOf(const float *pose, int left, int right, int neck, int chest, vec3_t axis[3], vec3_t out)
+{
+    vec3_t l, u, f;
+    int    k;
+
+    VectorSubtract(pose + left * 12 + 9, pose + right * 12 + 9, l);
+    VectorSubtract(pose + neck * 12 + 9, pose + chest * 12 + 9, u);
+    CrossProduct(l, u, f);
+    VectorClear(out);
+    for (k = 0; k < 3; k++) {
+        VectorMA(out, f[k], axis[k], out);
+    }
+    out[2] = 0;
+    return VectorNormalize(out) > 0.001f ? qtrue : qfalse;
+}
+
+static qboolean PB_Front(const refEntity_t *man, float *pose, vec3_t out, vec3_t neck)
+{
+    static int      parents[PB_MAX_BONES], at[4], n;
+    static char     names[PB_MAX_BONES * 32];
+    static float    bones[PB_MAX_BONES * 12];
+    static const char *const joints[4] = {"Bip01 L UpperArm", "Bip01 R UpperArm", "Bip01 Neck", "Bip01 Spine1"};
+    refEntity_t     e = *man;
+    int             i, j;
+
+    if (pbFrontTiki != man->tiki) {
+        pbFrontTiki = man->tiki;
+        n           = cgi.TIKI_GetSkeleton(pbFrontTiki, ENTITYNUM_NONE, 1, PB_MAX_BONES, parents, names, 32, bones);
+        for (j = 0; j < 4; j++) {
+            at[j] = -1;
+            for (i = 0; i < n && i < PB_MAX_BONES; i++) {
+                if (!Q_stricmp(names + i * 32, joints[j])) {
+                    at[j] = i;
+                }
+            }
+        }
+    }
+    if (at[0] < 0 || at[1] < 0 || at[2] < 0 || at[3] < 0) {
+        return qfalse;
+    }
+    e.entityNumber = ENTITYNUM_NONE;
+    e.bone_tag     = NULL;
+    e.bone_quat    = NULL;
+    if (cgi.Gore_GetPose(&e, pose, PB_MAX_BONES) != n) {
+        return qfalse;
+    }
+    VectorCopy(e.origin, neck);
+    for (j = 0; j < 3; j++) {
+        VectorMA(neck, (pose[at[2] * 12 + 9 + j] + e.tiki->load_origin[j]) * e.tiki->load_scale * (e.scale > 0 ? e.scale : 1.0f),
+                 e.axis[j], neck);
+    }
+    return PB_FrontOf(pose, at[0], at[1], at[2], at[3], e.axis, out);
+}
+
+static const pbMan_t *PB_Mate(qboolean unarmed)
+{
+    const pbMan_t *best = NULL;
+    float          least = 150;
+    vec3_t         fwd, view;
+    int            i;
+
+    if (!cg_playerRide->integer || cgs.gametype != GT_SINGLE_PLAYER) {
+        pbMate = 0;
+        return NULL;
+    }
+    for (i = 0; i < PB_MAX_MEN && pbMate; i++) {
+        const pbMan_t *m = &pbMen[i];
+        float          d;
+        if (m->num != pbMate || !m->time || cg.time < m->time || cg.time - m->time > 300) {
+            continue;
+        }
+        d = Distance(m->ref.origin, cg.predicted_player_state.origin);
+        // (between two of them, and once they stand ready, as long as they are side by side)
+        if (d < 260 && (m->rides || (unarmed && fabs(d - pbMateDist) < 40))) {
+            return m;
+        }
+    }
+    pbMate = 0;
+    if (VectorLength(cg.predicted_player_state.velocity) > 20) {
+        return NULL;
+    }
+    VectorSet(view, 0, cg.refdefViewAngles[YAW], 0);
+    AngleVectors(view, fwd, NULL, NULL);
+    for (i = 0; i < PB_MAX_MEN; i++) {
+        const pbMan_t *m = &pbMen[i];
+        static float   pose[PB_MAX_BONES * 12];
+        vec3_t         front, neck;
+        float          d;
+        if (!m->time || !m->rides || m->leaves || cg.time < m->time || cg.time - m->time > 300) {
+            continue;
+        }
+        // (by where his body is: men in the plane may all hang from one point, their animations put them in their seats)
+        if (!PB_Front(&m->ref, pose, front, neck) || DotProduct(front, fwd) < 0.3f || (d = Distance(neck, cg.refdef.vieworg)) >= least) {
+            continue;
+        }
+        least = d;
+        best  = m;
+    }
+    if (best) {
+        pbMate     = best->num;
+        pbMateDist = Distance(best->ref.origin, cg.predicted_player_state.origin);
+    }
+    return best;
 }
 
 static void PB_Learn(dtiki_t *tiki, float scale)
@@ -99,20 +284,25 @@ The kill cam's first shot (cg_xray.cpp): the player from outside, all of him, ai
 with his rifle in his hands.
 */
 
-// the rifle he holds: the entity in his right hand that has a fire animation
-int CG_PlayerBody_Rifle(void)
+// the gun someone holds: the entity in his right hand that has a fire animation
+static int PB_Held(int num)
 {
     int i;
 
     for (i = 0; cg.snap && i < cg.snap->numEntities; i++) {
         const entityState_t *s = &cg.snap->entities[i];
         dtiki_t             *tiki;
-        if (s->parent == cg.snap->ps.clientNum && s->modelindex > 0 && (tiki = cgi.R_Model_GetHandle(cgs.model_draw[s->modelindex])) != NULL
+        if (s->parent == num && s->modelindex > 0 && (tiki = cgi.R_Model_GetHandle(cgs.model_draw[s->modelindex])) != NULL
             && cgi.Anim_NumForName(tiki, "fire") >= 0) {
             return s->number;
         }
     }
     return ENTITYNUM_NONE;
+}
+
+int CG_PlayerBody_Rifle(void)
+{
+    return cg.snap ? PB_Held(cg.snap->ps.clientNum) : ENTITYNUM_NONE;
 }
 
 // a bone of a model posed there (12 floats a bone: a matrix by rows, then where it is), in the world
@@ -133,12 +323,51 @@ static void PB_BoneInWorld(const refEntity_t *e, const float *bone, vec3_t origi
     }
 }
 
+// what someone holds (entity num) in this body's right hand, as CG_AttachEntity would have it there
+static void PB_Hang(int num, const refEntity_t *body, const float *pose, refEntity_t *rifle)
+{
+    const entityState_t *s;
+    int                  i;
+
+    memset(rifle, 0, sizeof(*rifle));
+    s = &cg_entities[num].currentState;
+    rifle->reType       = RT_MODEL;
+    rifle->hModel       = cgs.model_draw[s->modelindex];
+    rifle->tiki         = cgi.R_Model_GetHandle(rifle->hModel);
+    rifle->entityNumber = ENTITYNUM_NONE;
+    rifle->scale        = (s->scale > 0 ? s->scale : 1.0f) * (body->scale > 0 ? body->scale : 1.0f);
+    rifle->parentEntity = ENTITYNUM_NONE;
+    memset(rifle->shaderRGBA, 255, 4);
+    i                             = cgi.Anim_NumForName(rifle->tiki, "idle");
+    rifle->frameInfo[0].index     = i >= 0 ? i : 0;
+    rifle->frameInfo[0].weight    = 1;
+    rifle->actionWeight           = 1;
+    rifle->bone_tag               = NULL;
+    rifle->bone_quat              = NULL;
+    PB_BoneInWorld(body, pose + pbHand * 12, rifle->origin, rifle->axis);
+    {
+        // (as CG_AttachEntity hangs it there)
+        vec3_t own[3], hand[3];
+        AxisCopy(rifle->axis, hand);
+        for (i = 0; i < 3; i++) {
+            VectorMA(rifle->origin, s->attach_offset[i], hand[i], rifle->origin);
+        }
+        AnglesToAxis(s->angles, own);
+        if (s->attach_use_angles) {
+            MatrixMultiply(own, hand, rifle->axis);
+        } else {
+            AxisCopy(own, rifle->axis);
+        }
+    }
+    VectorCopy(rifle->origin, rifle->oldorigin);
+    VectorCopy(rifle->origin, rifle->lightingOrigin);
+}
+
 static qboolean PB_Stand(refEntity_t *body, float *pose, refEntity_t *rifle, vec3_t muzzle, qboolean *aims)
 {
     static int    parents[PB_MAX_BONES];
     static char   names[PB_MAX_BONES * 32];
     static float  bones[PB_MAX_BONES * 12];
-    const entityState_t *s;
     vec3_t        yaw;
     int           i, n, num = CG_PlayerBody_Rifle();
 
@@ -178,37 +407,7 @@ static qboolean PB_Stand(refEntity_t *body, float *pose, refEntity_t *rifle, vec
     if (num == ENTITYNUM_NONE) {
         return qtrue; // (nothing in his hands)
     }
-    s = &cg_entities[num].currentState;
-    rifle->reType       = RT_MODEL;
-    rifle->hModel       = cgs.model_draw[s->modelindex];
-    rifle->tiki         = cgi.R_Model_GetHandle(rifle->hModel);
-    rifle->entityNumber = ENTITYNUM_NONE;
-    rifle->scale        = (s->scale > 0 ? s->scale : 1.0f) * (body->scale > 0 ? body->scale : 1.0f);
-    rifle->parentEntity = ENTITYNUM_NONE;
-    memset(rifle->shaderRGBA, 255, 4);
-    i                             = cgi.Anim_NumForName(rifle->tiki, "idle");
-    rifle->frameInfo[0].index     = i >= 0 ? i : 0;
-    rifle->frameInfo[0].weight    = 1;
-    rifle->actionWeight           = 1;
-    rifle->bone_tag               = NULL;
-    rifle->bone_quat              = NULL;
-    PB_BoneInWorld(body, pose + pbHand * 12, rifle->origin, rifle->axis);
-    {
-        // (as CG_AttachEntity hangs it there)
-        vec3_t own[3], hand[3];
-        AxisCopy(rifle->axis, hand);
-        for (i = 0; i < 3; i++) {
-            VectorMA(rifle->origin, s->attach_offset[i], hand[i], rifle->origin);
-        }
-        AnglesToAxis(s->angles, own);
-        if (s->attach_use_angles) {
-            MatrixMultiply(own, hand, rifle->axis);
-        } else {
-            AxisCopy(own, rifle->axis);
-        }
-    }
-    VectorCopy(rifle->origin, rifle->oldorigin);
-    VectorCopy(rifle->origin, rifle->lightingOrigin);
+    PB_Hang(num, body, pose, rifle);
 
     // its muzzle
     n = cgi.TIKI_GetSkeleton(rifle->tiki, ENTITYNUM_NONE, rifle->scale, PB_MAX_BONES, parents, names, 32, bones);
@@ -265,6 +464,7 @@ void CG_PlayerBody_Add(centity_t *cent, const refEntity_t *worldModel, qboolean 
     refEntity_t   body;
     vec3_t        yaw, joint[4];
     qboolean      zoomed;
+    const pbMan_t *mate;
     int           i;
 
     if (worldModel->tiki && worldModel->tiki != cg.pPlayerFPSModel) {
@@ -344,7 +544,61 @@ void CG_PlayerBody_Add(centity_t *cent, const refEntity_t *worldModel, qboolean 
             return;
         }
     }
-    if (cg_playerBodyBehind->value >= 0) {
+    mate = cg.predicted_player_state.stats[STAT_BRUTAL] & STAT_BRUTAL_PRONE ? NULL : PB_Mate(armsShown);
+    if (mate && !CG_Ragdoll_BorrowFrom(body.tiki, pose, pbNumBones, &mate->ref)) {
+        mate = NULL;
+    }
+    {
+        // he ducks with them: his eyes come down as far as that man's are below his
+        float want = 0, f = cg.frametime * 0.006f;
+        if (mate) {
+            float s = body.tiki->load_scale * (body.scale > 0 ? body.scale : 1.0f), z = mate->ref.origin[2];
+            for (int k = 0; k < 3; k++) {
+                z += (pose[pbJoint[1] * 12 + 9 + k] + body.tiki->load_origin[k]) * s * mate->ref.axis[k][2];
+            }
+            want = cg.refdef.vieworg[2] - (z + 14);
+            want = want < 0 ? 0 : want > 30 ? 30 : want;
+        }
+        pbDuck += (want - pbDuck) * (f > 1 ? 1 : f < 0 ? 0 : f);
+        if (pbDuck > 0.05f) {
+            cg.refdef.vieworg[2] -= pbDuck;
+        } else {
+            pbDuck = 0;
+        }
+    }
+    if (mate) {
+        // facing as that man faces, wherever he looks himself; his neck under his eyes, and as high as
+        // the other's as far as that goes, so his feet are on the same floor
+        float  s = body.tiki->load_scale * (body.scale > 0 ? body.scale : 1.0f), back = cg_playerBodyBehind->value;
+        vec3_t neck, want, front;
+        AxisCopy(mate->ref.axis, body.axis);
+        VectorCopy(mate->ref.origin, body.origin);
+        VectorCopy(body.origin, neck);
+        for (int k = 0; k < 3; k++) {
+            VectorMA(neck, (pose[pbJoint[1] * 12 + 9 + k] + body.tiki->load_origin[k]) * s, body.axis[k], neck);
+        }
+        if (!PB_FrontOf(pose, pbJoint[2], pbJoint[3], pbJoint[1], pbChest, body.axis, front)) {
+            AngleVectors(yaw, front, NULL, NULL);
+        }
+        VectorMA(cg.refdef.vieworg, -(back < 0 ? 15 : back), front, want);
+        want[2] = neck[2];
+        want[2] = want[2] > cg.refdef.vieworg[2] - 6 ? cg.refdef.vieworg[2] - 6 : want[2];
+        want[2] = want[2] < cg.refdef.vieworg[2] - 14 ? cg.refdef.vieworg[2] - 14 : want[2];
+        VectorSubtract(want, neck, want);
+        VectorAdd(body.origin, want, body.origin);
+        VectorCopy(body.origin, body.oldorigin);
+        if (armsShown && !zoomed && pbHand >= 0) {
+            int held = PB_Held(mate->num);
+            if (held != ENTITYNUM_NONE) {
+                refEntity_t rifle;
+                PB_Hang(held, &body, pose, &rifle);
+                VectorCopy(body.lightingOrigin, rifle.lightingOrigin);
+                if (rifle.hModel) {
+                    cgi.R_AddRefEntityToScene(&rifle, ENTITYNUM_NONE);
+                }
+            }
+        }
+    } else if (cg_playerBodyBehind->value >= 0) {
         // his neck goes where his eyes are, whatever the animation does with his trunk: crouched,
         // the animation leans him forward and would put his chest into the camera. The neck sits
         // cg_playerBodyBehind units behind the eyes and a little below them; the rest hangs from it.

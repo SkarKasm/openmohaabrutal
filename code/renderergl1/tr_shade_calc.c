@@ -1906,3 +1906,132 @@ void RB_CalcDiffuseColor( unsigned char *colors )
 	}
 }
 
+
+/*
+=========================
+R_WaterHeight
+
+Brutal gore: how high the water is drawn at a place, for the blood that floats on it (cgame
+cg_brutalblood.cpp). The brush that makes it water isn't always as high as what is drawn, and what
+is drawn goes up and down (deformVertexes flap, wave). The nearest water no more than 24 units
+below the place.
+=========================
+*/
+#define MAX_WATER_SURFACES 512
+
+static float R_WaterWave( const waveForm_t *wf, float phase, float seconds ) {
+	if ( wf->base == 1234567.0f || wf->amplitude == 1234567.0f || wf->phase == 1234567.0f || wf->frequency == 1234567.0f || wf->func == GF_NONE ) {
+		return 0;
+	}
+	return wf->base + TableForFunc( wf->func )[ (int)floor( ( wf->phase + phase + seconds * wf->frequency ) * FUNCTABLE_SIZE ) & FUNCTABLE_MASK ] * wf->amplitude;
+}
+
+static qboolean R_WaterTriangle( const shader_t *shader, const vec3_t at, float seconds, const float *a, const float *b, const float *c,
+								 const float *sa, const float *sb, const float *sc, float up, float *height ) {
+	const float area = ( b[0] - a[0] ) * ( c[1] - a[1] ) - ( c[0] - a[0] ) * ( b[1] - a[1] );
+	float		wa, wb, wc, z;
+	int			i;
+
+	if ( fabs( area ) < 0.01f ) {
+		return qfalse;
+	}
+	wa = ( ( b[0] - at[0] ) * ( c[1] - at[1] ) - ( c[0] - at[0] ) * ( b[1] - at[1] ) ) / area;
+	wb = ( ( c[0] - at[0] ) * ( a[1] - at[1] ) - ( a[0] - at[0] ) * ( c[1] - at[1] ) ) / area;
+	wc = 1.0f - wa - wb;
+	if ( wa < -0.0001f || wb < -0.0001f || wc < -0.0001f ) {
+		return qfalse;
+	}
+	z = wa * a[2] + wb * b[2] + wc * c[2];
+	for ( i = 0; i < shader->numDeforms; i++ ) {
+		const deformStage_t *ds = &shader->deforms[i];
+		if ( ds->deformation == DEFORM_FLAP_S || ds->deformation == DEFORM_FLAP_T ) {
+			const int	k = ds->deformation == DEFORM_FLAP_T ? 1 : 0;
+			const float	st = wa * sa[k] + wb * sb[k] + wc * sc[k];
+			z += up * R_WaterWave( &ds->deformationWave, 0, seconds ) * ( ( ds->bulgeHeight - ds->bulgeWidth ) * st + ds->bulgeWidth );
+		} else if ( ds->deformation == DEFORM_WAVE ) {
+			z += up * R_WaterWave( &ds->deformationWave, ( at[0] + at[1] + z ) * ds->deformationSpread, seconds );
+		}
+	}
+	*height = z;
+	return qtrue;
+}
+
+qboolean R_WaterHeight( const vec3_t at, int time, float *height ) {
+	static int			list[MAX_WATER_SURFACES], num, listSurfaces;
+	static msurface_t	*listFor;
+	static char			listName[MAX_QPATH];
+	float				found[8], best;
+	int					i, j, k, n = 0;
+
+	if ( !tr.world || !tr.world->surfaces ) {
+		return qfalse;
+	}
+	if ( listFor != tr.world->surfaces || listSurfaces != tr.world->numsurfaces || strcmp( listName, tr.world->name ) ) {
+		num = 0;
+		for ( i = 0; i < tr.world->numsurfaces && num < MAX_WATER_SURFACES; i++ ) {
+			const msurface_t *s = &tr.world->surfaces[i];
+			if ( s->shader && s->data && ( s->shader->contentFlags & CONTENTS_WATER )
+				&& ( *s->data == SF_GRID || *s->data == SF_FACE || *s->data == SF_TRIANGLES ) ) {
+				list[num++] = i;
+			}
+		}
+		listFor      = tr.world->surfaces;
+		listSurfaces = tr.world->numsurfaces;
+		Q_strncpyz( listName, tr.world->name, sizeof( listName ) );
+	}
+	for ( i = 0; i < num && n < 8; i++ ) {
+		const msurface_t	*s = &tr.world->surfaces[list[i]];
+		const float			seconds = time * 0.001f - s->shader->timeOffset;
+		float				z;
+		qboolean			on = qfalse;
+
+		if ( *s->data == SF_GRID ) {
+			const srfGridMesh_t *g = (const srfGridMesh_t *)s->data;
+			if ( at[0] < g->meshBounds[0][0] || at[0] > g->meshBounds[1][0] || at[1] < g->meshBounds[0][1] || at[1] > g->meshBounds[1][1] ) {
+				continue;
+			}
+			for ( j = 0; j + 1 < g->height && !on; j++ ) {
+				for ( k = 0; k + 1 < g->width && !on; k++ ) {
+					const drawVert_t *a = &g->verts[j * g->width + k], *b = a + 1, *c = a + g->width, *d = c + 1;
+					const float		 up = a->normal[2] < 0 ? -1 : 1;
+					on = R_WaterTriangle( s->shader, at, seconds, a->xyz, b->xyz, c->xyz, a->st, b->st, c->st, up, &z )
+						|| R_WaterTriangle( s->shader, at, seconds, b->xyz, d->xyz, c->xyz, b->st, d->st, c->st, up, &z );
+				}
+			}
+		} else if ( *s->data == SF_FACE ) {
+			const srfSurfaceFace_t	*f = (const srfSurfaceFace_t *)s->data;
+			const int				*x = (const int *)( (const byte *)f + f->ofsIndices );
+			for ( j = 0; j + 2 < f->numIndices && !on; j += 3 ) {
+				const float *a = f->points[x[j]], *b = f->points[x[j + 1]], *c = f->points[x[j + 2]];
+				on = R_WaterTriangle( s->shader, at, seconds, a, b, c, a + 3, b + 3, c + 3, f->plane.normal[2] < 0 ? -1 : 1, &z );
+			}
+		} else {
+			const srfTriangles_t *t = (const srfTriangles_t *)s->data;
+			if ( at[0] < t->bounds[0][0] || at[0] > t->bounds[1][0] || at[1] < t->bounds[0][1] || at[1] > t->bounds[1][1] ) {
+				continue;
+			}
+			for ( j = 0; j + 2 < t->numIndexes && !on; j += 3 ) {
+				const drawVert_t *a = &t->verts[t->indexes[j]], *b = &t->verts[t->indexes[j + 1]], *c = &t->verts[t->indexes[j + 2]];
+				on = R_WaterTriangle( s->shader, at, seconds, a->xyz, b->xyz, c->xyz, a->st, b->st, c->st, a->normal[2] < 0 ? -1 : 1, &z );
+			}
+		}
+		if ( on && z > at[2] - 24 ) {
+			found[n++] = z;
+		}
+	}
+	if ( !n ) {
+		return qfalse;
+	}
+	best = found[0];
+	for ( i = 1; i < n; i++ ) {
+		best = found[i] < best ? found[i] : best;
+	}
+	// (one sheet drawn just over another, as the sea is: the top one)
+	*height = best;
+	for ( i = 0; i < n; i++ ) {
+		if ( found[i] < best + 24 && found[i] > *height ) {
+			*height = found[i];
+		}
+	}
+	return qtrue;
+}

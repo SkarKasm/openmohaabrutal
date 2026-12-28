@@ -1526,6 +1526,13 @@ void Sentient::ArmorDamage(Event *ev)
         G_DebugDamage(damage, this, attacker, inflictor);
     }
 
+    // Brutally MoHAA: shot by a script, with no shooter and from no place
+    if (g_gametype->integer == GT_SINGLE_PLAYER && IsSubclassOfActor() && (!attacker || (Entity *)attacker == world)
+        && (dflags & DAMAGE_BULLET) && (meansofdeath == MOD_BULLET || meansofdeath == MOD_FAST_BULLET)
+        && position == vec_zero && damage > 0) {
+        BrutalGore_ScriptHit(this, direction, damage);
+    }
+
     if (!(flags & FL_GODMODE)
         && ((g_gametype->integer != GT_SINGLE_PLAYER) || !(attacker) || (attacker) == this
             || !(attacker->IsSubclassOfSentient()) || (attacker->m_Team != m_Team))) {

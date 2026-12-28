@@ -901,11 +901,14 @@ extern "C" {
 
     // cg_playerbody.cpp: the player's own body, seen when he looks down
     void CG_PlayerBody_Init(void);
+    void CG_PlayerBody_Watch(centity_t *cent, const refEntity_t *model);
+    int  CG_Ragdoll_BorrowFrom(dtiki_t *tiki, float *raw, int n, const refEntity_t *man);
     void CG_PlayerBody_Add(centity_t *cent, const refEntity_t *worldModel, qboolean armsShown);
 
     //
     // cg_brutalblood.cpp
     //
+    void CG_BrutalGore_Tracer(const vec3_t from, const vec3_t to);
     void CG_BB_Init(void);
     void CG_BB_Clear(void);
     void CG_BB_Frame(void);

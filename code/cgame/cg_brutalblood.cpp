@@ -99,6 +99,7 @@ static int      bbDropsLive, bbOnBodies;
 static bbDrop_t  bbDrops[BB_MAX];
 static int       bbNext, bbLastUpdate, bbMarkSecond, bbMarksThisSecond;
 static qhandle_t bbDotShader, bbRopeShader, bbPoolShader, bbMistShader;
+static qhandle_t bbWaterShader;
 static cvar_t   *cg_bloodFX, *cg_bloodRuns, *cg_bloodTime, *cg_bloodRound, *cg_bloodDebug, *cg_bloodSpray;
 static int       bbOnWorld, bbDebugSecond, bbPolys;
 static float     bbPixel;
@@ -134,7 +135,161 @@ void CG_BB_Init(void)
     bbRopeShader = cgi.R_RegisterShader("brutalgore/bloodrope");
     bbPoolShader = cgi.R_RegisterShader("brutalgore/bloodpool");
     bbMistShader = cgi.R_RegisterShader("brutalgore/bloodmist");
+    bbWaterShader = cgi.R_RegisterShader("brutalgore/bloodwater");
     CG_BB_Clear();
+}
+
+/*
+=================
+Blood in water
+
+A drop that falls into water, and a wound under it, colour it: patches that spread on it the more
+blood comes, join up, and thin out in cg_bloodTime. They lie where the water is drawn (the
+renderer's R_WaterHeight), and go up and down with it.
+=================
+*/
+#define BB_MAX_WATER 48
+
+typedef struct {
+    float x, y, z;
+    float amount, r;                // the blood in it, and how far it has spread
+    int   last, seed;               // when some last came (0: a free one)
+} bbWater_t;
+
+static bbWater_t bbWater[BB_MAX_WATER];
+
+// is it in water, and how high is that water's top there
+static qboolean BB_InWater(const vec3_t p, float *top)
+{
+    vec3_t q;
+    int    i;
+
+    if (!(cgi.CM_PointContents(p, 0) & CONTENTS_WATER)) {
+        return qfalse;
+    }
+    if (cgi.R_WaterHeight) {
+        return cgi.R_WaterHeight(p, cg.time, top) && p[2] <= *top;
+    }
+    VectorCopy(p, q);
+    for (i = 0; i < 64; i++) {
+        q[2] += 4;
+        if (!(cgi.CM_PointContents(q, 0) & CONTENTS_WATER)) {
+            *top = q[2] - 2;
+            return qtrue;
+        }
+    }
+    return qfalse;
+}
+
+static void BB_IntoWater(const vec3_t p, float top, float amount)
+{
+    bbWater_t *w = NULL, *spare = &bbWater[0];
+    float      best = 1e9f;
+    int        i;
+
+    if (!bbWaterShader || amount <= 0) {
+        return;
+    }
+    for (i = 0; i < BB_MAX_WATER; i++) {
+        bbWater_t *o = &bbWater[i];
+        float      d;
+        if (!o->last) {
+            spare = o;
+            continue;
+        }
+        if (spare->last && o->last < spare->last) {
+            spare = o;
+        }
+        d = sqrt((o->x - p[0]) * (o->x - p[0]) + (o->y - p[1]) * (o->y - p[1])) - o->r * 0.6f;
+        if (d < 14 * BB_U && d < best && fabs(o->z - top) < 32) {
+            best = d;
+            w    = o;
+        }
+    }
+    if (!w) {
+        w = spare;
+        memset(w, 0, sizeof(*w));
+        w->x    = p[0];
+        w->y    = p[1];
+        w->r    = 5 * BB_U;
+        w->seed = rand();
+    } else {
+        // (it drifts after the blood that comes)
+        float f = amount / (w->amount + amount) * 0.5f;
+        w->x += (p[0] - w->x) * f;
+        w->y += (p[1] - w->y) * f;
+    }
+    w->z = top;
+    w->amount += amount;
+    w->amount = w->amount > 40 ? 40 : w->amount;
+    w->last   = cg.time ? cg.time : 1;
+}
+
+static void BB_DrawWater(float sec)
+{
+    int i, k, n;
+
+    for (i = 0; i < BB_MAX_WATER; i++) {
+        bbWater_t *w = &bbWater[i];
+        vec3_t     at, by;
+        float      want, age, alpha, top, dx = 0, dy = 0, z;
+
+        if (!w->last) {
+            continue;
+        }
+        age = (cg.time - w->last) / (float)BB_StainLife();
+        if (age < 0 || age >= 1) {
+            w->last = 0;
+            continue;
+        }
+        // it goes on spreading as it thins
+        want = (8 + 17 * sqrt(w->amount)) * (1 + 0.5f * age) * BB_U;
+        w->r += (want - w->r) * (sec * 0.6f > 1 ? 1 : sec * 0.6f);
+        VectorSet(at, w->x, w->y, w->z);
+        if (cgi.R_WaterHeight) {
+            if (!cgi.R_WaterHeight(at, cg.time, &top)) {
+                continue;
+            }
+            // (which way it slopes: the sea does towards a beach)
+            VectorCopy(at, by);
+            by[0] += 32;
+            if (cgi.R_WaterHeight(by, cg.time, &z)) {
+                dx = (z - top) / 32;
+            }
+            VectorCopy(at, by);
+            by[1] += 32;
+            if (cgi.R_WaterHeight(by, cg.time, &z)) {
+                dy = (z - top) / 32;
+            }
+            dx = dx > 0.5f ? 0.5f : dx < -0.5f ? -0.5f : dx;
+            dy = dy > 0.5f ? 0.5f : dy < -0.5f ? -0.5f : dy;
+        } else {
+            top = w->z;
+        }
+        alpha = w->amount * 0.7f + 0.15f;
+        alpha = (alpha > 1 ? 1 : alpha) * (age < 0.4f ? 1 : (1 - age) / 0.6f) * 0.62f;
+        // a cloud in the middle and four about it, stirred by the water
+        for (n = 0; n < 5; n++) {
+            polyVert_t verts[4];
+            float      t = cg.time * 0.00012f * (n & 1 ? 1 : -1), a = (w->seed % 628) * 0.01f + n * 1.571f + t * 0.5f;
+            float      off = n ? w->r * (0.38f + 0.07f * sin(t * 5 + n)) : 0, r = w->r * (n ? 0.62f : 0.8f);
+            float      cx = w->x + cos(a) * off, cy = w->y + sin(a) * off, c = cos(a * 1.7f + t), s = sin(a * 1.7f + t);
+            for (k = 0; k < 4; k++) {
+                float x = (k == 0 || k == 3 ? -r : r), y = (k < 2 ? -r : r);
+                verts[k].xyz[0] = cx + x * c - y * s;
+                verts[k].xyz[1] = cy + x * s + y * c;
+                verts[k].xyz[2] = top + dx * (verts[k].xyz[0] - w->x) + dy * (verts[k].xyz[1] - w->y) + 0.5f + n * 0.04f;
+                verts[k].st[0]  = x > 0 ? 1 : 0;
+                verts[k].st[1]  = y > 0 ? 1 : 0;
+                // (thinned by the water, light comes through it: redder than on the ground)
+                verts[k].modulate[0] = (byte)(GORE_BLOOD_R * 2.1f * 255);
+                verts[k].modulate[1] = (byte)(GORE_BLOOD_G * 2.1f * 255);
+                verts[k].modulate[2] = (byte)(GORE_BLOOD_B * 2.1f * 255);
+                verts[k].modulate[3] = (byte)(255 * alpha);
+            }
+            cgi.R_AddPolyToScene(bbWaterShader, 4, verts, 0);
+        }
+    }
 }
 
 static bbDrop_t *BB_New(int kind, const vec3_t pos, const vec3_t vel, float size, int life, int owner)
@@ -1217,6 +1372,23 @@ void CG_BB_Wound(bbWound_t *b, const vec3_t p, const vec3_t n, const vec3_t down
         b->phase = 1 + rand() % 1000;
     }
     t = (cg.time + b->phase) * 0.001f;
+    {
+        // under water: no jets and no drops, the water takes it
+        float top;
+        if (BB_InWater(p, &top)) {
+            BB_IntoWater(p, top, (kind == BB_ARTERY ? 0.8f : kind == BB_FLOW ? 0.55f : 0.2f) * strength * dt * 0.001f);
+            if (cg.time >= b->nextDrip) {
+                if (cgi.CM_PointContents(cg.refdef.vieworg, 0) & CONTENTS_WATER) {
+                    // (and seen from in there, it comes out of him as smoke)
+                    VectorScale(n, 14 * BB_U, v);
+                    v[2] += 14 * BB_U;
+                    BB_New(BB_PUFF, p, v, 5 + 5 * random(), 1400 + rand() % 600, b->owner)->stretch = random() * 360;
+                }
+                b->nextDrip = cg.time + 140 + rand() % 120;
+            }
+            return;
+        }
+    }
     CrossProduct(n, down, side);
 
     if (kind == BB_ARTERY || kind == BB_FLOW) {
@@ -1362,6 +1534,14 @@ void CG_BB_Frame(void)
                     d->life = 0;
                     continue;
                 }
+                if (d->kind != BB_MIST) {
+                    float top;
+                    if (BB_InWater(d->pos, &top)) {
+                        BB_IntoWater(d->pos, top, 0.15f * d->amount);
+                        d->life = 0;
+                        continue;
+                    }
+                }
                 VectorCopy(d->pos, d->traced);
             }
         }
@@ -1371,6 +1551,7 @@ void CG_BB_Frame(void)
         BB_UpdateRuns(sec);
     }
     BB_DrawRuns();
+    BB_DrawWater(sec);
 
     for (i = 0; i < BB_MAX; i++) {
         bbDrop_t *d = &bbDrops[i], *p = NULL;
@@ -1424,6 +1605,7 @@ void CG_BB_Clear(void)
     memset(bbDrops, 0, sizeof(bbDrops));
     memset(bbCells, 0, sizeof(bbCells));
     memset(bbRuns, 0, sizeof(bbRuns));
+    memset(bbWater, 0, sizeof(bbWater));
     memset(bbBodies, 0, sizeof(bbBodies));
     bbDropsLive = 0;
     bbNext = bbNextRun = 0;

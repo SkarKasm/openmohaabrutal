@@ -2186,9 +2186,53 @@ static int BrutalGore_Calibre(const Weapon *weap, int meansofdeath, float damage
 
 // Brutal gore: one of ours, and alive. Scripts keep many of them going whatever hits them (made to
 // heal, or never to die), so what hits them is only cut into them once they are dead
+// (g_allyWounds 0; as it is, he is cut open like anyone)
 static bool BrutalGore_Spared(Entity *ent)
 {
-    return ent->IsSubclassOfActor() && ent->health > 0 && ((Sentient *)ent)->m_Team == TEAM_AMERICAN;
+    static cvar_t *g_allyWounds = NULL;
+
+    if (!g_allyWounds) {
+        g_allyWounds = gi.Cvar_Get("g_allyWounds", "1", CVAR_ARCHIVE);
+    }
+    return !g_allyWounds->integer && ent->IsSubclassOfActor() && ent->health > 0 && ((Sentient *)ent)->m_Team == TEAM_AMERICAN;
+}
+
+/*
+Brutal gore: a script had him "shot" (Omaha's ramp and beach: global/bullethit.scr). The game only took
+it off his health, and he fell over with nothing on him. The rounds that did it are sent as any other's.
+*/
+void BrutalGore_ScriptHit(Entity *ent, Vector dir, float damage)
+{
+    const int rounds = damage >= ent->health ? 3 : 2;
+    int       i;
+
+    if (dir.length() < 0.01f) {
+        dir = Vector(ent->orientation[0]) * -1;
+    }
+    dir.normalize();
+    // (from the guns above the beach)
+    if (dir.z > -0.05f && dir.z < 0.05f) {
+        dir.z = -0.05f;
+        dir.normalize();
+    }
+    for (i = 0; i < rounds; i++) {
+        const int location = (i + ent->entnum) & 1 ? HITLOC_TORSO_LOWER : HITLOC_TORSO_UPPER;
+        gi.SetBroadcastVisible(ent->centroid, NULL);
+        gi.MSG_StartCGM(CGM_BRUTAL_GORE_HIT);
+        gi.MSG_WriteShort(ent->entnum);
+        gi.MSG_WriteFloat(ent->centroid[0]);
+        gi.MSG_WriteFloat(ent->centroid[1]);
+        gi.MSG_WriteFloat(ent->centroid[2]);
+        gi.MSG_WriteFloat(dir[0]);
+        gi.MSG_WriteFloat(dir[1]);
+        gi.MSG_WriteFloat(dir[2]);
+        gi.MSG_WriteByte(location + 1);
+        gi.MSG_WriteShort(60);
+        gi.MSG_WriteByte(BG_CALIBRE_RIFLE | (BrutalGore_Spared(ent) ? BG_CALIBRE_SPARED : 0));
+        gi.MSG_WriteByte(BG_HIT_SCRIPT);
+        gi.MSG_WriteShort(-1);
+        gi.MSG_EndCGM();
+    }
 }
 
 // Brutal gore: the player's round from a rifle with a scope killed an enemy, or cost him an arm or a leg (cg_xray.cpp)

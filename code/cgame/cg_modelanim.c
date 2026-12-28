@@ -1539,6 +1539,8 @@ void CG_ModelAnim(centity_t *cent, qboolean bDoShaderTime)
             AngleVectors(s1->angles, model.axis[0], model.axis[1], model.axis[2]);
         }
 
+        CG_PlayerBody_Watch(cent, &model); // (the men he rides with)
+
         // Brutal gore: a wounded body is drawn with its holes, flesh and blood
         CG_BrutalGore_Body(cent, &model, s1->parent);
 

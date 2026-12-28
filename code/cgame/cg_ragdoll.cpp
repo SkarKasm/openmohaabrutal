@@ -2891,18 +2891,15 @@ prone animations, the soldiers do (human_rifle.tik). Poses his bones (raw, as Go
 them) in the soldier's prone animation: its turns, his own bone lengths. 0 if it can't.
 =================
 */
+static int RD_BorrowFrom(dtiki_t *tiki, float *raw, int n, refEntity_t *ent);
+
 int CG_Ragdoll_BorrowPose(dtiki_t *tiki, float *raw, int n, const char *anim, float secs)
 {
     static dtiki_t *donor;
     int            &tried = rdBorrowTried;
-    static float    dBones[RD_MAX_BONES * 12], mine[RD_MAX_BONES * 12], out[RD_MAX_BONES * 12];
-    static int      dParents[RD_MAX_BONES], myParents[RD_MAX_BONES];
-    static char     dNames[RD_MAX_BONES * RD_NAME_LEN], myNames[RD_MAX_BONES * RD_NAME_LEN];
-    static dtiki_t *namedFor;
-    static int      myN;
     refEntity_t     ent;
-    int             a, dn;
-    float           len, s, ds;
+    int             a;
+    float           len;
 
     if (!tried) {
         // ours first: the prone animations on every map (zz_brutalgore.pk3); then a soldier's
@@ -2931,28 +2928,66 @@ int CG_Ragdoll_BorrowPose(dtiki_t *tiki, float *raw, int n, const char *anim, fl
         }
         return 0;
     }
+    len = cgi.Anim_Time(donor, a);
+    memset(&ent, 0, sizeof(ent));
+    ent.tiki                = donor;
+    ent.actionWeight        = 1;
+    ent.frameInfo[0].index  = a;
+    ent.frameInfo[0].time   = len > 0.01f ? fmodf(secs, len) : 0;
+    ent.frameInfo[0].weight = 1;
+    return RD_BorrowFrom(tiki, raw, n, &ent);
+}
+
+// the same from another man as he is drawn: his animations at the moment they are at (cg_playerbody.cpp)
+int CG_Ragdoll_BorrowFrom(dtiki_t *tiki, float *raw, int n, const refEntity_t *man)
+{
+    static int    noTags[NUM_BONE_CONTROLLERS];
+    static vec4_t noQuats[NUM_BONE_CONTROLLERS];
+    refEntity_t   ent;
+
+    if (!tiki || !man->tiki || n <= 0 || n > RD_MAX_BONES) {
+        return 0;
+    }
+    for (int i = 0; i < NUM_BONE_CONTROLLERS; i++) {
+        noTags[i] = -1;
+        VectorClear(noQuats[i]);
+        noQuats[i][3] = 1;
+    }
+    memset(&ent, 0, sizeof(ent));
+    ent.tiki         = man->tiki;
+    ent.actionWeight = man->actionWeight;
+    ent.bone_tag     = noTags;
+    ent.bone_quat    = noQuats;
+    memcpy(ent.frameInfo, man->frameInfo, sizeof(ent.frameInfo));
+    return RD_BorrowFrom(tiki, raw, n, &ent);
+}
+
+static int RD_BorrowFrom(dtiki_t *tiki, float *raw, int n, refEntity_t *ent)
+{
+    static float    dBones[RD_MAX_BONES * 12], mine[RD_MAX_BONES * 12], out[RD_MAX_BONES * 12];
+    static int      dParents[RD_MAX_BONES], myParents[RD_MAX_BONES];
+    static char     dNames[RD_MAX_BONES * RD_NAME_LEN], myNames[RD_MAX_BONES * RD_NAME_LEN];
+    static dtiki_t *namedFor;
+    static int      myN;
+    dtiki_t        *donor = ent->tiki;
+    int             dn;
+    float           s, ds;
+
     if (namedFor != tiki) {
         myN      = cgi.TIKI_GetSkeleton(tiki, ENTITYNUM_NONE, 1, RD_MAX_BONES, myParents, myNames, RD_NAME_LEN, mine);
         namedFor = tiki;
     }
     if (myN != n) {
         if (cg_ragdollDebug->integer) {
-            cgi.Printf("ragdolls: borrow %s: his bones %d, pose %d\n", anim, myN, n);
+            cgi.Printf("ragdolls: borrow from %s: his bones %d, pose %d\n", donor->name, myN, n);
         }
         return 0;
     }
-    len = cgi.Anim_Time(donor, a);
-    memset(&ent, 0, sizeof(ent));
-    ent.tiki                = donor;
-    ent.entityNumber        = ENTITYNUM_NONE;
-    ent.scale               = 1;
-    ent.actionWeight        = 1;
-    ent.frameInfo[0].index  = a;
-    ent.frameInfo[0].time   = len > 0.01f ? fmodf(secs, len) : 0;
-    ent.frameInfo[0].weight = 1;
-    AxisClear(ent.axis);
+    ent->entityNumber = ENTITYNUM_NONE;
+    ent->scale        = 1;
+    AxisClear(ent->axis);
     cgi.TIKI_SetRagdollPose(donor, ENTITYNUM_NONE, 1, NULL, 0);
-    cgi.ForceUpdatePose(&ent);
+    cgi.ForceUpdatePose(ent);
     dn = cgi.TIKI_GetSkeleton(donor, ENTITYNUM_NONE, 1, RD_MAX_BONES, dParents, dNames, RD_NAME_LEN, dBones);
     if (dn <= 0) {
         return 0;

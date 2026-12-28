@@ -463,6 +463,8 @@ functions exported to the main executable
         int (*Gore_GetLocalChannel)(dtiki_t *tiki, int channel);
         int (*Gore_GetPose)(refEntity_t *model, float *bones, int maxBones);
         const char *(*Gore_GetSkelPath)(int meshHandle); // the file a mesh was loaded from
+        // how high the water is drawn at that place, its waves with it (NULL: the renderer can't say)
+        qboolean (*R_WaterHeight)(const vec3_t at, int time, float *height);
 
     } clientGameImport_t;
 
