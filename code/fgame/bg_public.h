@@ -562,6 +562,10 @@ movement on the server game.
         STAT_LAST_STAT
     } playerstat_t;
 
+// Brutally MoHAA: the last stat slot is ours (bits): the player is lying prone (g_hitreact.cpp)
+#define STAT_BRUTAL        STAT_LAST_STAT
+#define STAT_BRUTAL_PRONE  1
+
     extern const char *means_of_death_strings[];
 
     typedef enum {

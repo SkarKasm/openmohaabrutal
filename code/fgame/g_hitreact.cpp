@@ -79,10 +79,24 @@ static cvar_t   *g_organDamage;
 static cvar_t   *g_organHeartMin, *g_organHeartMax, *g_organNeckTime, *g_organLiverTime, *g_organLungsTime;
 static cvar_t   *g_organLungAim, *g_organLungSpeed, *g_organLungTire, *g_organKillDowned;
 
+// what a round went through, as the client carved it (cg_brutalgore.cpp, "hrorgan")
+#define HR_ORG_BRAIN  1
+#define HR_ORG_HEART  2
+#define HR_ORG_LUNG_L 4
+#define HR_ORG_LUNG_R 8
+#define HR_ORG_LIVER  16
+#define HR_ORG_NECK   32  // the neck, the spine missed: an artery
+#define HR_ORG_SPINE  64  // the spine in the neck
+#define HR_ORG_KIDNEY_L 128
+#define HR_ORG_KIDNEY_R 256
+#define HR_ORG_SPLEEN 512
+#define HR_ORG_GUT    1024 // the stomach or the intestines
+
 // the last round into each: who fired it (HR_HeadShot)
 static struct {
     int time, by, mod;
     int rifle; // a full rifle round (rifle, machine gun), not a pistol's (pistol, SMG, shotgun pellet)
+    int loc, locTime; // where the last hit was, when
 } hrShots[MAX_GENTITIES];
 static cvar_t *g_organKidneyTime, *g_organAdrenalineMin, *g_organAdrenalineMax, *g_organRifleBleed;
 static cvar_t *g_handDisarm, *g_surrender, *hr_warGrace;
@@ -199,6 +213,94 @@ void G_HitReact_ShotBy(Sentient *self, Entity *attacker, int mod)
     }
 }
 
+// shot through the neck (now, or an organ wound there): he makes no sound with his voice, neither
+// pain nor death (the stock scripts' "setsay"); the client gives him wet gurgles instead
+bool G_HitReact_Mute(Actor *self)
+{
+    hrState_t *s;
+    int        n = self->entnum;
+
+    if (!g_organDamage || !g_organDamage->integer || n < 0 || n >= MAX_GENTITIES) {
+        return false;
+    }
+    if (hrShots[n].loc == HITLOC_NECK && hrShots[n].locTime && HR_Now() - hrShots[n].locTime < 400) {
+        return true;
+    }
+    s = &hrState[n];
+    return s->spawnId == HR_SpawnId(self) && (s->organs & (HR_ORG_NECK | HR_ORG_SPINE));
+}
+
+/*
+===============
+G_HitReact_Prone (g_prone)
+
+Lying prone: the prone key (cgame "prone", Z) puts him down and takes him back up; jump stands
+him up, crouch takes him to a crouch. Only on the ground, never in water, on a ladder or a gun.
+Low: 20 units high, eyes at 16, crawling at g_proneSpeed of his pace, no jumping. Getting up
+waits for room to stand.
+===============
+*/
+static struct {
+    int want, on;
+} hrProne[MAX_CLIENTS];
+static cvar_t *g_prone, *g_proneSpeed;
+
+bool G_HitReact_Prone(Player *p, usercmd_t *ucmd, bool allowed)
+{
+    int c = p->edict ? (int)(p->edict - g_entities) : -1;
+
+    if (!g_prone) {
+        g_prone      = gi.Cvar_Get("g_prone", "1", CVAR_ARCHIVE);
+        g_proneSpeed = gi.Cvar_Get("g_proneSpeed", "0.3", CVAR_ARCHIVE);
+    }
+    if (c < 0 || c >= MAX_CLIENTS) {
+        return false;
+    }
+    if (!g_prone->integer || !allowed || p->IsDead() || p->waterlevel >= 2 || p->movetype == MOVETYPE_NOCLIP
+        || (p->client->ps.pm_flags & (PMF_TURRET | PMF_CAMERA_VIEW))) {
+        hrProne[c].want = hrProne[c].on = 0;
+        p->client->ps.stats[STAT_BRUTAL] = 0;
+        return false;
+    }
+    if (hrProne[c].on && ucmd) {
+        if (ucmd->upmove > 0) {
+            hrProne[c].want = 0; // (jump: up)
+        } else if (ucmd->upmove < 0) {
+            hrProne[c].want = 0; // (crouch: up to a crouch)
+        }
+    }
+    if (hrProne[c].want && !hrProne[c].on && p->groundentity) {
+        hrProne[c].on = 1;
+        if (g_hitreact_debug->integer) {
+            gi.Printf("hitreact: player %d goes prone\n", c);
+        }
+    } else if (!hrProne[c].want && hrProne[c].on) {
+        // up only if there's room
+        Vector  mx = p->maxs;
+        trace_t tr;
+        mx.z       = ucmd && ucmd->upmove < 0 ? CROUCH_MAXS_Z : MAXS_Z;
+        tr         = G_Trace(p->origin, p->mins, mx, p->origin, p, MASK_PLAYERSOLID, qtrue, "prone up");
+        if (!tr.startsolid && !tr.allsolid) {
+            hrProne[c].on = 0;
+            if (g_hitreact_debug->integer) {
+                gi.Printf("hitreact: player %d gets up\n", c);
+            }
+        } else {
+            hrProne[c].want = 1;
+        }
+    }
+    p->client->ps.stats[STAT_BRUTAL] = hrProne[c].on ? STAT_BRUTAL_PRONE : 0;
+    if (hrProne[c].on && ucmd && ucmd->upmove > 0) {
+        ucmd->upmove = 0;
+    }
+    return hrProne[c].on != 0;
+}
+
+float G_HitReact_ProneSpeed(void)
+{
+    return g_proneSpeed ? g_proneSpeed->value : 0.3f;
+}
+
 // killed after he gave up, by the player (any way he did it), past the grace time
 // (cg_warCrimeGrace): the client counts a war crime
 void G_HitReact_Died(Sentient *self, Entity *attacker)
@@ -221,6 +323,11 @@ void G_HitReact_Hand(Sentient *self, Entity *attacker, int location, int mod)
 {
     hrState_t *s;
     int        bit = location == HITLOC_R_HAND ? 1 : location == HITLOC_L_HAND ? 2 : 0;
+
+    if (self->entnum >= 0 && self->entnum < MAX_GENTITIES) {
+        hrShots[self->entnum].loc     = location;
+        hrShots[self->entnum].locTime = HR_Now();
+    }
 
     if (!bit || !g_handDisarm || !g_handDisarm->integer || g_gametype->integer != GT_SINGLE_PLAYER
         || !self->IsSubclassOfActor() || !HR_Bullet(mod) || !attacker || !attacker->IsSubclassOfSentient()
@@ -268,18 +375,6 @@ static void HR_HeadShot(int num)
     );
 }
 
-// what a round went through, as the client carved it (cg_brutalgore.cpp, "hrorgan")
-#define HR_ORG_BRAIN  1
-#define HR_ORG_HEART  2
-#define HR_ORG_LUNG_L 4
-#define HR_ORG_LUNG_R 8
-#define HR_ORG_LIVER  16
-#define HR_ORG_NECK   32  // the neck, the spine missed: an artery
-#define HR_ORG_SPINE  64  // the spine in the neck
-#define HR_ORG_KIDNEY_L 128
-#define HR_ORG_KIDNEY_R 256
-#define HR_ORG_SPLEEN 512
-#define HR_ORG_GUT    1024 // the stomach or the intestines
 
 static void HR_KillNow(Sentient *self, Entity *by, int mod, int location, const char *why)
 {
@@ -722,7 +817,7 @@ static void HR_PainGlobals(Actor *self, hrState_t *s, int location)
     if (location == HITLOC_HEAD || location == HITLOC_HELMET) {
         self->ProcessEvent(Event("pophelmet"));
     }
-    if (now >= s->nextSay) {
+    if (now >= s->nextSay && location != HITLOC_NECK && !(s->organs & (HR_ORG_NECK | HR_ORG_SPINE))) {
         Event say("setsay");
         s->nextSay = now + 1000 + (int)(G_Random() * 750);
         say.AddString("pain_generic");
@@ -1117,6 +1212,14 @@ qboolean G_HitReact_ClientCommand(gentity_t *ent, const char *cmd)
     if (!Q_stricmp(cmd, "hrorgan")) {
         if (gi.Argc() >= 3) {
             HR_OrganShot(atoi(gi.Argv(1)), atoi(gi.Argv(2)));
+        }
+        return qtrue;
+    }
+    if (!Q_stricmp(cmd, "brprone")) {
+        // the prone key (cgame "prone", bound to Z): down onto his belly, or back up
+        int c = ent ? (int)(ent - g_entities) : -1;
+        if (c >= 0 && c < MAX_CLIENTS) {
+            hrProne[c].want = !hrProne[c].want;
         }
         return qtrue;
     }

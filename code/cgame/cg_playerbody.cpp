@@ -128,6 +128,26 @@ void CG_PlayerBody_Add(centity_t *cent, const refEntity_t *worldModel, qboolean 
     if (!pbNumBones || pbNumBones != cgi.Gore_GetPose(&body, pose, PB_MAX_BONES)) {
         return;
     }
+    if (cg.predicted_player_state.stats[STAT_BRUTAL] & STAT_BRUTAL_PRONE) {
+        // lying prone: the soldiers' prone animations on his bones (crawling the way he moves)
+        const float *v   = cg.predicted_player_state.velocity;
+        float        fwd = v[0] * body.axis[0][0] + v[1] * body.axis[0][1];
+        float        lft = v[0] * body.axis[1][0] + v[1] * body.axis[1][1];
+        const char  *a   = "rifle_prone_aim";
+        if (fabs(fwd) > 8 || fabs(lft) > 8) {
+            a = fabs(fwd) >= fabs(lft) ? (fwd > 0 ? "rifle_prone_walk_forward" : "rifle_prone_walk_back")
+                                       : (lft > 0 ? "rifle_prone_walk_left" : "rifle_prone_walk_right");
+        }
+        static int said;
+        int        ok = CG_Ragdoll_BorrowPose(body.tiki, pose, pbNumBones, a, cg.time * 0.001f);
+        if (said != ok + 1 && cgi.Cvar_Get("cg_ragdollDebug", "0", 0)->integer) {
+            cgi.Printf("player body: prone pose %s (%s)\n", ok ? "on" : "not found", a);
+            said = ok + 1;
+        }
+        if (!ok) {
+            return;
+        }
+    }
     if (cg_playerBodyBehind->value >= 0) {
         // his neck goes where his eyes are, whatever the animation does with his trunk: crouched,
         // the animation leans him forward and would put his chest into the camera. The neck sits

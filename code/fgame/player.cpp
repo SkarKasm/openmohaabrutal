@@ -41,6 +41,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "inventoryitem.h"
 #include "gibs.h"
 #include "actor.h"
+#include "g_hitreact.h"
 #include "object.h"
 #include "characterstate.h"
 #include "weaputils.h"
@@ -4052,6 +4053,17 @@ void Player::ClientMove(usercmd_t *ucmd)
         }
     }
 
+    // Brutally MoHAA: lying prone (g_hitreact.cpp): his size and eyes are pmove's then
+    // (STAT_BRUTAL), not the legs state's crouch or stand
+    bool prone = G_HitReact_Prone(
+        this, ucmd,
+        (movecontrol == MOVECONTROL_USER || movecontrol == MOVECONTROL_LEGS || movecontrol == MOVECONTROL_USER_MOVEANIM)
+            && !m_pVehicle && !m_pTurret
+    );
+    if (prone) {
+        client->ps.pm_flags &= ~(PMF_DUCKED | PMF_VIEW_PRONE | PMF_VIEW_DUCK_RUN | PMF_VIEW_JUMP_START);
+    }
+
     switch (movecontrol) {
     case MOVECONTROL_USER:
     case MOVECONTROL_LEGS:
@@ -4101,6 +4113,10 @@ void Player::ClientMove(usercmd_t *ucmd)
                 client->ps.speed = (float)client->ps.speed * pWeap->GetZoomMovement();
             }
         }
+    }
+
+    if (prone) {
+        client->ps.speed = (int)((float)client->ps.speed * G_HitReact_ProneSpeed()); // (a crawl)
     }
 
     if (g_gametype->integer != GT_SINGLE_PLAYER) {

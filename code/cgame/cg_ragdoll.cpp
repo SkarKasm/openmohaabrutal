@@ -1526,6 +1526,12 @@ static void RD_NeckDrive(ragdoll_t *rd)
     }
 }
 
+// prone (bound to Z): down onto his belly, or back up (fgame g_hitreact.cpp G_HitReact_Prone)
+void CG_Prone_f(void)
+{
+    cgi.SendClientCommand("brprone");
+}
+
 // handtest <entity> <hands: 1 right, 2 left, 3 both> (g_hitreact_debug)
 void CG_Ragdoll_HandTest_f(void)
 {
@@ -1730,6 +1736,28 @@ static void RD_Voice(int num, const char *const *list, int count, float volume)
     }
 }
 
+// a wet gurgle from his throat (no speech, any side's man): the neck wound
+static void RD_Gurgle(int num, float volume)
+{
+    static cvar_t *on;
+    vec3_t         at, fwd;
+    sfxHandle_t    h;
+
+    if (!on) {
+        on = cgi.Cvar_Get("cg_organVoices", "1", CVAR_ARCHIVE);
+    }
+    if (!on->integer || !RD_Mouth(num, at, fwd)) {
+        return;
+    }
+    h = cgi.S_RegisterSound(va("sound/brutalgore/neck_gurgle%d.wav", 1 + rand() % 4), qfalse);
+    if (h) {
+        cgi.S_StartSound(at, num, CHAN_VOICE, h, volume, 160, 0.9f + random() * 0.15f, 1400, qfalse);
+    }
+    if (cg_ragdollDebug->integer) {
+        cgi.Printf("ragdolls: body %d gurgles (%s)\n", num, h ? "plays" : "missing");
+    }
+}
+
 // down for good of his wound, alive or not as the game counts it: what he sounds like
 static void RD_OrganSound(int n, rdOrgan_t *o)
 {
@@ -1738,13 +1766,12 @@ static void RD_OrganSound(int n, rdOrgan_t *o)
     int   gap;
 
     if (o->kinds & RD_ORG_NECK) {
-        // the neck: a cry as it locks him up, then only wet, choked gasps, weaker and further apart
-        if (cg.time - o->downAt < 1200) {
-            RD_Voice(n, rdDying, sizeof(rdDying) / sizeof(rdDying[0]), 1.0f);
-        } else {
-            RD_Voice(n, rdGasps, sizeof(rdGasps) / sizeof(rdGasps[0]), 0.55f);
-        }
-        gap = 2500 + rand() % 2500 + (int)(cg.time - o->downAt) / 4;
+        // the neck: no voice at all (his windpipe's full of blood), only wet gurgles, weaker and
+        // further apart (misc/brutalgore/sounds, CC0); and no last cry
+        float age = (cg.time - o->downAt) / 1000.0f;
+        RD_Gurgle(n, age < 3 ? 1.0f : age < 10 ? 0.8f : 0.55f);
+        o->nextSound = cg.time + 900 + rand() % 1300 + (int)(cg.time - o->downAt) / 5;
+        return;
     } else if (both) {
         // both lungs: gasping for air, fast and short
         RD_Voice(n, rdGasps, sizeof(rdGasps) / sizeof(rdGasps[0]), 0.8f);
@@ -2401,6 +2428,125 @@ static void RD_PoseOverride(centity_t *cent, refEntity_t *model, int num)
     }
     cgi.TIKI_SetRagdollPose(model->tiki, num, model->scale, rdPoseOut, n);
     rdPose[num].set = 1;
+}
+
+
+/*
+=================
+CG_Ragdoll_BorrowPose
+
+The player's body lying prone (fgame g_hitreact.cpp G_HitReact_Prone): the player models have no
+prone animations, the soldiers do (human_rifle.tik). Poses his bones (raw, as Gore_GetPose gives
+them) in the soldier's prone animation: its turns, his own bone lengths. 0 if it can't.
+=================
+*/
+int CG_Ragdoll_BorrowPose(dtiki_t *tiki, float *raw, int n, const char *anim, float secs)
+{
+    static dtiki_t *donor;
+    static int      tried;
+    static float    dBones[RD_MAX_BONES * 12], mine[RD_MAX_BONES * 12], out[RD_MAX_BONES * 12];
+    static int      dParents[RD_MAX_BONES], myParents[RD_MAX_BONES];
+    static char     dNames[RD_MAX_BONES * RD_NAME_LEN], myNames[RD_MAX_BONES * RD_NAME_LEN];
+    static dtiki_t *namedFor;
+    static int      myN;
+    refEntity_t     ent;
+    int             a, dn;
+    float           len, s, ds;
+
+    if (!tried) {
+        qhandle_t h = cgi.R_RegisterModel("models/human/german_wehrmact_soldier.tik");
+        donor       = h ? cgi.R_Model_GetHandle(h) : NULL;
+        tried       = 1;
+    }
+    a = donor ? cgi.Anim_NumForName(donor, anim) : -1;
+    if (a < 0 && donor && !Q_stricmpn(anim, "rifle_", 6)) {
+        // (the soldiers' animations come by map: whichever weapon's prone set this one has)
+        static const char *other[] = {"mp40_", "thompson_", "mp44_", "bar_"};
+        for (int k = 0; k < 4 && a < 0; k++) {
+            a = cgi.Anim_NumForName(donor, va("%s%s", other[k], anim + 6));
+        }
+    }
+    if (!donor || !tiki || n <= 0 || n > RD_MAX_BONES || a < 0) {
+        if (cg_ragdollDebug->integer) {
+            cgi.Printf("ragdolls: borrow %s: donor %d, n %d, no such animation\n", anim, donor ? 1 : 0, n);
+        }
+        return 0;
+    }
+    if (namedFor != tiki) {
+        myN      = cgi.TIKI_GetSkeleton(tiki, ENTITYNUM_NONE, 1, RD_MAX_BONES, myParents, myNames, RD_NAME_LEN, mine);
+        namedFor = tiki;
+    }
+    if (myN != n) {
+        if (cg_ragdollDebug->integer) {
+            cgi.Printf("ragdolls: borrow %s: his bones %d, pose %d\n", anim, myN, n);
+        }
+        return 0;
+    }
+    len = cgi.Anim_Time(donor, a);
+    memset(&ent, 0, sizeof(ent));
+    ent.tiki                = donor;
+    ent.entityNumber        = ENTITYNUM_NONE;
+    ent.scale               = 1;
+    ent.actionWeight        = 1;
+    ent.frameInfo[0].index  = a;
+    ent.frameInfo[0].time   = len > 0.01f ? fmodf(secs, len) : 0;
+    ent.frameInfo[0].weight = 1;
+    AxisClear(ent.axis);
+    cgi.TIKI_SetRagdollPose(donor, ENTITYNUM_NONE, 1, NULL, 0);
+    cgi.ForceUpdatePose(&ent);
+    dn = cgi.TIKI_GetSkeleton(donor, ENTITYNUM_NONE, 1, RD_MAX_BONES, dParents, dNames, RD_NAME_LEN, dBones);
+    if (dn <= 0) {
+        return 0;
+    }
+    // his raw bones into model space (scale 1), as the donor's are
+    s  = tiki->load_scale;
+    ds = donor->load_scale > 0.0001f ? donor->load_scale : 1;
+    for (int i = 0; i < n; i++) {
+        memcpy(mine + i * 12, raw + i * 12, sizeof(float) * 9);
+        for (int k = 0; k < 3; k++) {
+            mine[i * 12 + 9 + k] = (raw[i * 12 + 9 + k] + tiki->load_origin[k]) * s;
+        }
+    }
+    for (int i = 0; i < n; i++) {
+        int    p = myParents[i], di = -1;
+        float *o = out + i * 12;
+        for (int k = 0; k < dn; k++) {
+            if (!Q_stricmp(dNames + k * RD_NAME_LEN, myNames + i * RD_NAME_LEN)) {
+                di = k;
+                break;
+            }
+        }
+        if (p < 0 || p >= i) {
+            if (di >= 0) {
+                memcpy(o, dBones + di * 12, sizeof(float) * 12);
+                VectorScale(o + 9, s / ds, o + 9);
+            } else {
+                memcpy(o, mine + i * 12, sizeof(float) * 12);
+            }
+            continue;
+        }
+        float lrot[9], pt[9], loff[3], d[3];
+        RD_M3T(mine + p * 12, pt);
+        VectorSubtract(mine + i * 12 + 9, mine + p * 12 + 9, d);
+        RD_V3M(d, pt, loff);
+        if (di >= 0 && dParents[di] >= 0) {
+            float dpt[9];
+            RD_M3T(dBones + dParents[di] * 12, dpt);
+            RD_M3Mul(dBones + di * 12, dpt, lrot);
+        } else {
+            RD_M3Mul(mine + i * 12, pt, lrot);
+        }
+        RD_M3Mul(lrot, out + p * 12, o);
+        RD_V3M(loff, out + p * 12, d);
+        VectorAdd(out + p * 12 + 9, d, o + 9);
+    }
+    for (int i = 0; i < n; i++) {
+        memcpy(raw + i * 12, out + i * 12, sizeof(float) * 9);
+        for (int k = 0; k < 3; k++) {
+            raw[i * 12 + 9 + k] = out[i * 12 + 9 + k] / s - tiki->load_origin[k];
+        }
+    }
+    return 1;
 }
 
 qboolean CG_Ragdoll_Apply(centity_t *cent, refEntity_t *model)
