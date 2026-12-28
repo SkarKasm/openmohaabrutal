@@ -40,7 +40,7 @@ brutalgore/inside
 	cull back
 	{
 		map $whiteimage
-		rgbGen const ( 0.14 0.0085 0.0065 )
+		rgbGen const 0.14 0.0085 0.0065
 	}
 }
 
