@@ -307,6 +307,29 @@ static void Ads_Kick(refEntity_t *arms, int iTag, vec3_t kickOrigin, vec3_t kick
 
 /*
 ===============
+Ads_GunTag
+
+The tag of the arms the gun hangs on now. Working a bolt he holds it in his left hand (the player's
+animations have "attachtohand offhand" there) while the right one lets go and turns over to the bolt:
+put in its place by the right hand's tag, the gun flew about.
+===============
+*/
+static int Ads_GunTag(const refEntity_t *arms)
+{
+    int num = CG_PlayerBody_Rifle(), iTag;
+
+    if (num != ENTITYNUM_NONE && cg.pLastPlayerWorldModel) {
+        const char *name = cgi.Tag_NameForNum(cg.pLastPlayerWorldModel, cg_entities[num].currentState.tag_num & TAG_MASK);
+
+        if (name && !Q_stricmp(name, "tag_weapon_left") && (iTag = cgi.Tag_NumForName(arms->tiki, name)) >= 0) {
+            return iTag;
+        }
+    }
+    return cgi.Tag_NumForName(arms->tiki, "tag_weapon_right");
+}
+
+/*
+===============
 CG_Ads_PlaceArms
 
 arms: the view model, posed and placed as it is held at the hip
@@ -324,7 +347,7 @@ void CG_Ads_PlaceArms(refEntity_t *arms)
     if (!gun || !g_ads->integer || cgs.gametype != GT_SINGLE_PLAYER) {
         return;
     }
-    iTag = cgi.Tag_NumForName(arms->tiki, "tag_weapon_right");
+    iTag = Ads_GunTag(arms);
     if (iTag < 0) {
         return;
     }

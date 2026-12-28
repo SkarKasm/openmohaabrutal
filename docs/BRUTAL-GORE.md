@@ -261,4 +261,5 @@ if one is different (`ScriptMaster::ArchiveScriptSums`). Older saves (version 80
   them has not changed: the organ and head rules are still for the enemy only.
 - **The medics' patient** (`*_patient` models) has his belly torn open and his guts out (`BG_Patient`).
 - **Riding with others** (cg_playerbody.cpp, `cg_playerRide 1`). In the landing craft and in Spearhead's C-47 the
-  player's body does as the man beside him does, in that man's animation as it plays, with a copy of what he holds. His view ducks with that man's.
+  player's body does as the man beside him does, in that man's animation as it plays, with a copy of what he holds (on the boat his own
+  Thompson, which the script only gives him as the ramp goes down). His view ducks with that man's.

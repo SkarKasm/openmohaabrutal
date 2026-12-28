@@ -45,6 +45,7 @@ typedef struct {
     int         num, time;
     qboolean    rides;                  // in one of those animations now
     qboolean    leaves;                 // he goes out of the door before the player
+    qboolean    boat;                   // in the landing craft at Omaha
     refEntity_t ref;
 } pbMan_t;
 
@@ -58,6 +59,49 @@ static dtiki_t *pbFrontTiki;            // whose joints PB_Front knows
 // his model as the server has it, this frame's or the last one's (the kill cam's first shot)
 static refEntity_t pbWorld;
 static int         pbWorldFrame;
+
+/*
+=================
+Another man's pose on his bones
+
+Gore_GetPose (and goreBones, which the renderer draws) has a bone's turn by columns, TIKI_GetSkeleton
+and all the ragdolls' code by rows: turned over on the way there and back. Without that every bone
+turned the other way: he was folded sideways, his hands crumpled.
+=================
+*/
+static void PB_TurnOver(float *pose, int n)
+{
+    for (int i = 0; i < n; i++) {
+        float *m = pose + i * 12;
+        for (int r = 0; r < 3; r++) {
+            for (int c = r + 1; c < 3; c++) {
+                float t      = m[r * 3 + c];
+                m[r * 3 + c] = m[c * 3 + r];
+                m[c * 3 + r] = t;
+            }
+        }
+    }
+}
+
+static int PB_BorrowPose(dtiki_t *tiki, float *pose, int n, const char *anim, float secs)
+{
+    int ok;
+
+    PB_TurnOver(pose, n);
+    ok = CG_Ragdoll_BorrowPose(tiki, pose, n, anim, secs);
+    PB_TurnOver(pose, n);
+    return ok;
+}
+
+static int PB_BorrowFrom(dtiki_t *tiki, float *pose, int n, const refEntity_t *man)
+{
+    int ok;
+
+    PB_TurnOver(pose, n);
+    ok = CG_Ragdoll_BorrowFrom(tiki, pose, n, man);
+    PB_TurnOver(pose, n);
+    return ok;
+}
 
 void CG_PlayerBody_Init(void)
 {
@@ -88,8 +132,9 @@ that man's own animation as it plays, his weapon in his hands if that man has on
 void CG_PlayerBody_Watch(centity_t *cent, const refEntity_t *model)
 {
     pbMan_t *m = NULL;
+    qboolean fresh;
     int      i, num = cent->currentState.number;
-    qboolean rides = qfalse, leaves = qfalse;
+    qboolean rides = qfalse, leaves = qfalse, boat = qfalse;
 
     if (cgs.gametype != GT_SINGLE_PLAYER || num <= 0 || !model->tiki || !model->tiki->a || !model->tiki->a->bIsCharacter
         || !cg_playerRide || !cg_playerRide->integer
@@ -103,7 +148,7 @@ void CG_PlayerBody_Watch(centity_t *cent, const refEntity_t *model)
                 continue;
             }
             if (Q_stristr(name, "higgins_ride")) {
-                rides = qtrue;
+                rides = boat = qtrue;
             } else if (!Q_stricmpn(name, "11A", 3) && Q_stristr(name, "airman")) {
                 rides  = qtrue;
                 leaves = Q_stristr(name, "airman01") || Q_stristr(name, "airman02") || Q_stristr(name, "airman03")
@@ -124,8 +169,10 @@ void CG_PlayerBody_Watch(centity_t *cent, const refEntity_t *model)
             m = &pbMen[i];
         }
     }
+    fresh     = m->num != num || !m->time ? qtrue : qfalse;
     m->num    = num;
     m->time   = cent->currentState.eFlags & EF_DEAD ? 0 : cg.time;
+    m->boat   = boat || (m->boat && !fresh) ? qtrue : qfalse;
     m->rides  = rides;
     m->leaves = leaves;
     m->ref    = *model;
@@ -323,8 +370,9 @@ static void PB_BoneInWorld(const refEntity_t *e, const float *bone, vec3_t origi
     }
 }
 
-// what someone holds (entity num) in this body's right hand, as CG_AttachEntity would have it there
-static void PB_Hang(int num, const refEntity_t *body, const float *pose, refEntity_t *rifle)
+// what someone holds (entity num, or else a gun of this model) in this body's right hand, as
+// CG_AttachEntity would have it there
+static void PB_Hang(int num, qhandle_t own, const refEntity_t *body, const float *pose, refEntity_t *rifle)
 {
     const entityState_t *s;
     int                  i;
@@ -332,10 +380,10 @@ static void PB_Hang(int num, const refEntity_t *body, const float *pose, refEnti
     memset(rifle, 0, sizeof(*rifle));
     s = &cg_entities[num].currentState;
     rifle->reType       = RT_MODEL;
-    rifle->hModel       = cgs.model_draw[s->modelindex];
+    rifle->hModel       = own ? own : cgs.model_draw[s->modelindex];
     rifle->tiki         = cgi.R_Model_GetHandle(rifle->hModel);
     rifle->entityNumber = ENTITYNUM_NONE;
-    rifle->scale        = (s->scale > 0 ? s->scale : 1.0f) * (body->scale > 0 ? body->scale : 1.0f);
+    rifle->scale        = (!own && s->scale > 0 ? s->scale : 1.0f) * (body->scale > 0 ? body->scale : 1.0f);
     rifle->parentEntity = ENTITYNUM_NONE;
     memset(rifle->shaderRGBA, 255, 4);
     i                             = cgi.Anim_NumForName(rifle->tiki, "idle");
@@ -345,7 +393,7 @@ static void PB_Hang(int num, const refEntity_t *body, const float *pose, refEnti
     rifle->bone_tag               = NULL;
     rifle->bone_quat              = NULL;
     PB_BoneInWorld(body, pose + pbHand * 12, rifle->origin, rifle->axis);
-    {
+    if (!own) {
         // (as CG_AttachEntity hangs it there)
         vec3_t own[3], hand[3];
         AxisCopy(rifle->axis, hand);
@@ -398,7 +446,7 @@ static qboolean PB_Stand(refEntity_t *body, float *pose, refEntity_t *rifle, vec
         return qfalse;
     }
     if (cg.predicted_player_state.stats[STAT_BRUTAL] & STAT_BRUTAL_PRONE) {
-        if (!CG_Ragdoll_BorrowPose(body->tiki, pose, pbNumBones, "rifle_prone_aim", cg.time * 0.001f)) {
+        if (!PB_BorrowPose(body->tiki, pose, pbNumBones, "rifle_prone_aim", cg.time * 0.001f)) {
             return qfalse;
         }
     }
@@ -407,7 +455,7 @@ static qboolean PB_Stand(refEntity_t *body, float *pose, refEntity_t *rifle, vec
     if (num == ENTITYNUM_NONE) {
         return qtrue; // (nothing in his hands)
     }
-    PB_Hang(num, body, pose, rifle);
+    PB_Hang(num, 0, body, pose, rifle);
 
     // its muzzle
     n = cgi.TIKI_GetSkeleton(rifle->tiki, ENTITYNUM_NONE, rifle->scale, PB_MAX_BONES, parents, names, 32, bones);
@@ -535,7 +583,7 @@ void CG_PlayerBody_Add(centity_t *cent, const refEntity_t *worldModel, qboolean 
                                        : (lft > 0 ? "rifle_prone_walk_left" : "rifle_prone_walk_right");
         }
         static int said;
-        int        ok = CG_Ragdoll_BorrowPose(body.tiki, pose, pbNumBones, a, cg.time * 0.001f);
+        int        ok = PB_BorrowPose(body.tiki, pose, pbNumBones, a, cg.time * 0.001f);
         if (said != ok + 1 && cgi.Cvar_Get("cg_ragdollDebug", "0", 0)->integer) {
             cgi.Printf("player body: prone pose %s (%s)\n", ok ? "on" : "not found", a);
             said = ok + 1;
@@ -545,7 +593,7 @@ void CG_PlayerBody_Add(centity_t *cent, const refEntity_t *worldModel, qboolean 
         }
     }
     mate = cg.predicted_player_state.stats[STAT_BRUTAL] & STAT_BRUTAL_PRONE ? NULL : PB_Mate(armsShown);
-    if (mate && !CG_Ragdoll_BorrowFrom(body.tiki, pose, pbNumBones, &mate->ref)) {
+    if (mate && !PB_BorrowFrom(body.tiki, pose, pbNumBones, &mate->ref)) {
         mate = NULL;
     }
     {
@@ -569,7 +617,7 @@ void CG_PlayerBody_Add(centity_t *cent, const refEntity_t *worldModel, qboolean 
     if (mate) {
         // facing as that man faces, wherever he looks himself; his neck under his eyes, and as high as
         // the other's as far as that goes, so his feet are on the same floor
-        float  s = body.tiki->load_scale * (body.scale > 0 ? body.scale : 1.0f), back = cg_playerBodyBehind->value;
+        float  s = body.tiki->load_scale * (body.scale > 0 ? body.scale : 1.0f);
         vec3_t neck, want, front;
         AxisCopy(mate->ref.axis, body.axis);
         VectorCopy(mate->ref.origin, body.origin);
@@ -580,7 +628,8 @@ void CG_PlayerBody_Add(centity_t *cent, const refEntity_t *worldModel, qboolean 
         if (!PB_FrontOf(pose, pbJoint[2], pbJoint[3], pbJoint[1], pbChest, body.axis, front)) {
             AngleVectors(yaw, front, NULL, NULL);
         }
-        VectorMA(cg.refdef.vieworg, -(back < 0 ? 15 : back), front, want);
+        // (nearer than cg_playerBodyBehind: sitting, his lap and hands would be behind his eyes)
+        VectorMA(cg.refdef.vieworg, -6, front, want);
         want[2] = neck[2];
         want[2] = want[2] > cg.refdef.vieworg[2] - 6 ? cg.refdef.vieworg[2] - 6 : want[2];
         want[2] = want[2] < cg.refdef.vieworg[2] - 14 ? cg.refdef.vieworg[2] - 14 : want[2];
@@ -591,7 +640,10 @@ void CG_PlayerBody_Add(centity_t *cent, const refEntity_t *worldModel, qboolean 
             int held = PB_Held(mate->num);
             if (held != ENTITYNUM_NONE) {
                 refEntity_t rifle;
-                PB_Hang(held, &body, pose, &rifle);
+                // (the player's own gun, not that man's: the script gives him a Thompson as the ramp goes
+                // down, and he has nothing until then)
+                qhandle_t own = mate->boat ? cgi.R_RegisterModel("models/weapons/thompsonsmg.tik") : 0;
+                PB_Hang(held, own, &body, pose, &rifle);
                 VectorCopy(body.lightingOrigin, rifle.lightingOrigin);
                 if (rifle.hModel) {
                     cgi.R_AddRefEntityToScene(&rifle, ENTITYNUM_NONE);
