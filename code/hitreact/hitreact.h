@@ -243,6 +243,7 @@ typedef struct {
 	float       strength;       // the muscles' strength (1)
 	int         maxActive;      // at most this many fight at once (12)
 	int         debug;          // 1: a line for each state change through hrHost_t.print
+	float       armCalm;        // 1: a staggering man's free arm hangs or guards, flails only going over; 0: the old balance arm out to the side
 } hrOptions_t;
 
 typedef struct hrBody_s {

@@ -1191,6 +1191,22 @@ qboolean G_HitReact_ClientCommand(gentity_t *ent, const char *cmd)
         }
         return qtrue;
     }
+    if (!Q_stricmp(cmd, "hrstuntest")) {
+        // (g_hitreact_debug only: as if the player had just shot him and he's still standing)
+        int     n = gi.Argc() >= 2 ? atoi(gi.Argv(1)) : 0;
+        Entity *t = n > 0 && n < globals.num_entities ? G_GetEntity(n) : NULL;
+        if (g_hitreact_debug->integer && ent && ent->entity && t && t->IsSubclassOfActor() && !t->deadflag) {
+            hrState_t *st = HR_Slot((Actor *)t);
+            gi.Printf("hitreact: stun test on %d\n", n);
+            hrShots[n].time = HR_Now();
+            hrShots[n].by   = ent->entity->entnum;
+            hrShots[n].mod  = MOD_BULLET;
+            if (st) {
+                HR_Stun((Actor *)t, st);
+            }
+        }
+        return qtrue;
+    }
     if (!Q_stricmp(cmd, "hrhandtest")) {
         // (g_hitreact_debug only: as if the player had just shot his hand: 1 right, 2 left, 3 both)
         int     n = gi.Argc() >= 3 ? atoi(gi.Argv(1)) : 0, b = gi.Argc() >= 3 ? atoi(gi.Argv(2)) : 0;

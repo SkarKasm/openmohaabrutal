@@ -935,6 +935,7 @@ extern "C" {
     void CG_BrutalGore_PhysicsTime(double ms); // (cg_goreSlowLog)
     void CG_BrutalGore_FrameTime(int done);
     void CG_BrutalGore_Test_f(void);
+    void CG_Ragdoll_StaggerTest_f(void);
     void CG_Ragdoll_DumpDeathAnims_f(void);
     void CG_Ragdoll_OrganTest_f(void);
     void CG_Ragdoll_HandTest_f(void);

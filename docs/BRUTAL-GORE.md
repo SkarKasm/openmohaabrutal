@@ -145,3 +145,4 @@ files opened, the time spent waiting for them and the slowest.
 - **Leaning**, as multiplayer has it, on the move too. `g_lean 0` turns it off.
 - **Keys.** F uses, Q and E lean, X holsters (`brutal_keys` in `cl_keys.cpp`): set after `default.cfg`, and once over an existing
   config, only where the keys still have the game's defaults. Z and C still lean.
+- **Arms while staggering:** a man shot on his feet no longer holds one arm stiff out to the side, wobbling, while the other is on his wound. His free arm comes in over his belly or hangs, and it's thrown out only to catch himself when he's really going over. `cg_ragdollArmCalm 0` brings back the old arms.

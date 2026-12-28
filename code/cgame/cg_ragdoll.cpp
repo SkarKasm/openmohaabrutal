@@ -249,6 +249,7 @@ static cvar_t *cg_ragdollDeathTime;
 static cvar_t *cg_ragdollDeathStiff;
 static cvar_t *cg_ragdollBlastThrow;
 static cvar_t *cg_ragdollFlinch;
+static cvar_t *cg_ragdollArmCalm;
 
 /*
 ==============================================================================
@@ -315,6 +316,7 @@ static void RD_Cvars(void)
     cg_ragdollDeathStiff    = cgi.Cvar_Get("cg_ragdollDeathStiff", "0.55", CVAR_ARCHIVE);
     cg_ragdollBlastThrow    = cgi.Cvar_Get("cg_ragdollBlastThrow", "0.4", CVAR_ARCHIVE);
     cg_ragdollFlinch        = cgi.Cvar_Get("cg_ragdollFlinchHits", "0", CVAR_ARCHIVE);
+    cg_ragdollArmCalm       = cgi.Cvar_Get("cg_ragdollArmCalm", "1", CVAR_ARCHIVE);
 }
 
 static void RD_HostPrint(const char *msg)
@@ -332,6 +334,7 @@ static void RD_Options(void)
     o.strength  = cg_ragdollStrength->value;
     o.maxActive = cg_ragdollMaxActive->integer;
     o.debug     = cg_ragdollDebug->integer > 1 ? 1 : 0;
+    o.armCalm   = cg_ragdollArmCalm->value;
     HR_SetOptions(&o);
 }
 
