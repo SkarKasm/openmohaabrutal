@@ -1003,7 +1003,7 @@ static void Key_BrutalKeys_f(void)
     cvar_t    *done  = Cvar_Get("cl_brutalKeys", "0", CVAR_ARCHIVE);
     const bool force = !Q_stricmp(Cmd_Argv(1), "default");
 
-    if (!force && done->integer >= 2) {
+    if (!force && done->integer >= 3) {
         return;
     }
 
@@ -1016,13 +1016,14 @@ static void Key_BrutalKeys_f(void)
         Key_SetBinding(Key_StringToKeynum("q"), "+leanleft");
     }
 
-    // (2: prone on Z, which lean left left for Q)
-    if ((force || done->integer < 2) && Key_IsBoundTo("z", "+leanleft") && Key_IsBoundTo("q", "+leanleft")) {
+    // prone on Z: lean left has left it for Q, or the player took it off Z himself in the controls menu
+    // (3: that one was passed over before, and left without a prone key)
+    if (Key_IsBoundTo("z", "") || (Key_IsBoundTo("z", "+leanleft") && Key_IsBoundTo("q", "+leanleft"))) {
         Key_SetBinding(Key_StringToKeynum("z"), "prone");
     }
 
     if (!force) {
-        Cvar_Set("cl_brutalKeys", "2");
+        Cvar_Set("cl_brutalKeys", "3");
     }
 }
 

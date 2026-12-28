@@ -16,9 +16,9 @@ or (at your option) any later version.
 // Hold the secondary attack button (the right mouse button) and the gun comes up until its rear and
 // front sight stand in line with the eye. The game has no animations for that, so the arms and the gun
 // are moved together: each gun's two sights were measured on its mesh (adsGuns), and the view model is
-// turned and moved so that the line through them is the line of sight. The place is worked out from
-// the pose the arms rest in, not from the one of the moment, so firing still kicks the gun and a bolt
-// is still worked. Reloading and changing guns bring it down. The guns with a scope keep it.
+// turned and moved so that the line through them is the line of sight, in every frame anew: nothing
+// sways the gun, whatever the arms do. Firing kicks it a tenth of what it does at the hip
+// (cg_adsRecoil 0.1; 0 none, 1 all of it). Reloading and changing guns bring it down. The guns with a scope keep it.
 // The server's half (steadier shots, slower steps) is Player::UpdateAds. g_ads 0: none of it.
 
 #include "cg_local.h"
@@ -61,6 +61,7 @@ static const adsGun_t adsGuns[] = {
 
 static cvar_t *g_ads;
 static cvar_t *cg_adsZoom;
+static cvar_t *cg_adsRecoil;
 
 static const adsGun_t *adsGun;
 static char            adsName[MAX_QPATH];
@@ -72,12 +73,17 @@ static qboolean        adsRest;       // the resting pose is known
 static int             adsRestTime;
 static vec3_t          adsRestOrigin; // where the gun hangs in the arms at rest
 static vec3_t          adsRestAxis[3];
+static int             adsKickTime;
+static vec3_t          adsKickOrigin; // the kick shown, already cut down
+static vec3_t          adsKickAxis[3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
 
 void CG_Ads_Init(void)
 {
     g_ads      = cgi.Cvar_Get("g_ads", "1", CVAR_ARCHIVE);
     cg_adsZoom = cgi.Cvar_Get("cg_adsZoom", "0.25", CVAR_ARCHIVE);
+    cg_adsRecoil = cgi.Cvar_Get("cg_adsRecoil", "0.1", CVAR_ARCHIVE);
     adsGun     = NULL;
+    adsKickTime = -10000;
     adsName[0] = 0;
     adsFrac    = 0;
     adsTime    = 0;
@@ -204,6 +210,65 @@ static void Ads_Straighten(vec3_t axis[3])
 
 /*
 ===============
+Ads_Kick
+
+How far the animation of the moment has the gun from where it hangs at rest, in the gun's own space at
+rest. Taken with the arms' skeleton posed by the animation alone: the game also bends it to follow
+the view, a little late, and that is no part of a gun's kick.
+===============
+*/
+static void Ads_Kick(refEntity_t *arms, int iTag, vec3_t kickOrigin, vec3_t kickAxis[3])
+{
+    int          *boneTag  = arms->bone_tag;
+    vec4_t       *boneQuat = arms->bone_quat;
+    orientation_t tag;
+    vec3_t        delta;
+    float         blend;
+    int           i, j;
+
+    arms->bone_tag  = NULL;
+    arms->bone_quat = NULL;
+    cgi.ForceUpdatePose(arms);
+    tag             = cgi.TIKI_Orientation(arms, iTag);
+    arms->bone_tag  = boneTag;
+    arms->bone_quat = boneQuat;
+    cgi.ForceUpdatePose(arms);
+
+    // the resting pose, followed slowly, so his breathing is no kick
+    if (cg.snap->ps.iViewModelAnim == VM_ANIM_IDLE && (!adsRest || cg.time - adsAnimSince > 350)) {
+        blend = adsRest ? (cg.time - adsRestTime) / 300.0f : 1;
+        blend = blend < 0 ? 0 : blend > 1 ? 1 : blend;
+        for (i = 0; i < 3; i++) {
+            adsRestOrigin[i] += (tag.origin[i] - adsRestOrigin[i]) * blend;
+            for (j = 0; j < 3; j++) {
+                adsRestAxis[i][j] += (tag.axis[i][j] - adsRestAxis[i][j]) * blend;
+            }
+        }
+        Ads_Straighten(adsRestAxis);
+        if (cg.time - adsAnimSince > 350) {
+            adsRest = qtrue;
+        }
+    }
+    adsRestTime = cg.time;
+
+    VectorClear(kickOrigin);
+    AxisClear(kickAxis);
+    if (!adsRest || cg.snap->ps.iViewModelAnim == VM_ANIM_IDLE) {
+        // (at rest there's none. What is left of the last shot's as the arms settle goes with it)
+        return;
+    }
+
+    VectorSubtract(tag.origin, adsRestOrigin, delta);
+    for (i = 0; i < 3; i++) {
+        kickOrigin[i] = DotProduct(delta, adsRestAxis[i]);
+        for (j = 0; j < 3; j++) {
+            kickAxis[i][j] = DotProduct(tag.axis[i], adsRestAxis[j]);
+        }
+    }
+}
+
+/*
+===============
 CG_Ads_PlaceArms
 
 arms: the view model, posed and placed as it is held at the hip
@@ -213,8 +278,9 @@ void CG_Ads_PlaceArms(refEntity_t *arms)
 {
     const adsGun_t *gun = adsGun;
     orientation_t   tag;
-    vec3_t          sight[3], inArms[3], axis[3], rear, rearInArms, up, origin, at;
-    float           frac, bob;
+    vec3_t          sight[3], held[3], kicked[3], hip[3], kickAxis[3], kickOrigin;
+    vec3_t          rear, up, at, hipAt, origin;
+    float           frac, recoil, ease;
     int             iTag, i, j;
 
     if (!gun || !g_ads->integer || cgs.gametype != GT_SINGLE_PLAYER) {
@@ -224,38 +290,34 @@ void CG_Ads_PlaceArms(refEntity_t *arms)
     if (iTag < 0) {
         return;
     }
-    tag = cgi.TIKI_Orientation(arms, iTag);
 
-    // the resting pose, followed slowly so the arms' breathing doesn't draw the sights off
-    if (cg.snap->ps.iViewModelAnim == VM_ANIM_IDLE && (!adsRest || cg.time - adsAnimSince > 350)) {
-        float blend = 1;
+    Ads_Kick(arms, iTag, kickOrigin, kickAxis);
 
-        if (adsRest) {
-            blend = (cg.time - adsRestTime) / 300.0f;
-            blend = blend < 0 ? 0 : blend > 1 ? 1 : blend;
-        }
-        for (i = 0; i < 3; i++) {
-            adsRestOrigin[i] = blend >= 1 ? tag.origin[i] : adsRestOrigin[i] + (tag.origin[i] - adsRestOrigin[i]) * blend;
-            for (j = 0; j < 3; j++) {
-                adsRestAxis[i][j] =
-                    blend >= 1 ? tag.axis[i][j] : adsRestAxis[i][j] + (tag.axis[i][j] - adsRestAxis[i][j]) * blend;
-            }
-        }
-        Ads_Straighten(adsRestAxis);
-        if (!adsRest && cg.time - adsAnimSince > 350) {
-            adsRest = qtrue;
+    // the kick comes and goes smoothly, so the arms settling after a shot don't make the gun jump
+    recoil = cg_adsRecoil->value;
+    recoil = recoil < 0 ? 0 : recoil > 1 ? 1 : recoil;
+    ease   = 1 - exp(-(cg.time - adsKickTime) / 25.0f);
+    if (cg.time < adsKickTime || cg.time - adsKickTime > 500) {
+        ease = 1;
+    }
+    adsKickTime = cg.time;
+    for (i = 0; i < 3; i++) {
+        adsKickOrigin[i] += (kickOrigin[i] * recoil - adsKickOrigin[i]) * ease;
+        for (j = 0; j < 3; j++) {
+            float to = (i == j ? 1 : 0) + (kickAxis[i][j] - (i == j ? 1 : 0)) * recoil;
+
+            adsKickAxis[i][j] += (to - adsKickAxis[i][j]) * ease;
         }
     }
-    adsRestTime = cg.time;
 
     frac = CG_Ads_Fraction();
     if (frac <= 0) {
         return;
     }
-    if (adsRest) {
-        VectorCopy(adsRestOrigin, tag.origin);
-        AxisCopy(adsRestAxis, tag.axis);
-    }
+
+    // where the arms have the gun right now, bent to the view and all: from here the arms are put
+    // so that the gun comes out exactly in its place
+    tag = cgi.TIKI_Orientation(arms, iTag);
 
     // the sight line in the gun: forward, left and up
     VectorSubtract(gun->front, gun->rear, sight[0]);
@@ -264,58 +326,61 @@ void CG_Ads_PlaceArms(refEntity_t *arms)
     CrossProduct(up, sight[0], sight[1]);
     VectorNormalize(sight[1]);
     CrossProduct(sight[0], sight[1], sight[2]);
-
-    // and in the arms
-    for (i = 0; i < 3; i++) {
-        for (j = 0; j < 3; j++) {
-            inArms[i][j] =
-                sight[i][0] * tag.axis[0][j] + sight[i][1] * tag.axis[1][j] + sight[i][2] * tag.axis[2][j];
-        }
-    }
     VectorScale(gun->rear, ADS_GUN_SCALE, rear);
-    for (j = 0; j < 3; j++) {
-        rearInArms[j] = tag.origin[j] + rear[0] * tag.axis[0][j] + rear[1] * tag.axis[1][j] + rear[2] * tag.axis[2][j];
-    }
 
-    // turn the arms so that it is the view's forward, left and up
+    // the gun in the world with that line as the line of sight, the rear sight right before the eye
+    VectorMA(cg.playerHeadPos, gun->distance, cg.refdef.viewaxis[0], at);
     for (i = 0; i < 3; i++) {
         for (j = 0; j < 3; j++) {
-            axis[i][j] = inArms[0][i] * cg.refdef.viewaxis[0][j] + inArms[1][i] * cg.refdef.viewaxis[1][j]
-                       + inArms[2][i] * cg.refdef.viewaxis[2][j];
+            held[i][j] = sight[0][i] * cg.refdef.viewaxis[0][j] + sight[1][i] * cg.refdef.viewaxis[1][j]
+                       + sight[2][i] * cg.refdef.viewaxis[2][j];
         }
     }
 
-    // and move them so that the rear sight is right before the eye, swaying a little with his steps
-    VectorMA(cg.playerHeadPos, gun->distance, cg.refdef.viewaxis[0], at);
-    bob = cg.fCurrentViewBobAmp > 0 ? cg.fCurrentViewBobAmp * 0.0008f : 0;
-    VectorMA(at, sin(cg.fCurrentViewBobPhase) * bob, cg.refdef.viewaxis[1], at);
-    VectorMA(at, -fabs(sin(cg.fCurrentViewBobPhase)) * bob, cg.refdef.viewaxis[2], at);
+    // a little of its kick (cg_adsRecoil): the gun's origin and axes, kicked, then its rear sight again
     VectorCopy(at, origin);
     for (i = 0; i < 3; i++) {
-        VectorMA(origin, -rearInArms[i], axis[i], origin);
+        VectorMA(origin, adsKickOrigin[i] - rear[i], held[i], origin);
+    }
+    MatrixMultiply(adsKickAxis, held, kicked);
+    Ads_Straighten(kicked);
+    VectorCopy(origin, at);
+    for (i = 0; i < 3; i++) {
+        VectorMA(at, rear[i], kicked[i], at);
     }
 
-    // on the way between the hip and the eye the gun itself goes straight there, whatever the arms' origin does
+    // on the way between the hip and the eye
     if (frac < 1) {
-        vec3_t hip;
-
-        VectorCopy(arms->origin, hip);
+        MatrixMultiply(tag.axis, arms->axis, hip);
+        VectorCopy(arms->origin, hipAt);
         for (i = 0; i < 3; i++) {
-            VectorMA(hip, rearInArms[i], arms->axis[i], hip);
+            VectorMA(hipAt, tag.origin[i], arms->axis[i], hipAt);
         }
         for (i = 0; i < 3; i++) {
-            at[i] = hip[i] + (at[i] - hip[i]) * frac;
+            VectorMA(hipAt, rear[i], hip[i], hipAt);
+        }
+        for (i = 0; i < 3; i++) {
+            at[i] = hipAt[i] + (at[i] - hipAt[i]) * frac;
             for (j = 0; j < 3; j++) {
-                axis[i][j] = arms->axis[i][j] + (axis[i][j] - arms->axis[i][j]) * frac;
+                kicked[i][j] = hip[i][j] + (kicked[i][j] - hip[i][j]) * frac;
             }
         }
-        Ads_Straighten(axis);
-        VectorCopy(at, origin);
-        for (i = 0; i < 3; i++) {
-            VectorMA(origin, -rearInArms[i], axis[i], origin);
-        }
+        Ads_Straighten(kicked);
     }
 
+    // and the arms that hold it there
+    for (i = 0; i < 3; i++) {
+        for (j = 0; j < 3; j++) {
+            arms->axis[i][j] =
+                tag.axis[0][i] * kicked[0][j] + tag.axis[1][i] * kicked[1][j] + tag.axis[2][i] * kicked[2][j];
+        }
+    }
+    VectorCopy(at, origin);
+    for (i = 0; i < 3; i++) {
+        VectorMA(origin, -rear[i], kicked[i], origin);
+    }
+    for (i = 0; i < 3; i++) {
+        VectorMA(origin, -tag.origin[i], arms->axis[i], origin);
+    }
     VectorCopy(origin, arms->origin);
-    AxisCopy(axis, arms->axis);
 }

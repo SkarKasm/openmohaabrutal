@@ -139,7 +139,8 @@ files opened, the time spent waiting for them and the slowest.
   gun's rear and front sight line up with the eye: the game has no animations for it, so the sights of 22 guns were measured on
   their meshes (`adsGuns`). The view narrows (`cg_adsZoom`, 0.25), the crosshair goes, shots spread to 35% (a shotgun's pellets
   80%) and he walks at 60% (`Player::UpdateAds`). Reloading and changing guns bring it down. Guns with a scope keep the scope.
-  `g_ads 0` turns it off.
+  `g_ads 0` turns it off. Nothing sways the gun while it is up, and firing kicks it a tenth of what it does at the hip
+  (`cg_adsRecoil` 0.1).
 - **No bashing.** That button used to bash with the pistols (and in the expansions with most guns). `g_gunbash 1` brings it back.
   Grenades still use it for the short throw.
 - **Leaning**, as multiplayer has it, on the move too. `g_lean 0` turns it off.
