@@ -1412,6 +1412,240 @@ extern "C" qboolean CG_VRReload_Wrist(const refEntity_t *arms, int i, vec3_t out
 
 /*
 =================
+VRR_Sleeve
+
+vr_bodySleeves: the view model's own sleeve worn on the body. A hand copy (or the view model, for
+the hand on the gun) shows its side's half of viewsleeves too, its forearm turned about the hand so
+the sleeve runs from the tracked hand back to the body's elbow (cg_playerbody.cpp), bending and
+turning with the hand as a first-person sleeve does; the upper arm and the other side's arm fold
+into that elbow, where the body's own upper arm covers them. The body cuts its forearm back by the
+sleeve's length. pose: kept until the frame is drawn (the renderer reads it then).
+=================
+*/
+#define VRR_SLEEVE_BONES 128
+extern "C" qboolean CG_PlayerBody_VRElbow(int side, vec3_t out);
+extern "C" void     CG_PlayerBody_VRSleeveLength(int side, float len);
+
+static void VRR_SleeveAlign(const vec3_t u, const vec3_t v, float R[3][3])
+{
+    vec3_t ax;
+    float  c = DotProduct(u, v), k;
+    int    i, j;
+
+    CrossProduct(u, v, ax);
+    if (c < -0.9999f) {
+        // half a turn about any axis square to u
+        vec3_t p = {1, 0, 0};
+        if (fabs(u[0]) > 0.9f) {
+            VectorSet(p, 0, 1, 0);
+        }
+        CrossProduct(u, p, ax);
+        VectorNormalize(ax);
+        for (i = 0; i < 3; i++) {
+            for (j = 0; j < 3; j++) {
+                R[i][j] = 2 * ax[i] * ax[j] - (i == j ? 1.0f : 0.0f);
+            }
+        }
+        return;
+    }
+    k = 1.0f / (1.0f + c);
+    R[0][0] = ax[0] * ax[0] * k + c;
+    R[0][1] = ax[0] * ax[1] * k - ax[2];
+    R[0][2] = ax[0] * ax[2] * k + ax[1];
+    R[1][0] = ax[1] * ax[0] * k + ax[2];
+    R[1][1] = ax[1] * ax[1] * k + c;
+    R[1][2] = ax[1] * ax[2] * k - ax[0];
+    R[2][0] = ax[2] * ax[0] * k - ax[1];
+    R[2][1] = ax[2] * ax[1] * k + ax[0];
+    R[2][2] = ax[2] * ax[2] * k + c;
+}
+
+static qboolean VRR_Under(const int *parents, int n, int bone, int root)
+{
+    int k;
+    for (k = 0; bone >= 0 && bone < n && k < VRR_SLEEVE_BONES; bone = parents[bone], k++) {
+        if (bone == root) {
+            return qtrue;
+        }
+    }
+    return qfalse;
+}
+
+static void VRR_Sleeve(refEntity_t *e, int side, float *pose)
+{
+    static cvar_t  *on;
+    static dtiki_t *learnt;
+    static int      n, parents[VRR_SLEEVE_BONES], hand[2], fore[2], upper[2], clav[2];
+    static char     names[VRR_SLEEVE_BONES * 32];
+    static float    rest[VRR_SLEEVE_BONES * 12];
+    orientation_t   o;
+    vec3_t          elbowW, rel, q, off, u0, u1, newElbow, tF;
+    float           sc, L, R[3][3];
+    int             i, k, r, c, tag, surf, other = side ? 0 : 1;
+
+    e->goreBones = NULL;
+    if (!on) {
+        on = cgi.Cvar_Get("vr_bodySleeves", "1", CVAR_ARCHIVE);
+    }
+    if (!on->integer || !e->tiki || !cgi.Gore_GetPose || !cgi.TIKI_GetSkeleton || !CG_PlayerBody_VRElbow(side, elbowW)) {
+        return;
+    }
+    if (learnt != e->tiki) {
+        static const char *const sn[2] = {"L", "R"};
+        learnt = e->tiki;
+        n      = cgi.TIKI_GetSkeleton(e->tiki, ENTITYNUM_NONE, 1, VRR_SLEEVE_BONES, parents, names, 32, rest);
+        for (k = 0; k < 2; k++) {
+            hand[k] = fore[k] = upper[k] = clav[k] = -1;
+            for (i = 0; i < n; i++) {
+                const char *nm = names + i * 32;
+                if (!Q_stricmp(nm, va("Bip01 %s Hand", sn[k]))) {
+                    hand[k] = i;
+                } else if (!Q_stricmp(nm, va("Bip01 %s Forearm", sn[k]))) {
+                    fore[k] = i;
+                } else if (!Q_stricmp(nm, va("Bip01 %s UpperArm", sn[k]))) {
+                    upper[k] = i;
+                } else if (!Q_stricmp(nm, va("Bip01 %s Clavicle", sn[k]))) {
+                    clav[k] = i;
+                }
+            }
+        }
+        if (cgi.Cvar_Get("vr_bodyDebug", "0", 0)->integer) {
+            cgi.Printf("VR sleeves: %d bones, hands %d %d, forearms %d %d, upper %d %d, clavicles %d %d\n", n, hand[0], hand[1],
+                       fore[0], fore[1], upper[0], upper[1], clav[0], clav[1]);
+        }
+    }
+    if (n <= 0 || hand[side] < 0 || fore[side] < 0 || cgi.Gore_GetPose(e, pose, VRR_SLEEVE_BONES) != n) {
+        return;
+    }
+    tag = cgi.Tag_NumForName(e->tiki, side ? "Bip01 R Hand" : "Bip01 L Hand");
+    if (tag < 0) {
+        return;
+    }
+    // the model's space against the pose's: its scale, and where the hand bone's tag says it is
+    sc = e->tiki->load_scale * (e->scale > 0 ? e->scale : 1.0f);
+    if (sc < 0.0001f) {
+        return;
+    }
+    o = cgi.TIKI_Orientation(e, tag);
+    for (k = 0; k < 3; k++) {
+        off[k] = o.origin[k] - sc * pose[hand[side] * 12 + 9 + k];
+    }
+    // the body's elbow in the pose's space
+    VectorSubtract(elbowW, e->origin, rel);
+    for (k = 0; k < 3; k++) {
+        q[k] = (DotProduct(rel, e->axis[k]) - off[k]) / sc;
+    }
+    // the forearm turned about the hand, its elbow towards the body's
+    VectorCopy(pose + fore[side] * 12 + 9, tF);
+    VectorSubtract(pose + hand[side] * 12 + 9, tF, u0);
+    L = VectorNormalize(u0);
+    VectorSubtract(pose + hand[side] * 12 + 9, q, u1);
+    if (L < 0.01f || VectorNormalize(u1) < 0.01f) {
+        return;
+    }
+    VectorMA(pose + hand[side] * 12 + 9, -L, u1, newElbow);
+    VRR_SleeveAlign(u0, u1, R);
+    for (i = 0; i < n; i++) {
+        float *b = pose + i * 12;
+        float  m[9];
+        vec3_t t;
+        if (!VRR_Under(parents, n, i, fore[side]) || VRR_Under(parents, n, i, hand[side])) {
+            continue;
+        }
+        for (r = 0; r < 3; r++) {
+            for (c = 0; c < 3; c++) {
+                m[r * 3 + c] = R[r][0] * b[0 * 3 + c] + R[r][1] * b[1 * 3 + c] + R[r][2] * b[2 * 3 + c];
+            }
+        }
+        memcpy(b, m, sizeof(m));
+        VectorSubtract(b + 9, tF, t);
+        for (r = 0; r < 3; r++) {
+            b[9 + r] = newElbow[r] + R[r][0] * t[0] + R[r][1] * t[1] + R[r][2] * t[2];
+        }
+    }
+    // and stretched (or shortened) along itself about the hand, so the sleeve reaches the body's
+    // elbow exactly and the body's own forearm can go altogether
+    {
+        vec3_t d;
+        float  D, f, S[3][3];
+        VectorSubtract(pose + hand[side] * 12 + 9, q, d);
+        D = VectorLength(d);
+        f = D / L;
+        f = f < 0.5f ? 0.5f : f > 2.0f ? 2.0f : f;
+        for (r = 0; r < 3; r++) {
+            for (c = 0; c < 3; c++) {
+                S[r][c] = (r == c ? 1.0f : 0.0f) + (f - 1.0f) * u1[r] * u1[c];
+            }
+        }
+        for (i = 0; i < n; i++) {
+            float *b = pose + i * 12;
+            float  m[9];
+            vec3_t t;
+            if (!VRR_Under(parents, n, i, fore[side]) || VRR_Under(parents, n, i, hand[side])) {
+                continue;
+            }
+            for (r = 0; r < 3; r++) {
+                for (c = 0; c < 3; c++) {
+                    m[r * 3 + c] = S[r][0] * b[0 * 3 + c] + S[r][1] * b[1 * 3 + c] + S[r][2] * b[2 * 3 + c];
+                }
+            }
+            memcpy(b, m, sizeof(m));
+            VectorSubtract(b + 9, pose + hand[side] * 12 + 9, t);
+            for (r = 0; r < 3; r++) {
+                b[9 + r] = pose[hand[side] * 12 + 9 + r] + S[r][0] * t[0] + S[r][1] * t[1] + S[r][2] * t[2];
+            }
+        }
+        VectorMA(pose + hand[side] * 12 + 9, -L * f, u1, newElbow);
+        L *= f;
+    }
+    // the upper arm and shoulder into that elbow; the other arm too (its sleeve is the other copy's)
+    for (i = 0; i < n; i++) {
+        qboolean fold = qfalse;
+        if ((upper[side] >= 0 && i == upper[side]) || (clav[side] >= 0 && i == clav[side])) {
+            fold = qtrue;
+        } else if (clav[other] >= 0 ? VRR_Under(parents, n, i, clav[other]) : (upper[other] >= 0 && VRR_Under(parents, n, i, upper[other]))) {
+            fold = qtrue;
+        }
+        if (fold) {
+            memset(pose + i * 12, 0, sizeof(float) * 9);
+            VectorCopy(newElbow, pose + i * 12 + 9);
+        }
+    }
+    CG_PlayerBody_VRSleeveLength(side, L * sc + 0.5f);
+    surf = cgi.Surface_NameToNum(e->tiki, "viewsleeves");
+    if (surf >= 0) {
+        e->surfaces[surf] &= ~MDL_SURFACE_NODRAW;
+    }
+    e->goreBones = pose;
+}
+
+/*
+=================
+CG_VRReload_Sleeve
+
+The view model's own hand (the one on the gun) wears its sleeve too: see VRR_Sleeve.
+=================
+*/
+extern "C" void CG_VRReload_Sleeve(const refEntity_t *arms)
+{
+    static float pose[VRR_SLEEVE_BONES * 12];
+    refEntity_t  e;
+
+    // a copy of its own with only the sleeve showing: the view model itself is drawn from its
+    // animation whatever pose it carries
+    if (vrr.hand[1].active || !arms->tiki) {
+        return;
+    }
+    e = *arms;
+    VRR_ShowOnly(&e, "viewsleeves", NULL);
+    VRR_Sleeve(&e, 1, pose);
+    if (e.goreBones) {
+        cgi.R_AddRefEntityToScene(&e, ENTITYNUM_NONE);
+    }
+}
+
+/*
+=================
 CG_VRReload_Draw
 
 The hands, each a copy of the arms with one hand showing, what they hold, and what fell
@@ -1425,6 +1659,8 @@ extern "C" void CG_VRReload_Draw(const refEntity_t *arms)
     int         i, k;
 
     last = now;
+    // the gun hand's sleeve, on a copy of its own (vr_bodySleeves)
+    CG_VRReload_Sleeve(arms);
     for (i = 0; i < 2; i++) {
         vrrHand_t    *h = &vrr.hand[i];
         refEntity_t   e = *arms;
@@ -1436,6 +1672,7 @@ extern "C" void CG_VRReload_Draw(const refEntity_t *arms)
             continue;
         }
         VRR_ShowOnly(&e, h->surf, NULL);
+        e.goreBones = NULL;
         t = cgi.TIKI_Orientation(&e, tag);
         VectorCopy(t.origin, bone.o);
         AxisCopy(t.axis, bone.a);
@@ -1446,6 +1683,11 @@ extern "C" void CG_VRReload_Draw(const refEntity_t *arms)
         VectorCopy(model.o, e.origin);
         VectorCopy(model.o, e.oldorigin);
         AxisCopy(model.a, e.axis);
+        {
+            // its sleeve, to the body's elbow (vr_bodySleeves)
+            static float sleevePose[2][VRR_SLEEVE_BONES * 12];
+            VRR_Sleeve(&e, i, sleevePose[i]);
+        }
         cgi.R_AddRefEntityToScene(&e, ENTITYNUM_NONE);
 
         if (vrr.on && vrr.item && vrr.itemHand == i) {

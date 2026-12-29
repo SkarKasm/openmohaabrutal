@@ -65,6 +65,13 @@ static int      pbHandFold[PB_MAX_BONES]; // 1, 2: below that side's hand (VR: t
 static cvar_t  *vr_fullBody;
 static cvar_t  *vr_bodyEyesAhead, *vr_bodyEyesAbove, *vr_bodyPalm;
 static float    pbVRYaw;
+// VR sleeves (vr_bodySleeves): each elbow of the body in the world, last frame, for the first-person
+// sleeve to reach (cg_vrreload.cpp), and how long that sleeve is, for the body's forearm to make room
+static vec3_t   pbVRElbow[2];
+static int      pbVRElbowTime[2];
+static float    pbVRSleeveLen[2];
+static int      pbVRSleeveTime[2];
+static cvar_t  *vr_bodySleeves;
 static int      pbVRTime;
 
 /*
@@ -127,6 +134,7 @@ void CG_PlayerBody_Init(void)
     vr_bodyEyesAhead  = cgi.Cvar_Get("vr_bodyEyesAhead", "14", CVAR_ARCHIVE); // eyes this far in front of the neck
     vr_bodyEyesAbove  = cgi.Cvar_Get("vr_bodyEyesAbove", "11", CVAR_ARCHIVE); // ... and above it
     vr_bodyPalm       = cgi.Cvar_Get("vr_bodyWristBack", "4", CVAR_ARCHIVE);  // the sleeve stops this short of the hand's wrist
+    vr_bodySleeves    = cgi.Cvar_Get("vr_bodySleeves", "1", CVAR_ARCHIVE);    // the view model's sleeves on the body's forearms
     cg_playerRide     = cgi.Cvar_Get("cg_playerRide", "1", CVAR_ARCHIVE);
     memset(pbMen, 0, sizeof(pbMen));
     pbMate            = 0;
@@ -689,6 +697,33 @@ static void PB_ReachArm(float *pose, int side, const vec3_t wrist)
     PB_Rotate(pose, fa, R, el);
 }
 
+
+/*
+=================
+CG_PlayerBody_VRElbow / CG_PlayerBody_VRSleeveLength
+
+The first-person sleeves on the body (vr_bodySleeves): the hand reloading's hand copies wear the view
+model's own sleeve, from the tracked hand to the body's elbow, and the body's forearm makes way for it.
+=================
+*/
+extern "C" qboolean CG_PlayerBody_VRElbow(int side, vec3_t out)
+{
+    if (!vr_bodySleeves || !vr_bodySleeves->integer || side < 0 || side > 1 || !pbVRElbowTime[side]
+        || cg.time - pbVRElbowTime[side] > 200 || cg.time < pbVRElbowTime[side]) {
+        return qfalse;
+    }
+    VectorCopy(pbVRElbow[side], out);
+    return qtrue;
+}
+
+extern "C" void CG_PlayerBody_VRSleeveLength(int side, float len)
+{
+    if (side >= 0 && side < 2) {
+        pbVRSleeveLen[side]  = len;
+        pbVRSleeveTime[side] = cg.time ? cg.time : 1;
+    }
+}
+
 /*
 =================
 CG_PlayerBody_AddVR
@@ -823,6 +858,60 @@ void CG_PlayerBody_AddVR(centity_t *cent, const refEntity_t *worldModel, const v
             }
         }
         PB_ReachArm(pose, side, local);
+    }
+
+    // the first-person sleeves (vr_bodySleeves): where each elbow is now, for the sleeve to reach, and
+    // the body's forearm cut back along itself to what the sleeve doesn't cover
+    for (side = 0; side < 2; side++) {
+        const int fa = pbFore[side], hd = pbHandBone[side];
+        vec3_t    e, d;
+        float     len, keep, S[3][3];
+
+        if (!valid[side] || fa < 0 || hd < 0 || !vr_bodySleeves->integer) {
+            continue;
+        }
+        VectorCopy(body.origin, pbVRElbow[side]);
+        for (k = 0; k < 3; k++) {
+            VectorMA(pbVRElbow[side], scale * pose[fa * 12 + 9 + k], body.axis[k], pbVRElbow[side]);
+        }
+        pbVRElbowTime[side] = cg.time ? cg.time : 1;
+        if (!pbVRSleeveTime[side] || cg.time - pbVRSleeveTime[side] > 200 || cg.time < pbVRSleeveTime[side]) {
+            continue;
+        }
+        VectorCopy(pose + fa * 12 + 9, e);
+        VectorSubtract(pose + hd * 12 + 9, e, d);
+        len = VectorNormalize(d);
+        if (len < 0.01f) {
+            continue;
+        }
+        // what's left of his own forearm between the elbow and where the sleeve starts (0: none)
+        keep = (len - pbVRSleeveLen[side] / scale) / len;
+        keep = keep < 0 ? 0 : keep > 1 ? 1 : keep;
+        for (i = 0; i < 3; i++) {
+            for (k = 0; k < 3; k++) {
+                S[i][k] = (i == k ? 1.0f : 0.0f) + (keep - 1.0f) * d[i] * d[k];
+            }
+        }
+        for (i = 0; i < pbNumBones; i++) {
+            float *b = pose + i * 12;
+            float  m[9];
+            vec3_t rel;
+            int    r, c;
+            if (!PB_InSubtree(i, fa)) {
+                continue;
+            }
+            // squeezed along the forearm towards the elbow: the matrix's columns and where it is
+            for (r = 0; r < 3; r++) {
+                for (c = 0; c < 3; c++) {
+                    m[r * 3 + c] = S[r][0] * b[0 * 3 + c] + S[r][1] * b[1 * 3 + c] + S[r][2] * b[2 * 3 + c];
+                }
+            }
+            memcpy(b, m, sizeof(m));
+            VectorSubtract(b + 9, e, rel);
+            for (r = 0; r < 3; r++) {
+                b[9 + r] = e[r] + S[r][0] * rel[0] + S[r][1] * rel[1] + S[r][2] * rel[2];
+            }
+        }
     }
 
     {
