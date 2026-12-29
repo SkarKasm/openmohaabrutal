@@ -926,6 +926,7 @@ extern "C" {
     qboolean CG_VRReload_Gun(refEntity_t *gun, centity_t *cent);
     void     CG_VRReload_Hands(refEntity_t *arms, const char *offHand); // where his hands go
     qboolean CG_VRReload_Wrist(const refEntity_t *arms, int i, vec3_t out); // a hand's wrist, for the body's arms
+    void     CG_VRReload_Muzzle(const refEntity_t *arms); // the drawn gun's muzzle, for the game to fire from
     void     CG_VRReload_Draw(const refEntity_t *arms);                 // and draws them, with what they hold
     qboolean CG_VRReload_Mutes(int entnum, const dtiki_t *tiki);
     const char *CG_GetVMAnimPrefix(void);

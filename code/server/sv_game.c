@@ -1739,6 +1739,21 @@ unsigned int PF_SV_Client_MaxPendingCommands(int clientNum)
 
 /*
 ==================
+SV_VR_GetMuzzle
+
+The held gun's muzzle and barrel direction as the client drew it (single player only, as below).
+==================
+*/
+static qboolean SV_VR_GetMuzzle( vec3_t org, vec3_t dir ) {
+#if defined(USE_OPENXR) && !defined(DEDICATED)
+	return VR_GetMuzzle( org, dir );
+#else
+	return qfalse;
+#endif
+}
+
+/*
+==================
 SV_VR_GetWeaponAim
 
 Hands the weapon hand's aim to the game, so a shot goes where the controller is
@@ -2032,6 +2047,7 @@ void SV_InitGameProgs( void ) {
     import.DeepShooter                  = SV_DeepShooter;
     
     import.VR_GetWeaponAim              = SV_VR_GetWeaponAim;
+    import.VR_GetMuzzle                 = SV_VR_GetMuzzle;
     import.VR_GetHeadOffset             = SV_VR_GetHeadOffset;
     import.VR_GetClimbPull              = SV_VR_GetClimbPull;
     import.VR_GetThrow                  = SV_VR_GetThrow;

@@ -496,6 +496,9 @@ functions exported to the main executable
          */
         qboolean (*VR_GetHeadOffset)(vec3_t trackingOffset, float *baseYaw);
 
+        // the held gun's muzzle in the world and its barrel's direction, for the game to fire from
+        void (*VR_SetMuzzle)(const vec3_t org, const vec3_t dir);
+
         cvar_t       *fsDebug;
         hdelement_t  *HudDrawElements;
         clientAnim_t *anim;

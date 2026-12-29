@@ -172,6 +172,11 @@ caller must keep its existing aim in that case rather than firing at zero.
 */
 qboolean VR_GetWeaponAim(vec3_t out);
 
+// The held gun's muzzle in the world and its barrel's direction, from the cgame's drawn gun, for
+// the game to fire from (VR_SetMuzzle in vr_openxr.c)
+void     VR_SetMuzzle(const vec3_t org, const vec3_t dir);
+qboolean VR_GetMuzzle(vec3_t org, vec3_t dir);
+
 /*
 Where the head is within the play space, from the tracking origin, in engine
 units and the engine's frame, with the base yaw the caller needs to rotate it

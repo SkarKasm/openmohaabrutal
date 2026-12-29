@@ -509,6 +509,8 @@ typedef struct gameImport_s {
      * a dedicated server has no headset to ask and always answers false.
      */
     qboolean (*VR_GetWeaponAim)(vec3_t out);
+    // the held gun's muzzle in the world and its barrel's direction, as the client draws it
+    qboolean (*VR_GetMuzzle)(vec3_t org, vec3_t dir);
     qboolean (*VR_GetHeadOffset)(vec3_t out, float *baseYaw);
     qboolean (*VR_GetClimbPull)(vec3_t out);
     qboolean (*VR_GetThrow)(vec3_t velocity, float *baseYaw);

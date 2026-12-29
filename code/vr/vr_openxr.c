@@ -6095,3 +6095,38 @@ void VR_SubmitFrame(void)
 
 	vr.screenLayerActive = qfalse;
 }
+
+/*
+==================
+VR_SetMuzzle / VR_GetMuzzle
+
+Where the gun the player holds has its muzzle this frame, in the world, and the way its barrel
+points: the cgame puts it here from the gun as it is drawn in the hand, and the game fires from it,
+so a round leaves the barrel the player sees and goes where that barrel points (Brutally MoHAA).
+Kept for 250 ms: a frame that drew no gun leaves the game to its own aim.
+==================
+*/
+static struct {
+	vec3_t org, dir;
+	int    time;
+	int    set;
+} vrMuzzle;
+
+void VR_SetMuzzle(const vec3_t org, const vec3_t dir)
+{
+	VectorCopy(org, vrMuzzle.org);
+	VectorCopy(dir, vrMuzzle.dir);
+	VectorNormalize(vrMuzzle.dir);
+	vrMuzzle.time = Sys_Milliseconds();
+	vrMuzzle.set  = 1;
+}
+
+qboolean VR_GetMuzzle(vec3_t org, vec3_t dir)
+{
+	if (!vrMuzzle.set || Sys_Milliseconds() - vrMuzzle.time > 250) {
+		return qfalse;
+	}
+	VectorCopy(vrMuzzle.org, org);
+	VectorCopy(vrMuzzle.dir, dir);
+	return qtrue;
+}

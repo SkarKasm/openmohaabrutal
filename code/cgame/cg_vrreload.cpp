@@ -1301,6 +1301,84 @@ extern "C" void CG_VRReload_Hands(refEntity_t *arms, const char *offHand)
 
 /*
 =================
+CG_VRReload_Muzzle
+
+The muzzle of the gun as it is drawn in his hands this frame, and the way its barrel points, handed
+to the game to fire from (vr_openxr.c VR_SetMuzzle; fgame weapon.cpp GetMuzzlePosition), so a round
+leaves the barrel he sees and lands where it and its sights point. arms: the view model, placed.
+=================
+*/
+extern "C" void CG_VRReload_Muzzle(const refEntity_t *arms)
+{
+    static cvar_t *vr_muzzleAim;
+    orientation_t  t, b;
+    refEntity_t    gun;
+    vec3_t         gunO, gunA[3], org, dir;
+    int            num, tag, btag, i, k;
+
+    if (!vr_muzzleAim) {
+        vr_muzzleAim = cgi.Cvar_Get("vr_muzzleAim", "1", CVAR_ARCHIVE);
+    }
+    if (!vr_muzzleAim->integer || !cgi.VR_SetMuzzle || !arms || !arms->tiki || CG_XRay_Active()) {
+        return;
+    }
+    num = CG_PlayerBody_Rifle();
+    if (num == ENTITYNUM_NONE || num < 0 || num >= MAX_GENTITIES) {
+        return;
+    }
+    tag = cgi.Tag_NumForName(arms->tiki, "tag_weapon_right");
+    memset(&gun, 0, sizeof(gun));
+    gun.hModel = cgs.model_draw[cg_entities[num].currentState.modelindex];
+    gun.tiki   = gun.hModel ? cgi.R_Model_GetHandle(gun.hModel) : NULL;
+    if (tag < 0 || !gun.tiki || (btag = cgi.Tag_NumForName(gun.tiki, "tag_barrel")) < 0) {
+        return;
+    }
+    // the gun where the arms hold it
+    t = cgi.TIKI_Orientation((refEntity_t *)arms, tag);
+    VectorCopy(arms->origin, gunO);
+    for (k = 0; k < 3; k++) {
+        VectorMA(gunO, t.origin[k], arms->axis[k], gunO);
+    }
+    for (i = 0; i < 3; i++) {
+        VectorClear(gunA[i]);
+        for (k = 0; k < 3; k++) {
+            VectorMA(gunA[i], t.axis[i][k], arms->axis[k], gunA[i]);
+        }
+    }
+    // its barrel, in its first frame (the muzzle doesn't move on the gun)
+    gun.scale                = 1;
+    gun.actionWeight         = 1;
+    gun.frameInfo[0].index   = 0;
+    gun.frameInfo[0].weight  = 1;
+    gun.entityNumber         = ENTITYNUM_NONE;
+    AxisClear(gun.axis);
+    b = cgi.TIKI_Orientation(&gun, btag);
+    VectorCopy(gunO, org);
+    VectorClear(dir);
+    for (k = 0; k < 3; k++) {
+        VectorMA(org, b.origin[k], gunA[k], org);
+        VectorMA(dir, b.axis[0][k], gunA[k], dir);
+    }
+    if (VectorNormalize(dir) < 0.5f) {
+        return;
+    }
+    // (a barrel tag turned the wrong way round: the gun points the way the arms hold it)
+    if (DotProduct(dir, gunA[0]) < 0) {
+        VectorNegate(dir, dir);
+    }
+    if (cgi.Cvar_Get("vr_muzzleDebug", "0", 0)->integer) {
+        static int last;
+        if (cg.time - last > 1000 || cg.time < last) {
+            last = cg.time;
+            cgi.Printf("VR muzzle: %.1f %.1f %.1f dir %.3f %.3f %.3f (gun %.3f %.3f %.3f)\n", org[0], org[1], org[2], dir[0], dir[1], dir[2],
+                       gunA[0][0], gunA[0][1], gunA[0][2]);
+        }
+    }
+    cgi.VR_SetMuzzle(org, dir);
+}
+
+/*
+=================
 CG_VRReload_Wrist
 
 Where hand i (0 left, 1 right) has its wrist bone in the world this frame, for the body's

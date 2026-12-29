@@ -538,6 +538,12 @@ static qboolean CL_VR_GetWeaponPose( vec3_t trackingOffset, vec3_t angles, float
 #endif
 }
 
+static void CL_VR_SetMuzzle( const vec3_t org, const vec3_t dir ) {
+#ifdef USE_OPENXR
+	VR_SetMuzzle( org, dir );
+#endif
+}
+
 static qboolean CL_VR_GetHeadOffset( vec3_t trackingOffset, float *baseYaw ) {
 #ifdef USE_OPENXR
 	return VR_GetHeadOffset( trackingOffset, baseYaw );
@@ -965,6 +971,7 @@ void CL_InitCGameDLL( clientGameImport_t *cgi, clientGameExport_t **cge ) {
 	cgi->VR_ReloadHands              = CL_VR_ReloadHands;
 	cgi->VR_Haptic                   = CL_VR_Haptic;
 	cgi->VR_GetHeadOffset            = CL_VR_GetHeadOffset;
+	cgi->VR_SetMuzzle                = CL_VR_SetMuzzle;
 
 	cgi->fsDebug					= fs_debug;
 	cgi->TIKI_GetSkeleton			= TIKI_GetSkeletonInternal;

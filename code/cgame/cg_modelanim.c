@@ -1951,6 +1951,10 @@ void CG_ModelAnim(centity_t *cent, qboolean bDoShaderTime)
                     // Brutally MoHAA: the gun up at the eye while he aims
                     CG_Ads_PlaceArms(&model);
                 }
+                if (bVRHandTracked) {
+                    // the drawn gun's muzzle, so his rounds leave it (fgame weapon.cpp)
+                    CG_VRReload_Muzzle(&model);
+                }
             }
 
             model.renderfx &= ~(RF_FIRST_PERSON | RF_THIRD_PERSON);

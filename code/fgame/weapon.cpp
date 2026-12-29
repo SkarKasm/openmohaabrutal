@@ -1264,6 +1264,33 @@ void Weapon::GetMuzzlePosition(vec3_t position, vec3_t vBarrelPos, vec3_t forwar
 
             VectorCopy(player->m_vViewPos, position);
 
+            //
+            // Brutally MoHAA: in a headset the round leaves the muzzle of the gun as it is drawn in
+            // his hand and goes the way that barrel points, so it lands where the gun and its sights
+            // point, to the pixel (the client puts the drawn gun's muzzle there each frame).
+            //
+            {
+                vec3_t mOrg, mDir;
+                if (gi.VR_GetMuzzle && gi.VR_GetMuzzle(mOrg, mDir) && Distance(mOrg, player->m_vViewPos) < 96) {
+                    trace_t tr;
+                    // only from where the muzzle is clear of walls: a barrel poked through one
+                    // fires from the eye, as before
+                    tr = G_Trace(player->m_vViewPos, vec_zero, vec_zero, mOrg, owner, MASK_SHOT, qfalse, "VR muzzle");
+                    if (!tr.startsolid && tr.fraction >= 1.0f) {
+                        Vector a(mDir);
+                        a = a.toAngles();
+                        VectorCopy(mOrg, position);
+                        if (forward || right || up) {
+                            AngleVectors(a, forward, right, up);
+                        }
+                        if (vBarrelPos) {
+                            VectorCopy(mOrg, vBarrelPos);
+                        }
+                        return;
+                    }
+                }
+            }
+
             if (this->GetRawTag(GetTagBarrel(), &barrel_or) && vBarrelPos) {
                 VectorCopy(owner->origin, vBarrelPos);
                 for (i = 0; i < 3; i++) {
