@@ -197,6 +197,9 @@ typedef struct {
     void (*FreeRawImage)(byte *pic);
 
     void (*Set2DInitialShaderTime)(float startTime);
+
+    // Brutal gore: how high the water is drawn at that place (NULL where the renderer can't say)
+    qboolean (*WaterHeight)(const vec3_t at, int time, float *height);
 } refexport_t;
 
 //

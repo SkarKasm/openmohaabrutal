@@ -396,6 +396,7 @@ qboolean CG_XRay_Mutes(int entityNum, dtiki_t *tiki, int anim, qboolean entry)
     return qfalse;
 }
 
+// what skips it: use or jump. Not the trigger or the sights: he shoots on through it, where he was aiming.
 static int XR_Buttons(void)
 {
     usercmd_t cmd;
@@ -404,7 +405,7 @@ static int XR_Buttons(void)
     if (!cgi.GetUserCmd(cgi.GetCurrentCmdNumber(), &cmd)) {
         return 0;
     }
-    return (cmd.buttons & (BUTTON_ATTACKLEFT | BUTTON_ATTACKRIGHT | BUTTON_USE)) | (cmd.upmove > 0 ? 1 << 30 : 0);
+    return (cmd.buttons & BUTTON_USE) | (cmd.upmove > 0 ? 1 << 30 : 0);
 }
 
 static void XR_Sound(const char *name, float volume, float pitch)
@@ -1035,11 +1036,34 @@ static struct {
     float  t, total, rate;
     float  direct;              // it hit the first of them itself, from so far
     qboolean flown;             // and was shown on its way
+    qboolean gun;               // no blast: shot (CG_XRay_Kill), one man only
+    int      scene;             // which of xbScenes, 0: none
     int    lastMs, heldButtons;
     int    nextTime;            // of the game's: none before this
 } xb;
 
 static const float xbSeconds[] = {0, 1.25f, 2.4f, 1.5f};
+static const float xbGunSeconds[] = {0, 0, 2.3f, 1.0f};
+
+// the men a mission has in a scene of their own: what is said of them (g_hitreact.cpp HR_SCENE_*, in its order)
+static const struct {
+    const char *says, *sound;
+} xbScenes[] = {
+    {NULL,                        NULL},
+    {"ROYALE WITH CHEESE",        "sound/mechanics/Mec_WaterFlush_01.wav"},
+    {"DEAD MAN'S HAND",           NULL},
+    {"SIGNAL LOST",               NULL},
+    {"BACK IN THE BOX",           NULL},
+    {"NEVER WOKE UP",             NULL},
+    {"SMOKING KILLS",             NULL},
+    {"INTERROGATION OVER",        NULL},
+    {"WORKPLACE ACCIDENT",        NULL},
+    {"BACK TO THE DRAWING BOARD", NULL},
+    {"PEER REVIEW",               NULL},
+    {"PENCILS DOWN",              NULL},
+    {"LAST CALL",                 NULL},
+    {"PAPERS, PLEASE",            NULL},
+};
 
 static float XB_Clear(const vec3_t from, const vec3_t to, float size)
 {
@@ -1182,6 +1206,53 @@ void CG_XRay_Blast(int entityNum, const vec3_t origin, int damage, qboolean gren
     }
 }
 
+/*
+=================
+CG_XRay_Kill
+
+The player shot him with a gun that has no scope, and this kill is to be seen (g_hitreact.cpp HR_KillCam: every
+so many of them, or one with a scene of his own): from close by him as he falls, slowed. The game goes on: the
+player's aim stays where it was, and he can go on shooting.
+=================
+*/
+void CG_XRay_Kill(int entityNum, int scene)
+{
+    vec3_t at;
+
+    if (scene < 0 || scene >= (int)ARRAY_LEN(xbScenes)) {
+        scene = 0;
+    }
+    if (!cg.snap || cgs.gametype != GT_SINGLE_PLAYER || cg.demoPlayback || cg.snap->ps.stats[STAT_HEALTH] <= 0
+        || (cg.snap->ps.pm_flags & (PMF_CAMERA_VIEW | PMF_INTERMISSION))) {
+        return;
+    }
+    if (scene && xbScenes[scene].sound) {
+        XR_Sound(xbScenes[scene].sound, 1, 1);
+    }
+    if (xr.phase != XR_OFF) {
+        // (through a scope: he has that one, with his own words to it)
+        for (int i = 0; scene && !xr.rocket && i < xr.numMen; i++) {
+            if (xr.men[i].entityNum == entityNum) {
+                Q_strncpyz(xr.men[i].caption, xbScenes[scene].says, sizeof(xr.men[i].caption));
+            }
+        }
+        return;
+    }
+    if (xb.phase != XB_OFF || (!scene && cg.time < xb.nextTime && xb.nextTime - cg.time < 10000) || !CG_BrutalGore_Where(entityNum, at)) {
+        return;
+    }
+    memset(&xb, 0, sizeof(xb));
+    xb.phase   = XB_MAN;
+    xb.gun     = qtrue;
+    xb.scene   = scene;
+    xb.ents[0] = entityNum;
+    xb.num     = 1;
+    xb.shown   = 2; // (no other man after him)
+    VectorCopy(cg.refdef.vieworg, xb.origin);
+    xb.heldButtons = XR_Buttons();
+    xb.lastMs      = cgi.Milliseconds();
+}
+
 static void XB_Direct(int entityNum, const vec3_t origin, float dist)
 {
     VectorCopy(origin, xb.origin);
@@ -1228,17 +1299,23 @@ static void XB_Frame(void)
     }
     dt *= cg_xraySpeed->value < 0.25f ? 0.25f : cg_xraySpeed->value > 4 ? 4 : cg_xraySpeed->value;
     buttons = XR_Buttons();
-    if (xb.total < 0.6f && !xb.flown) {
+    if (xb.total < 0.6f && !xb.flown && !xb.gun) {
         xb.heldButtons |= buttons; // (still shooting at the drum: not a wish to see no more)
     }
-    if (!cg_blastCam->integer || cg.snap->ps.stats[STAT_HEALTH] <= 0
+    if ((!xb.gun && !cg_blastCam->integer) || cg.snap->ps.stats[STAT_HEALTH] <= 0
         || (cg.snap->ps.pm_flags & (PMF_CAMERA_VIEW | PMF_INTERMISSION)) || (buttons & ~xb.heldButtons)) {
         XB_Stop();
         return;
     }
     xb.heldButtons &= buttons;
 
-    if (xb.total == 0) {
+    if (xb.total == 0 && xb.gun) {
+        // close by him: from the side he was shot from, from beside him, or past him at the player
+        static const float from[] = {35, 80, 145};
+        CG_BrutalGore_Where(xb.ents[0], xb.focus);
+        XB_Pick(XB_YawTo(xb.focus, cg.refdef.vieworg), from[rand() % 3], 105, 12, DEG2RAD(46));
+        XR_Sound("sound/brutalgore/xray_fly.wav", 0.6f, 0.6f);
+    } else if (xb.total == 0) {
         // the whole of it, more or less from the side the player saw it from
         far = XB_Middle(xb.focus);
         xb.focus[2] += 10;
@@ -1248,7 +1325,7 @@ static void XB_Frame(void)
     }
     xb.t += dt;
     xb.total += dt;
-    if (xb.t >= xbSeconds[xb.phase]) {
+    if (xb.t >= (xb.gun ? xbGunSeconds : xbSeconds)[xb.phase]) {
         xb.t = 0;
         if (xb.phase == XB_AFTER) {
             XB_Stop();
@@ -1259,8 +1336,8 @@ static void XB_Frame(void)
         }
     }
 
-    f    = xb.t / xbSeconds[xb.phase];
-    rate = 0.16f;
+    f    = xb.t / (xb.gun ? xbGunSeconds : xbSeconds)[xb.phase];
+    rate = xb.gun ? 0.2f : 0.16f;
     if (xb.phase == XB_BOOM) {
         // (the blast itself comes out at half its speed, then hangs there)
         rate = 0.5f + (0.12f - 0.5f) * XR_Smooth(xb.t / 0.45f);
@@ -1327,6 +1404,9 @@ float CG_XRay_Rate(void)
 static const char *XB_Caption(void)
 {
     static const char *kills[] = {"", "EXPLOSIVE KILL", "DOUBLE KILL", "TRIPLE KILL", "QUADRUPLE KILL"};
+    if (xb.gun) {
+        return xbScenes[xb.scene].says;
+    }
     if (xb.direct > 0) {
         return va("DIRECT HIT   %s%s%d m", xb.num < 2 ? "" : xb.num < (int)ARRAY_LEN(kills) ? kills[xb.num] : va("%d KILLS", xb.num),
             xb.num < 2 ? "" : "   ", (int)(xb.direct * 0.0254f * 0.75f + 0.5f));
@@ -1381,7 +1461,7 @@ void CG_XRay_Frame(void)
         || (cg.snap->ps.pm_flags & (PMF_CAMERA_VIEW | PMF_INTERMISSION))
         || !(xr.rocket ? CG_BrutalGore_Where(xr.entityNum, eye) : CG_BrutalGore_XRayReady(xr.entityNum))
         || (xr.total > 0.25f && (buttons & ~xr.heldButtons))) {
-        // over with, or he has seen enough (fire, use or jump)
+        // over with, or he has seen enough (use or jump)
         if (!xr.fired) {
             XR_Fire();
         }
@@ -1872,7 +1952,7 @@ qboolean CG_XRay_Draw2D(void)
     }
     if (XB_Active()) {
         says  = XB_Caption();
-        shown = xb.phase == XB_BOOM ? 0 : XR_Smooth(xb.phase == XB_MAN && xb.shown == 1 ? (xb.t - 0.3f) / 0.4f : 1);
+        shown = xb.phase == XB_BOOM ? 0 : XR_Smooth(xb.phase == XB_MAN && (xb.shown == 1 || xb.gun) ? (xb.t - 0.3f) / 0.4f : 1);
     } else if (xr.phase >= XR_BODY) {
         says  = xr.men[xr.man].caption;
         shown = xr.phase == XR_BODY ? XR_Smooth((xr.t - 1.1f) / 0.4f) : 1;

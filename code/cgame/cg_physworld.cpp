@@ -187,7 +187,9 @@ typedef struct {
     vec3_t toOrigin, toAngles; // and where it's going this frame
     bool   moving;
     int    lastMoved;
+    int    lastDown;           // cg.time it was last on its way down
     float  radius;
+    vec3_t mins, maxs;         // its own space
 } pwMover_t;
 static std::vector<pwMover_t> pwMovers;
 
@@ -323,12 +325,14 @@ static pwMover_t *PW_MoverFor(int entityNum, int model)
         memset(&m, 0, sizeof(m));
         m.model  = model;
         m.handle = HRP_CreateMover();
+        ClearBounds(m.mins, m.maxs);
         if (m.handle) {
             for (const pwHull_t& hull : pwModels[model - 1]) {
                 HRP_MoverAddHull(m.handle, hull.data(), (int)hull.size() / 3);
                 for (size_t v = 0; v + 2 < hull.size(); v += 3) {
                     float len = VectorLength(&hull[v]);
                     m.radius  = len > m.radius ? len : m.radius;
+                    AddPointToBounds(&hull[v], m.mins, m.maxs);
                 }
             }
             if (!HRP_MoverFinish(m.handle)) {
@@ -396,6 +400,9 @@ static void PW_Movers(void)
         }
         if (m->moving) {
             m->lastMoved = cg.time;
+            if (m->toOrigin[2] < m->origin[2] - 0.01f) {
+                m->lastDown = cg.time;
+            }
             CG_Ragdoll_MoverNear(m->toOrigin, m->radius, qtrue);
         }
     }
@@ -426,6 +433,103 @@ qboolean CG_Physics_OnMover(const vec3_t point)
         }
     }
     return qfalse;
+}
+
+// (a lift: big enough to stand in, and level)
+static bool PW_IsLiftDown(const pwMover_t& m)
+{
+    return m.placed && m.lastDown && cg.time >= m.lastDown && cg.time - m.lastDown < 100 && m.maxs[0] - m.mins[0] > 60
+        && m.maxs[1] - m.mins[1] > 60 && m.maxs[2] - m.mins[2] > 60 && !m.angles[0] && !m.angles[2]
+        && fmodf(fabs(m.angles[1]), 90.0f) < 0.1f;
+}
+
+static bool PW_InLift(const vec3_t mins, const vec3_t maxs, const vec3_t p)
+{
+    return p[0] > mins[0] && p[0] < maxs[0] && p[1] > mins[1] && p[1] < maxs[1];
+}
+
+static void PW_LiftBounds(const pwMover_t& m, vec3_t mins, vec3_t maxs)
+{
+    const int turn = (int)(fabs(m.angles[1]) / 90.0f + 0.5f) & 3; // (quarter turns: near enough what it covers)
+    for (int k = 0; k < 3; k++) {
+        const int from = k < 2 && (turn & 1) ? 1 - k : k;
+        mins[k]        = m.origin[k] + m.mins[from];
+        maxs[k]        = m.origin[k] + m.maxs[from];
+    }
+}
+
+qboolean CG_Physics_LiftNear(const vec3_t point, float reach)
+{
+    for (const pwMover_t& m : pwMovers) {
+        vec3_t mins, maxs;
+        if (!PW_IsLiftDown(m)) {
+            continue;
+        }
+        PW_LiftBounds(m, mins, maxs);
+        if (point[0] > mins[0] - reach && point[0] < maxs[0] + reach && point[1] > mins[1] - reach && point[1] < maxs[1] + reach
+            && point[2] > mins[2] - reach && point[2] < maxs[2] + reach) {
+            return qtrue;
+        }
+    }
+    return qfalse;
+}
+
+int CG_Physics_LiftShears(const vec3_t a, const vec3_t b, vec3_t at)
+{
+    const float over = CG_Physics_UnitsPerInch() * 9.0f; // (half as thick as he is, and a little)
+
+    for (const pwMover_t& m : pwMovers) {
+        vec3_t       mins, maxs, in, out, way;
+        clipHandle_t model;
+        float        lo = 0, hi = 1;
+
+        if (!PW_IsLiftDown(m)) {
+            continue;
+        }
+        PW_LiftBounds(m, mins, maxs);
+        if (PW_InLift(mins, maxs, a) == PW_InLift(mins, maxs, b)) {
+            continue;
+        }
+        VectorCopy(PW_InLift(mins, maxs, a) ? a : b, in);
+        VectorCopy(PW_InLift(mins, maxs, a) ? b : a, out);
+        for (int k = 0; k < 12; k++) {
+            const float f = (lo + hi) * 0.5f;
+            for (int q = 0; q < 3; q++) {
+                at[q] = in[q] + (out[q] - in[q]) * f;
+            }
+            if (PW_InLift(mins, maxs, at)) {
+                lo = f;
+            } else {
+                hi = f;
+            }
+        }
+        if (at[2] < mins[2] || at[2] > maxs[2] + over || !(model = cgi.CM_InlineModel(m.model))) {
+            continue;
+        }
+        // its side there, straight in: a door's top, a roof
+        VectorSet(way, 0, 0, 0);
+        {
+            const float d[4] = {fabsf(at[0] - mins[0]), fabsf(at[0] - maxs[0]), fabsf(at[1] - mins[1]), fabsf(at[1] - maxs[1])};
+            int         best = 0;
+            for (int k = 1; k < 4; k++) {
+                best = d[k] < d[best] ? k : best;
+            }
+            way[best / 2] = best & 1 ? -1.0f : 1.0f;
+        }
+        for (float deep = 2; deep < 13; deep += 5) {
+            vec3_t  from, to, size = {1, 1, 1}, less = {-1, -1, -1};
+            trace_t tr;
+            VectorMA(at, deep, way, from);
+            VectorCopy(from, to);
+            to[2] += over;
+            cgi.CM_TransformedBoxTrace(&tr, from, to, less, size, model, MASK_SOLID, m.origin, m.angles, qfalse);
+            // (over him, not under or round him: from inside it, he's in its floor or against its wall)
+            if (!tr.startsolid && !tr.allsolid && tr.fraction < 1) {
+                return m.entityNum;
+            }
+        }
+    }
+    return 0;
 }
 
 // one physics step of the movers' way, with so many steps left this frame (this one too)

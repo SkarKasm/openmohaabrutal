@@ -5065,6 +5065,28 @@ void Actor::EventGiveWeapon(Event *ev)
 
 /*
 ===============
+Actor::GiveWeaponAsHeIs
+
+As EventGiveWeapon, but he keeps the gear he wears: a pistol drawn in the middle of a fight. (His
+model's name has his weapon in it, so a new weapon makes him another model: whatever the client had
+going on the old one, his ragdoll, his wounds, was lost.)
+===============
+*/
+void Actor::GiveWeaponAsHeIs(str weapName)
+{
+    Event event(EV_Listener_ExecuteScript);
+
+    weapName.tolower();
+    m_csLoadOut = Director.AddString(weapName);
+    m_csWeapon  = m_csLoadOut;
+
+    event.AddConstString(STRING_GLOBAL_WEAPON_SCR);
+    event.AddString(weapName);
+    ExecuteScript(&event);
+}
+
+/*
+===============
 Actor::EventGetWeapon
 
 Returns weapon path to script.
@@ -7553,6 +7575,21 @@ void Actor::Think(void)
     }
 
     if (!m_bDoAI) {
+        // Brutally MoHAA: a man who gave up runs for it
+        if (edict->tiki && G_HitReact_Captive(this)) {
+            m_bAnimating = false;
+            Director.Pause();
+            iNewCurrentHistory = level.inttime / 125 % 4;
+            if (m_iCurrentHistory != iNewCurrentHistory) {
+                // (where he was, for FaceMotion, as below)
+                m_iCurrentHistory = iNewCurrentHistory;
+                VectorCopy2D(origin, m_vOriginHistory[iNewCurrentHistory >= 1 ? iNewCurrentHistory - 1 : 3]);
+            }
+            m_eNextAnimMode = -1;
+            parm.movefail   = false;
+            G_HitReact_CaptiveRun(this);
+            Director.Unpause();
+        }
         return;
     }
 

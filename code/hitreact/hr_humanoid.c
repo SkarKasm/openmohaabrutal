@@ -2057,7 +2057,8 @@ static const float rdGuProneAt[] = { 0.28f, 0.45f, 0.64f, RD_GETUP_STAND };
 static const int rdGuSupine[] = { HR_GU_SIT, HR_GU_KNEEL, RD_GU_ANIM };
 static const float rdGuSupineAt[] = { 0.32f, 0.62f, RD_GETUP_STAND };
 
-static void RD_GetUpBegin( hrBody_t *rd ) {
+// how he lies, and so which way he gets up
+static void RD_GetUpLie( hrBody_t *rd ) {
 	vec3_t tf[3], up;
 	float yaw;
 
@@ -2078,6 +2079,10 @@ static void RD_GetUpBegin( hrBody_t *rd ) {
 		rd->getUpSitYaw = AngleNormalize360( yaw + 180 );   // sat up, facing his feet
 		rd->getUpYaw = AngleNormalize360( yaw + 90 );       // then rolled to his right onto the knee
 	}
+}
+
+static void RD_GetUpBegin( hrBody_t *rd ) {
+	RD_GetUpLie( rd );
 	{
 		float args[4];
 		vec3_t d;
@@ -2681,6 +2686,8 @@ int HR_Living( hrBody_t *rd, int hit, int downed ) {
 		HRP_RagdollSupport( rd->phys, 0, 0, 0, NULL );
 		VectorCopy( rd->partPos[0], rd->getUpPos );
 		memcpy( rd->getUpAxis, rd->partAxis[0], sizeof( rd->getUpAxis ) );
+		rd->getUpMs = 0;
+		RD_GetUpLie( rd );
 		rd->getUpAnimated = hrHost.getUpAnimBegin ? hrHost.getUpAnimBegin( rd->user ) != 0 : qfalse;
 		if ( !rd->getUpAnimated ) {
 			HRP_RagdollWake( rd->phys );       // no animation for him: he gets up as physics (RD_GetUpFrame)
@@ -2702,7 +2709,7 @@ int HR_Living( hrBody_t *rd, int hit, int downed ) {
 		}
 		rd->euStart -= 1000;
 	}
-	return ( rd->getUpStart && hrTime - rd->getUpStart >= RD_GETUP_MS ) ||
+	return ( rd->getUpStart && hrTime - rd->getUpStart >= ( rd->getUpAnimated && rd->getUpMs ? rd->getUpMs : RD_GETUP_MS ) ) ||
 		   ( rd->recoverStart && hrTime - rd->recoverStart >= RD_RECOVER_MS );
 }
 
@@ -2888,6 +2895,31 @@ void HR_PartTargetFromBone( const hrBody_t *rd, int part, const float *boneAxis,
 	RD_FrameRotation( m, m0, delta );
 	RD_MatMul( delta, (vec3_t *)rd->part0Axis[part], r );
 	memcpy( out, r, sizeof( r ) );
+}
+
+void HR_BodyFromBones( hrBody_t *rd, const float *axis, const float *pos, const float *axis0, const float *pos0 ) {
+	float partPos[HRP_MAX_PARTS * 3], partAxis[HRP_MAX_PARTS * 9];
+	int j;
+
+	if ( !rd->phys ) {
+		return;
+	}
+	for ( j = 0; j < rd->numParts && j < HRP_MAX_PARTS; j++ ) {
+		vec3_t m[3], m0[3], delta[3], r[3], rel, turned, bp, bp0;
+
+		HR_AxisToLib( axis + j * 9, m[0] );
+		HR_AxisToLib( axis0 + j * 9, m0[0] );
+		HR_PointToLib( pos + j * 3, bp );
+		HR_PointToLib( pos0 + j * 3, bp0 );
+		RD_FrameRotation( m, m0, delta );
+		RD_MatMul( delta, rd->part0Axis[j], r );
+		memcpy( partAxis + j * 9, r, sizeof( r ) );
+		VectorSubtract( rd->part0Pos[j], bp0, rel );
+		RD_MatVec( delta, rel, turned );
+		VectorAdd( bp, turned, partPos + j * 3 );
+	}
+	HRP_RagdollSetPose( rd->phys, partPos, partAxis );
+	HR_BodyReadPose( rd );
 }
 
 void HR_TorsoTargetFromBone( const hrBody_t *rd, const float *boneAxis, const float *bonePos,

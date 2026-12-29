@@ -140,6 +140,8 @@ functions exported to the main executable
         int (*FS_WriteFile)(const char *qpath, const void *buffer, int size);
         // Brutally MoHAA: the time spent waiting for files since last asked (cg_goreSlowLog)
         void (*FS_WaitStats)(double *ms, int *files, char *slowest, int size);
+        // and by the parts of the engine since last asked: commands, server, client, sending the picture, sound
+        void (*Com_SlowTimes)(int ms[5]);
         void (*FS_WriteTextFile)(const char *qpath, const void *buffer, int size);
         char** (*FS_ListFilteredFiles)(const char* path, const char* extension, const char* filter, qboolean wantSubs, int* numfiles, qboolean allowNonPureFilesOnDisk);
         void (*FS_FreeFileList)(char **list);
@@ -515,6 +517,8 @@ functions exported to the main executable
         int (*Gore_GetLocalChannel)(dtiki_t *tiki, int channel);
         int (*Gore_GetPose)(refEntity_t *model, float *bones, int maxBones);
         const char *(*Gore_GetSkelPath)(int meshHandle); // the file a mesh was loaded from
+        // how high the water is drawn at that place, its waves with it (NULL: the renderer can't say)
+        qboolean (*R_WaterHeight)(const vec3_t at, int time, float *height);
 
     } clientGameImport_t;
 

@@ -3875,6 +3875,10 @@ void ClientGameCommandManager::PlaySound(
 
     aliasvolume       = soundAlias->volumeMod * random() + soundAlias->volume;
     aliaspitch        = soundAlias->pitchMod * random() + soundAlias->pitch;
+    // Brutally MoHAA: a dog's voice was drawn from 0.8 to 1.2 of its speed, a big one's and a pup's by turns
+    if (!Q_stricmpn(sound_name.c_str(), "dog_", 4) && soundAlias->pitchMod > 0.1f) {
+        aliaspitch = 0.9f + 0.1f * random();
+    }
     aliasmin_distance = soundAlias->dist;
     aliaschannel      = soundAlias->channel;
     maxDist           = soundAlias->maxDist;

@@ -836,6 +836,16 @@ static void CG_MakeBulletTracer(
     bullet_tracer->bIgnoreEntities = bIgnoreEntities;
 }
 
+// a round that is only seen, not one of the server's (cg_brutalgore.cpp BG_ScriptShot)
+void CG_BrutalGore_Tracer(const vec3_t from, const vec3_t to)
+{
+    vec3_t start, end;
+
+    VectorCopy(from, start);
+    VectorCopy(to, end);
+    CG_MakeBulletTracer(start, start, &end, 1, qtrue, qtrue, qtrue);
+}
+
 void CG_AddBulletTracers()
 {
     int i;

@@ -83,6 +83,21 @@ brutalgore/bloodmist
 	}
 }
 
+// blood spreading on water: over the sea's own layers, some of them blended too (cg_brutalblood.cpp)
+brutalgore/bloodwater
+{
+	nopicmip
+	polygonOffset
+	cull none
+	sort additive
+	{
+		clampmap textures/brutalgore/bloodmist.tga
+		blendFunc blend
+		rgbGen vertex
+		alphaGen vertex
+	}
+}
+
 // blood running down a wall, and the pool where it reaches the floor (cg_brutalblood.cpp)
 brutalgore/bloodpool
 {

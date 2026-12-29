@@ -589,7 +589,8 @@ static void SV_ClipMoveToEntities( moveclip_t *clip ) {
 				clip->start,
 				clip->end,
 				clip->contentmask,
-				touch );
+				touch,
+				clip->passEntityNum );
 		}
 		else
 		{
@@ -833,6 +834,14 @@ void SV_Trace( trace_t *results, const vec3_t start, const vec3_t mins, const ve
 		} else {
 			clip.boxmins[i] = clip.end[i] + clip.mins[i] - 1;
 			clip.boxmaxs[i] = clip.start[i] + clip.maxs[i] + 1;
+		}
+	}
+
+	if ( traceDeep && SV_DeepByMesh( passEntityNum ) ) {
+		// Brutal gore: a man is hit where he is seen, a little behind where his box is, and his arms reach out of it
+		for ( i=0 ; i<3 ; i++ ) {
+			clip.boxmins[i] -= 40;
+			clip.boxmaxs[i] += 40;
 		}
 	}
 

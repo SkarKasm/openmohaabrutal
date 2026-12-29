@@ -8594,7 +8594,9 @@ void Player::SetMovePosFlags(Event *ev)
 
 void Player::GetPositionForScript(Event *ev)
 {
-    if (m_iMovePosFlags & MPF_POSITION_CROUCHING) {
+    // Brutally MoHAA: lying prone (g_prone) is lower still, but the levels only know of crouching: Omaha's
+    // machine guns hit whoever isn't "crouching" behind the shingle, wherever their rounds go
+    if ((m_iMovePosFlags & MPF_POSITION_CROUCHING) || (client && (client->ps.stats[STAT_BRUTAL] & STAT_BRUTAL_PRONE))) {
         ev->AddConstString(STRING_CROUCHING);
     } else if (m_iMovePosFlags & MPF_POSITION_PRONE) {
         ev->AddConstString(STRING_PRONE);

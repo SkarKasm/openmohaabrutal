@@ -2028,6 +2028,8 @@ void SV_InitGameProgs( void ) {
 	import.KickClientForReason			= SV_GameKickClientForReason;
 
     import.Cvar_Find                    = Cvar_FindVar;
+    import.DeepHit                      = SV_DeepHit;
+    import.DeepShooter                  = SV_DeepShooter;
     
     import.VR_GetWeaponAim              = SV_VR_GetWeaponAim;
     import.VR_GetHeadOffset             = SV_VR_GetHeadOffset;

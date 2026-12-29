@@ -139,6 +139,16 @@ int protocol_version_full;
 
 // com_speeds times
 int		time_game;
+int		time_slow[5];
+
+// Brutally MoHAA: where the time went since last asked (cgame cg_goreSlowLog)
+void Com_SlowTimes( int ms[5] ) {
+	int i;
+	for ( i = 0; i < 5; i++ ) {
+		ms[i] = time_slow[i];
+		time_slow[i] = 0;
+	}
+}
 int		time_frontend;		// renderer frontend time
 int		time_backend;		// renderer backend time
 
@@ -1919,7 +1929,8 @@ void Com_Init( char *commandLine ) {
 	com_showtrace = Cvar_Get( "com_showtrace", "0", CVAR_CHEAT );
 	com_dropsim = Cvar_Get( "com_dropsim", "0", CVAR_CHEAT );
 	com_viewlog = Cvar_Get( "viewlog", "0", CVAR_CHEAT );
-	com_logfile = Cvar_Get("logfile", "0", CVAR_TEMP);
+	// (on from the start: every run leaves its qconsole.log, written as it goes so a crash keeps it)
+	com_logfile = Cvar_Get("logfile", "2", CVAR_TEMP);
 	com_logfile_timestamps = Cvar_Get("logfile_timestamps", "1", CVAR_TEMP);
 	com_speeds = Cvar_Get( "com_speeds", "0", 0 );
 	com_timedemo = Cvar_Get( "timedemo", "0", CVAR_CHEAT );
@@ -2403,10 +2414,14 @@ void Com_Frame( void ) {
     msec = com_frameTime - lastTime;
 
 #ifndef DEDICATED
+	{
+		const int from = Sys_Milliseconds();
 	if (com_dedicated->integer || CL_FinishedIntro())
 	{
 		Cbuf_Execute(0);
 		SV_CheckSaveGame();
+	}
+		time_slow[0] += Sys_Milliseconds() - from;
 	}
 #else
 	// Fixed in OPM
@@ -2431,7 +2446,11 @@ void Com_Frame( void ) {
         timeBeforeServer = Sys_Milliseconds();
     }
 
-	SV_Frame( msec );
+	{
+		const int from = Sys_Milliseconds();
+		SV_Frame( msec );
+		time_slow[1] += Sys_Milliseconds() - from;
+	}
 
 	// if "dedicated" has been modified, start up
 	// or shut down the client system.
@@ -2476,7 +2495,11 @@ void Com_Frame( void ) {
 		timeBeforeClient = Sys_Milliseconds ();
 	}
 
-	CL_Frame( msec );
+	{
+		const int from = Sys_Milliseconds();
+		CL_Frame( msec );
+		time_slow[2] += Sys_Milliseconds() - from;
+	}
 
 	if ( com_speeds->integer ) {
 		timeAfter = Sys_Milliseconds ();

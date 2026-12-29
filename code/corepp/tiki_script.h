@@ -94,6 +94,8 @@ public:
     TikiScript();
     ~TikiScript();
 
+    qboolean    IncludeFile(const char *name); // as if it had $include'd it here
+
     void        Close();
     const char *Filename();
     int         GetLineNumber();

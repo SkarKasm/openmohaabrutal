@@ -2186,9 +2186,55 @@ static int BrutalGore_Calibre(const Weapon *weap, int meansofdeath, float damage
 
 // Brutal gore: one of ours, and alive. Scripts keep many of them going whatever hits them (made to
 // heal, or never to die), so what hits them is only cut into them once they are dead
+// (g_allyWounds 0; as it is, he is cut open like anyone)
 static bool BrutalGore_Spared(Entity *ent)
 {
-    return ent->IsSubclassOfActor() && ent->health > 0 && ((Sentient *)ent)->m_Team == TEAM_AMERICAN;
+    static cvar_t *g_allyWounds = NULL;
+
+    if (!g_allyWounds) {
+        g_allyWounds = gi.Cvar_Get("g_allyWounds", "1", CVAR_ARCHIVE);
+    }
+    return !g_allyWounds->integer && ent->IsSubclassOfActor() && ent->health > 0 && ((Sentient *)ent)->m_Team == TEAM_AMERICAN;
+}
+
+/*
+Brutal gore: a script had him "shot" (Omaha's ramp and beach: global/bullethit.scr). The game only took
+it off his health, and he fell over with nothing on him. The rounds that did it are sent as any other's.
+*/
+void BrutalGore_ScriptHit(Entity *ent, Vector dir, float damage)
+{
+    // (a machine gun's burst: more of it in the one that kills him)
+    const bool kills  = damage >= ent->health;
+    const int  rounds = kills ? 6 : 3;
+    int       i;
+
+    if (dir.length() < 0.01f) {
+        dir = Vector(ent->orientation[0]) * -1;
+    }
+    dir.normalize();
+    // (from the guns above the beach)
+    if (dir.z > -0.05f && dir.z < 0.05f) {
+        dir.z = -0.05f;
+        dir.normalize();
+    }
+    for (i = 0; i < rounds; i++) {
+        const int location = (i + ent->entnum) & 1 ? HITLOC_TORSO_LOWER : HITLOC_TORSO_UPPER;
+        gi.SetBroadcastVisible(ent->centroid, NULL);
+        gi.MSG_StartCGM(CGM_BRUTAL_GORE_HIT);
+        gi.MSG_WriteShort(ent->entnum);
+        gi.MSG_WriteFloat(ent->centroid[0]);
+        gi.MSG_WriteFloat(ent->centroid[1]);
+        gi.MSG_WriteFloat(ent->centroid[2]);
+        gi.MSG_WriteFloat(dir[0]);
+        gi.MSG_WriteFloat(dir[1]);
+        gi.MSG_WriteFloat(dir[2]);
+        gi.MSG_WriteByte(location + 1);
+        gi.MSG_WriteShort(60);
+        gi.MSG_WriteByte(BG_CALIBRE_HEAVY | (BrutalGore_Spared(ent) ? BG_CALIBRE_SPARED : 0));
+        gi.MSG_WriteByte(BG_HIT_SCRIPT | (kills && i == rounds - 1 ? BG_HIT_SCRIPTKILL : 0));
+        gi.MSG_WriteShort(-1);
+        gi.MSG_EndCGM();
+    }
 }
 
 // Brutal gore: the player's round from a rifle with a scope killed an enemy, or cost him an arm or a leg (cg_xray.cpp)
@@ -2200,6 +2246,17 @@ static bool BrutalGore_XRay(Entity *owner, const Weapon *weap, Entity *ent, floa
         return false;
     }
     // the camera is beside him, the player far off: he is sent wherever he falls, in the player's sight or not
+    ent->edict->r.svFlags |= SVF_BROADCAST;
+    return true;
+}
+
+// Brutal gore: through a scope into an enemy who still stands: what it went through may kill him yet (g_organsOnly)
+static bool BrutalGore_Maybe(Entity *owner, const Weapon *weap, Entity *ent, int mod)
+{
+    if (!owner || !weap || !owner->IsSubclassOfPlayer() || !ent->IsSubclassOfActor() || ent->health <= 0 || mod == MOD_SHOTGUN
+        || !((Weapon *)weap)->GetZoom() || !G_HitReact_OrgansOnly((Sentient *)ent, owner, mod)) {
+        return false;
+    }
     ent->edict->r.svFlags |= SVF_BROADCAST;
     return true;
 }
@@ -2393,9 +2450,11 @@ float BulletAttack(
             while (trace.fraction < 1.0f) {
                 Vector vDeltaTrace;
 
+                gi.DeepShooter(owner && owner->IsSubclassOfPlayer() ? owner->entnum : -1);
                 trace = G_Trace(
                     vTraceStart, vec_zero, vec_zero, vTraceEnd, newowner, MASK_SHOT_TRIG, false, "BulletAttack", true
                 );
+                gi.DeepShooter(-1);
 
                 vTmpEnd = trace.endpos;
 
@@ -2556,6 +2615,24 @@ float BulletAttack(
                                 | (bScoped ? BG_CALIBRE_XRAY : 0) | (bScoped && !bKilledScoped ? BG_CALIBRE_LIVES : 0)
                                 | (bKilledScoped && G_HitReact_LastOfFight(ent) ? BG_CALIBRE_LAST : 0)
                             );
+                            gi.MSG_WriteByte(
+                                !BrutalGore_Maybe(owner, weap, ent, meansofdeath) ? 0
+                                : BG_HIT_MAYBE | (G_HitReact_WouldBeLast(ent) ? BG_HIT_MAYBELAST : 0)
+                            );
+                            {
+                                // (where on him, on which bone: he has moved on by the time the client has this)
+                                int   bone = -1;
+                                float at[3];
+                                if (!gi.DeepHit(ent->entnum, &bone, at)) {
+                                    bone = -1;
+                                }
+                                gi.MSG_WriteShort(bone);
+                                if (bone >= 0) {
+                                    gi.MSG_WriteFloat(at[0]);
+                                    gi.MSG_WriteFloat(at[1]);
+                                    gi.MSG_WriteFloat(at[2]);
+                                }
+                            }
                             gi.MSG_EndCGM();
                         }
                     }

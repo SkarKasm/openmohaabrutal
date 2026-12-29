@@ -364,6 +364,7 @@ void RadiusDamage
 	bool		hurtOwnerOnly = false
 	);
 
+void BrutalGore_ScriptHit(Entity *ent, Vector dir, float damage);
 const char* G_LocationNumToDispString(int iLocation);
 Entity* FindDefusableObject(const Vector& dir, Entity* owner, float maxdist);
 void DefuseObject(const Vector& dir, Entity* owner, float maxdist);

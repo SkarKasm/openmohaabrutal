@@ -2968,7 +2968,11 @@ void CL_Frame ( int msec ) {
 	SCR_UpdateScreen();
 
 	// update audio
-	S_Update();
+	{
+		const int from = Sys_Milliseconds();
+		S_Update();
+		time_slow[4] += Sys_Milliseconds() - from;
+	}
 
 	// advance local effects for next frame
 	SCR_RunCinematic();

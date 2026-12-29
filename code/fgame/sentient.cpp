@@ -1526,10 +1526,20 @@ void Sentient::ArmorDamage(Event *ev)
         G_DebugDamage(damage, this, attacker, inflictor);
     }
 
+    // Brutally MoHAA: shot by a script, with no shooter and from no place
+    if (g_gametype->integer == GT_SINGLE_PLAYER && IsSubclassOfActor() && (!attacker || (Entity *)attacker == world)
+        && (dflags & DAMAGE_BULLET)
+        // (global/bullethit.scr says 17 and means a bullet: 17 is MOD_IMPACT)
+        && (meansofdeath == MOD_BULLET || meansofdeath == MOD_FAST_BULLET || meansofdeath == MOD_IMPACT)
+        && position == vec_zero && damage > 0) {
+        BrutalGore_ScriptHit(this, direction, damage);
+    }
+
     if (!(flags & FL_GODMODE)
         && ((g_gametype->integer != GT_SINGLE_PLAYER) || !(attacker) || (attacker) == this
             || !(attacker->IsSubclassOfSentient()) || (attacker->m_Team != m_Team))) {
-        health -= damage;
+        // Brutally MoHAA: with g_organsOnly it is what a bullet went through that counts, not his health
+        health -= G_HitReact_ByOrgans(this, attacker, location, meansofdeath, damage);
     }
 
     // Set means of death

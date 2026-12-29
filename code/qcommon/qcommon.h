@@ -1085,6 +1085,8 @@ extern	int		protocol_version_full;
 
 // com_speeds times
 extern	int		time_game;
+extern	int		time_slow[5];			// Com_SlowTimes
+void	Com_SlowTimes( int ms[5] );
 extern	int		time_frontend;
 extern	int		time_backend;		// renderer backend time
 

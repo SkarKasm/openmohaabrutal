@@ -490,6 +490,7 @@ void R_AddBrushModelSurfaces ( trRefEntity_t *ent ) {
 	pModel = R_GetModelByHandle( ent->e.hModel );
 
 	bmodel = pModel->d.bmodel;
+	bmodel->shownFrame = tr.frameCount;
 
 	clip = R_CullLocalBox( bmodel->bounds );
 	if ( clip == CULL_OUT ) {

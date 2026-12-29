@@ -39,7 +39,7 @@ typedef struct {
 	float   restEntry[3], restExit[3], restDir[3];     // the same in the rest pose (Gore_RestToPose)
 } goreShot_t;
 
-#define GORE_DETAILS    3
+#define GORE_DETAILS    4
 
 // one blood: the flesh, the runs, the soaked cloth, what is in the air and what is on the ground
 #define GORE_BLOOD_R    0.19f
@@ -120,11 +120,22 @@ int         Gore_Shot( int body, const float *pose, const float point[3], const 
 int         Gore_ShotSmall( int body, const float *pose, const float point[3], const float dir[3],
 							float radius, float energy, goreShot_t *out );
 
+// The same round gone on out of that part of him (r: what Gore_Shot found) into the next on its way as he is
+// posed, no further than reach (units) from where it went in: through an arm into his chest. Cells taken.
+int         Gore_ShotOn( int body, const float *pose, const goreShot_t *r, const float dir[3], float reach,
+						 float radiusIn, float radiusOut, float energy, int small, goreShot_t *out );
+// how near its way passed to his backbone, hips to neck (units); names: 32 characters a bone
+float       Gore_FromSpine( int body, const float *pose, const float from[3], const float to[3], const char *names );
+// how near a round passed to the middle of his neck (1e9: above or below it)
+float       Gore_FromNeck( int body, const float *pose, const float from[3], const float to[3], const char *names );
+
 // A blast from origin (the pose's space): flesh torn off him round the one place it caught him, ragged,
 // up to depth (metres) deep, with a few splinters close by, and never the bones under it. Cells taken;
 // at: that place (the pose's space).
 int         Gore_Blast( int body, const float *pose, const float origin[3], float depth, unsigned seed );
 int         Gore_BlastAt( int body, const float *pose, const float origin[3], float depth, unsigned seed, float at[3] );
+// the same, but only his trunk where it is nearest origin, and no further round that than reach (metres)
+int         Gore_Open( int body, const float *pose, const float origin[3], float depth, float reach, unsigned seed );
 
 // a blast right at his chest breaks his ribs away where it caught him (at: Gore_BlastAt's, the pose's
 // space; radius in metres), never his backbone: how much bone went, 0 if there are no ribs there
@@ -171,6 +182,10 @@ int         Gore_Sever( int body, int *pieces, float centres[][3], int *bones, i
 // a limb cut clean through between two bones' joints (t: how far from the first), all of it
 // within radius of that line (units): a blast or a heavy round taking it off. Cells cut.
 int         Gore_Chop( int body, int from, int to, float t, float radius );
+// the same, half as thick as this on each side (metres), and with whole through all of that part of him,
+// whichever bone it is on: his waist
+int         Gore_Part( int body, int from, int to, float t, float half, float radius, int whole );
+int         Gore_BoneLost( int body, int bone );  // that bone went with a part shot (or cut) off this body
 
 // the bone a point of the pose is nearest (the one Gore_Shot / Gore_Slice would take it in through)
 int         Gore_NearBone( int body, const float *pose, const float point[3] );
@@ -244,6 +259,24 @@ const vrGoreDraw_t *Gore_Draw( int body, const float *pose, const float ambient[
 
 #ifdef __cplusplus
 }
+
+#include <functional>
+
+// Tearing a body open takes a frame's time and more: it can be done on a thread of its own. What run
+// does to the body it is given (Gore_Open, Gore_BlastAt, Gore_BreakRibs, Gore_Chop, Gore_WeakLimbs,
+// Gore_Sever and no others) is done to a copy, and what that lost is taken off the body in
+// Gore_CutDone: shots into it meanwhile are kept. One at a time for each body (0: it has one, or
+// there is no such body). Gore_CutDone: 0 there is none, -1 not yet, 1 done.
+struct goreCut_t {
+	int   cells = 0, ribs = 0, limbs = 0;       // (run's own to fill in)
+	float at[3] = { 0, 0, 0 };
+	int   numPieces = 0, pieces[4] = {}, bones[4] = {};
+	float centres[4][3] = {};
+	float ms = 0;                               // how long it took there
+};
+int         Gore_CutBegin( int body, const float *pose, const std::function<void( int body, const float *pose, goreCut_t &cut )> &run );
+int         Gore_CutDone( int body, goreCut_t *cut );
+int         Gore_HasWeakLimbs( int body );      // Gore_WeakLimbs would cut something
 #endif
 
 #endif

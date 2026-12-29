@@ -3600,6 +3600,10 @@ void Entity::Sound(
             aliaschannel = ret->channel;
             aliasvolume = G_Random() * ret->volumeMod + ret->volume;
             aliaspitch = G_Random() * ret->pitchMod + ret->pitch;
+            // Brutally MoHAA: a dog's voice was drawn from 0.8 to 1.2 of its speed, a big one's and a pup's by turns
+            if (!Q_stricmpn(sound_name.c_str(), "dog_", 4) && ret->pitchMod > 0.1f) {
+                aliaspitch = 0.9f + 0.1f * G_Random();
+            }
             aliasmin_dist = ret->dist;
             aliasmax_dist = ret->maxDist;
 

@@ -1253,6 +1253,7 @@ public:
     void         ExtractConstraints(mmove_t *mm);
     void         EventGiveWeaponInternal(Event *ev);
     void         EventGiveWeapon(Event *ev);
+    void         GiveWeaponAsHeIs(str weapName);
     void         EventGetWeapon(Event *ev);
     void         FireWeapon(Event *ev);
     bool         FriendlyInLineOfFire(Entity *other); // Added in 2.0

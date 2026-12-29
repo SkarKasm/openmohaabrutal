@@ -914,6 +914,7 @@ extern "C" {
 
     // cg_ads.cpp: aiming down the sights
     void  CG_Ads_Init(void);
+    void  CG_Ads_Dump_f(void);
     void  CG_Ads_Update(void);
     float CG_Ads_Fraction(void);
     float CG_Ads_Fov(float fov);
@@ -932,16 +933,20 @@ extern "C" {
 
     // cg_playerbody.cpp: the player's own body, seen when he looks down
     void CG_PlayerBody_Init(void);
+    void CG_PlayerBody_Watch(centity_t *cent, const refEntity_t *model);
+    int  CG_Ragdoll_BorrowFrom(dtiki_t *tiki, float *raw, int n, const refEntity_t *man);
     void CG_PlayerBody_Add(centity_t *cent, const refEntity_t *worldModel, qboolean armsShown);
     void CG_PlayerBody_AddVR(centity_t *cent, const refEntity_t *worldModel, const vec3_t wrist[2], const qboolean valid[2]);
 
     //
     // cg_brutalblood.cpp
     //
+    void CG_BrutalGore_Tracer(const vec3_t from, const vec3_t to);
     void CG_BB_Init(void);
     void CG_BB_Clear(void);
     void CG_BB_Frame(void);
     void CG_BB_Impact(const vec3_t point, const vec3_t dir, int entityNum, int damage);
+    qboolean CG_BB_IntoWater(const vec3_t p, float amount);
     void CG_BB_Spurt(const vec3_t origin, const vec3_t dir, float speed, int count, float spread);
     void CG_BB_Drip(const vec3_t pos, const vec3_t vel, int owner);
     // a wound that keeps bleeding (cg_brutalgore.cpp keeps one of these for each)
@@ -965,6 +970,9 @@ extern "C" {
     qboolean CG_BrutalGore_Sprays(void);
     void CG_BrutalGore_Player(centity_t *cent, refEntity_t *body, float *drawn, const float *whole, int numBones, qboolean hidden);
     void CG_BrutalGore_PhysicsTime(double ms); // (cg_goreSlowLog)
+    // cut through between two bones (t of the way from a to b): what is beyond b goes on as his ragdoll's
+    // segment seg has it (cg_ragdoll.cpp). qfalse: it can't be (no wounds, or his body isn't made yet)
+    qboolean CG_BrutalGore_Tear(int entityNum, const char *a, const char *b, float t, const vec3_t at, int seg);
     void CG_BrutalGore_FrameTime(int done);
     void CG_BrutalGore_Test_f(void);
     void CG_Ragdoll_StaggerTest_f(void);

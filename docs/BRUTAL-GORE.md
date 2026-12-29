@@ -110,10 +110,10 @@ The server and client messages changed: both sides must be this version.
   - one lung: fights on, coughing blood, his aim times `g_organLungAim` (0.5) and his pace times `g_organLungSpeed` (0.75), worse as he tires over `g_organLungTire` (60) seconds.
   A man down for good is counted dead by the game at once (`g_organKillDowned` 1; 0 leaves him alive till his wound kills him): the mission's scripts, kill count and death triggers go on as for any kill, while his body goes on bleeding, gasping and trying to rise till the wound's time is up. He sounds hurt, in the game's own German voices (`cg_organVoices` 1): drawn-out groans and now and then a frightened shout for the liver, short gasps for both lungs, a cry as the neck locks him up and then choked gasps, weaker and further apart, and a last dying sound at the end.
 - **Pistol or rifle round, kidneys, spleen, gut** (on the organ outcomes above; `g_organRifleBleed` 0.5, `g_organAdrenalineMin`/`Max` 3 and 8, `g_organKidneyTime` 45). A rifle or machine gun round counts as a rifle round, a pistol, SMG or shotgun pellet as a pistol round. The liver or spleen: a rifle round puts him down at once and he bleeds out in half the time; a pistol round lets him fight on 3 to 8 seconds before he goes down. A kidney: the shock buckles his legs; a rifle round puts him down for good, dead within 15 to 45 s; a pistol round knocks him down, then he fights on hurt, slower and worse, and lives. One lung from a rifle round tires him twice as fast. The gut doubles him over, then he fights on slower.
-- **Hands** (`g_handDisarm` 1, `g_surrender` 1, `cg_handMirror` 1, `cg_surrenderPose` 1). A round through one hand: he drops his weapon and fights on with his pistol (Walther P38, Beretta for the Italians, Colt for Americans); his right hand gone, the client draws his whole animation mirrored so the pistol's in his left. Both hands: he gives up. The game counts him dead at once (scripts, kill counts, death triggers) and a man just like him stands in his place, out of the fight (no AI, nobody's target), hands up in the game's one surrender animation (the scientist's, put onto the soldier's own skeleton). Killing him once the grace time (`cg_warCrimeGrace`) has passed since he gave up is a war crime.
+- **Hands** (`g_handDisarm` 1, `g_surrender` 1, `cg_handMirror` 1, `cg_surrenderPose` 1). A round through one hand: he drops his weapon and fights on with his pistol (Walther P38, Beretta for the Italians, Colt for Americans); his right hand gone, the client draws his whole animation mirrored so the pistol's in his left. Both hands: he gives up. The game counts him dead at once (scripts, kill counts, death triggers) and a man just like him stands in his place, out of the fight (no AI, nobody's target), hands up in the game's one surrender animation (the scientist's, put onto the soldier's own skeleton). Killing him once the grace time (`cg_warCrimeGrace`) has passed since he gave up is a war crime. A few seconds later he makes a run for it (`g_surrenderFlee` 1, `G_HitReact_Captive`), when the player isn't aiming at him or after six more: away from him, in the panic run the game has for grenades. Cornered or far off he puts his hands up again; out of sight for four seconds he's gone. Shooting him as he runs is no war crime.
 - **The neck makes no voice.** A man shot through the neck says nothing, no German pain or death line from the stock scripts (`G_HitReact_Mute`): only wet gurgles from his throat (`sound/brutalgore/neck_gurgle1-2.wav`, made from CC0 sounds, misc/brutalgore/sounds/SOURCES.txt), weaker and further apart as he bleeds out. The other wounds keep the game's own German voices.
 - **One cry at a time.** A man has one voice, and a new cry cuts off the last: a pain cry is let finish for 1.5 s whoever asks for another, our code or the stock pain script (`G_HitReact_CriesAlready`); a dying cry always comes through. His groans of an organ wound wait till the cry for the shot is over (`RD_FirstSound`).
-- **Prone** (`g_prone` 1, Z; `g_proneSpeed` 0.3). The prone key lays him on his belly and takes him back up; jump stands him up, crouch takes him to a crouch, and he gets up only where there's room. Lying down he's 20 units high with his eyes at 16, crawls at 0.3 of his pace and can't jump. The player models have no prone animations, so his body, first person and third, takes the soldiers' (rifle_prone_*), crawling the way he moves; models/brutalgore/prone_donor.tik names those stock animations so they're there on every map.
+- **Prone** (`g_prone` 1, Z; `g_proneSpeed` 0.3). The prone key lays him on his belly and takes him back up; jump stands him up, crouch takes him to a crouch, and he gets up only where there's room. Lying down he's 20 units high with his eyes at 16, crawls at 0.3 of his pace and can't jump. The scripts are told he is "crouching" (`getposition`): Omaha's guns hit whoever isn't. The player models have no prone animations, so his body, first person and third, takes the soldiers' (rifle_prone_*), crawling the way he moves; models/brutalgore/prone_donor.tik names those stock animations so they're there on every map.
 - **War crimes** (`cg_warCrimes` 1, 0 off): a round of the player's into an enemy who is dead, or down and dying, counts once for each body, and not before `cg_warCrimeGrace` seconds (2) since he went down, so the rest of the burst that dropped him isn't one. A red line comes up like a new objective with the mission's count, and the mission's end screen has a War Crimes row under the kills (`ui_WarCrimes`; the count starts again on a mission's first level).
 - **Blasts throw bodies less high** (`cg_ragdollBlastThrow` 0.4 of the old throw, 1 as before), and away along the ground more than up: a grenade at his feet no longer sends him straight up.
 - **What the dead drop is loose** (`cg_itemPhysics` 1, `cg_physitem.cpp`): weapons, items and helmets are rigid boxes in the ragdolls' physics, marked by the server with `EF_LOOSE_ITEM`. The client tells the server where they lie (`hritem`), so they are picked up there.
@@ -132,7 +132,7 @@ files opened, the time spent waiting for them and the slowest.
   the hole push out through it. Behind the ribs nothing comes out until ribs are gone. `cg_goreGuts 0` turns it off.
 - A blast that kills from close by breaks ribs away where it caught his chest, never the backbone: `cg_goreBlastRibs 0`
   turns that off. Other bones still hold against blasts.
-- It needs the organs (`cg_goreOrgans`), so there is none of it where they are off.
+- It needs the organs (`cg_goreOrgans`), so there is none of it where they are off (Quest).
 
 ## Aiming, leaning and keys (flat screen, single player)
 
@@ -163,7 +163,7 @@ lean, use and prone on our keys, and prone has a line of its own in the menu. A 
   shown in cuts (`cg_xray.cpp`): the player from in front of his rifle as it fires, the bullet from its side, from behind it, then
   from beside the man as it comes in. He is seen through, and it goes through his skeleton and organs, boring its hole (`Gore_XRay`),
   while the camera goes round from where it went in to where it came out. Then the wound is cut as any other and he falls in slow
-  motion. Fire, use or jump skips it. With no room in front of the rifle the first shot is left out.
+  motion. Use or jump skips it (not fire: he shoots on). With no room in front of the rifle the first shot is left out.
 - One bullet, several kills (up to `XR_MEN`, 4): a scoped round that kills goes on into whoever is behind (`bKilledScoped`, `BulletAttack`),
   and the kill cam follows it out of each into the next. All the hits of a shot come in one message, before its first frame (`XR_Another`).
 - Blasts (`cg_blastCam`: 1 drums and rockets, 2 grenades too, 0 none; `CG_XRay_Blast`, `XB_*`): the game goes on at 0.12-0.5 of its speed;
@@ -199,30 +199,94 @@ lean, use and prone on our keys, and prone has a line of its own in the menu. A 
 - **The organs lie inside the ribs.** They came from other models than the skeleton, and some stuck out between the ribs. As they are
   loaded they are drawn in to what the ribs leave free (`HoldInRibs`, cg_gore.cpp).
 
-## In a headset
+- **Eyes** (`FindEyes`, `AddEyes`): a head model's own two eyeballs (small mirrored pieces of its mesh) are found, and the skull is fitted
+  round them: its sockets go where the eyes are, its crown under the scalp, its jaw to the chin (`SkelHead`). They are organs (`eye_l`, `eye_r`).
+- **Sounds with the clock stopped**: what an animation does on its first frame (`first` in a .tik) was done in every frame of its first
+  hundredth of a second, so all through the kill cam: a dying man's cry was begun anew each time, at another pitch. Now once (cg_modelanim.c).
 
-- **The controls** follow Brutally RealRTCW VR (`VR_UpdateButtons` in `vr_openxr.c`). Weapon hand: trigger fires, grip and trigger is the
-  second fire, grip held 0.3 s opens the weapon wheel, A drops the magazine, stick up jumps, down crouches, pressed uses. Other hand: grip
-  on the gun steadies it, X drops the magazine too, Y shows the HUD and objectives, stick pressed goes prone. Grip and X: the item.
-  Grip and A held 0.8 s: HUD always on, or not. The body holsters are off (`vr_holsters` 1 brings them back).
-- **The weapon wheel**: point with the hand or the stick, let go to take it. The last page has the items, Quick Save and Quick Load.
-- **Reloading by hand** (`vr_manualReload` 1, saved; 0: the button reloads; `cg_vrreload.cpp`, single player, 12 guns in its table).
-  *Magazines*: A drops it, one round stays chambered; the free hand's grip at the chest takes a new one, hold it to the gun. Shot dry, the
-  bolt or slide is pulled back too (trigger at it, pull, let go). *Bolt rifles*: every shot wants the bolt. With both hands on the gun, a tap
-  of the weapon hand's grip frees that hand: trigger on the knob, back, forward; grip at the chest takes a clip. *The Garand*: throws its
-  clip out when empty and shuts itself on the new one. *The shotgun*: the hand on the pump works it, back and forward, after every shot;
-  shells go in one at a time, with either hand.
-- **While the weapon hand is off the gun** its butt stays at the shoulder and the other hand carries the barrel (`VR_UpdateGunHold`), so the
-  sights stay where they are. Bringing the hand back to the grip takes the gun again.
-- What a hand holds is fixed to that hand's bone, and what a hand works (pump, bolt, slide) is where the hand is. The rounds are the server's
-  (`vrmag out|clip|in N|chamber`; `g_vrManualReload` 1 or 2 stops the game reloading, and in 2 rechambering, by itself). Other guns and a
-  free hand that isn't tracked reload as before. `vr_traceReload` 1 logs it. The sounds are pieces cut from the player's own game files.
-- **The kill cams** play on the big screen in front of him (as cinematics do), not in his two eyes: their camera flies about on its own.
-- **Aiming down the sights** does nothing to the picture; the button still steadies the shot.
-- The Quest has the organs too now (`cg_goreOrgans` 1, with `z_vr_skeleton.pk3`). Nothing of this chapter has been tried in a headset yet.
+## Kill cams of the other guns (`CG_XRay_Kill`, `HR_KillCam`)
+
+- Every sixth or seventh man the player shoots with a gun with no scope (`g_killCam` 1, `g_killCamKills` 6: this many or one more) is seen
+  from close by as he falls, at a fifth of the speed. The game goes on: the player's aim stays where it was and he can shoot on.
+  No bullet is shown. The server counts and says so (`hrcam <entity> <scene>`).
+- Some men a mission has in a scene of their own always have it, with a caption (`g_sceneCam` 1; `hrScenes` in g_hitreact.cpp, by level and
+  name; and whoever a `cardgame`, `cabinet` or, in m4l2, `sit` entity targets). One scene no more than once in ten seconds.
+
+## Organs only (`g_organsOnly` 1)
+
+- A bullet doesn't take an enemy soldier's health any more: what it went through decides. The damage is held back (`G_HitReact_ByOrgans`) till the
+  client says what it carved (`hrorgan`, 0 for flesh alone, -1 for no body to carve); with no word in half a second it comes off his health.
+- Every wound costs blood: a rifle's 3, a pistol's 1.5, a pellet's 0.6, a heavy gun's 10. At `g_organBleedOut` (9) he is down for good. 0: never.
+- The spine in his back (`HR_ORG_BACK`) puts him down for good. Blasts, blows and falls still take health, more from one who has bled. Dogs, and
+  men a script gave 5 health or less (at a card table, asleep), are as before.
+- Through a scope the server can't know yet whether he dies: it says so (`BG_HIT_MAYBE`) and the client works it out (`CG_BrutalGore_XRayFatal`).
+- **Through an arm into the chest** (`Gore_ShotOn`): a round is carved into the part of him it met, as that lies in the rest pose, and so never got
+  from an arm to what is behind it. The next part on its way as he is posed is now carved too, and the organs of both count ("ARM + LUNG SHOT").
+  Through a hand or an arm into the throat counts as the neck (`Gore_FromNeck`, "HAND + THROAT SHOT"). And his hands wait for the client's word on
+  what else the round did (`wordAt`): a man shot dead or down for good through his hand doesn't surrender.
+- **A cry that never ended**: a man who gave up doesn't think, so the `setsay` of a cry of pain stayed at its first moment, and the client
+  played what an animation does first in every frame of its first hundredth of a second: the cry begun over and over, with another voice and
+  pitch each time. He cries out with a plain sound now, and the client does an animation's first commands once (`CG_ModelAnim`).
+
+## What is drawn is what is hit (`sv_meshHits` 1)
+
+The stock game tests a round against two balls for each of 19 parts, up to nine units across the radius: nearly a third of its hits, for shots aimed around a man's outline, touch nothing of him. In single player the player's own rounds are tested against the model's triangles instead (`SV_MeshTrace`, `qcommon/cm_trace_lbd.cpp`), 0.4 units of a round's thickness allowed.
+
+- Where he was seen: the client draws everybody between the last two server frames, so the server keeps the last four (`SV_DeepRemember`, after each `RunFrame`) and puts him back to the time of the player's last command (`SV_DeepShown`). A living ragdoll is hit in the ragdoll's pose.
+- The hit message carries the bone and the point on it (`gi.DeepHit`), and the client puts the wound there on him as he is by then.
+- Which part it was: the triangle's bone for a limb, `cm_bodypart.h` for the rest. The helmet and dogs' parts by the balls, as before.
+- Everybody else's rounds still go by the balls, so the enemies' aim is as it was. `gi.DeepShooter` says whose round it is, also after it has gone through someone.
+
+## Getting up (`cg_getUpAnim` 1)
+
+A man knocked down gets up with the game's own animations (`RD_GetUpAnimBegin`, `cgame/cg_ragdoll.cpp`) instead of HitReact's physics: on his back `<weapon>_pain_floortoknees` and `<weapon>_pain_kneestostand`, on his front `<weapon>_pronetocrouch`. They play where he lies, turned the way he lies, blended at the joints out of the ragdoll's pose and at the end into what the server has him doing. The client says how long it takes (`hrgetupyaw`), and the server holds him that long. Shot on the way up, the physics takes him over from the pose he's drawn in (`HR_BodyFromBones`). A model without these animations gets up as physics.
 
 ## Saves and changed level scripts
 
 A save keeps the place each level script had got to in its code. Loading one after a mod changed that script went on from
 somewhere in the middle of another, and crashed. A save now has a sum of each running script's text, and is refused, with a message,
 if one is different (`ScriptMaster::ArchiveScriptSums`). Older saves (version 80) still load, unchecked.
+
+
+## Many wounded in sight
+
+- A man's voxel body takes about a fifteenth of a second to make, on another thread. Nothing in a fight waits for it:
+  a shot at someone whose body isn't there yet waits in the queue (`BG_ShotLater`), and men of the same meshes and
+  skeleton share one (`bgModel_t.sameAs`).
+- Blasts, tearing open and severing are done on another thread too, to a copy of the body (`Gore_CutBegin`); what the
+  copy lost is taken off the body a frame or few later (`BG_CutsDone`), and the blood and the parts fly then. Shots
+  into him meanwhile are kept. One is begun in a frame. `cg_goreSlowLog` says how long each step took.
+- Four details (`GORE_DETAILS`, `BG_Detail`), by distance and by how many wounded are nearer. From the second on the
+  cut skin and the soaked cloth are coarser too (`SkinViews`, `SoakViews`), not only the walls and bones; the furthest
+  has no soak, no runs and no inside. A badly blasted man is about 80000, 35000, 16000 and 7000 triangles.
+- `MAX_BODIES` (48) wounded and pieces are kept. Out of room, the one longest unseen, then the furthest, loses his
+  wounds; the medic's patient goes last, and is opened again if he does.
+
+## Omaha, and other scenes the scripts play
+
+- **Men a script shoots.** `global/bullethit.scr` sends damage with no shooter and from no place, so the men on the
+  ramp fell over with nothing on them. `BrutalGore_ScriptHit` (fgame) now sends two rounds for each, three if it kills
+  him, and the client puts them in his chest or belly (`BG_ScriptShot`), with a tracer. Those wounds pump for 14
+  seconds and seep for 40, whether he is dead or not.
+- **Blood in water.** A drop that falls in water, or a wound under it, colours it: patches that spread, join and thin
+  out in `cg_bloodTime` (cg_brutalblood.cpp). The renderer says how high the water is drawn there, waves with it
+  (`R_WaterHeight`): the water brush is often higher than what is seen. A sheet that a script has hidden doesn't
+  count (Omaha has a calm sea and a rough one), and what reaches the bottom through the water is in the water.
+- **Our own men are wounded** like anyone, alive too. `g_allyWounds 0`: only once they are dead, as before. What kills
+  them has not changed: the organ and head rules are still for the enemy only.
+- **The medics' patient** (`*_patient` models) has his belly torn open and his guts out (`BG_Patient`). Only that: `Gore_Open`
+  cuts his trunk and nothing further round the place than it is told.
+- **Shot by the script** (`global/bullethit.scr`): the damage says 17, `MOD_IMPACT`, and means a bullet. The burst
+  that kills him (`BG_HIT_SCRIPTKILL`) tears his chest and his belly open.
+- **Riding with others** (cg_playerbody.cpp, `cg_playerRide 1`). In the landing craft and in Spearhead's C-47 the
+  player's body does as the man beside him does, in that man's animation as it plays, with a copy of what he holds (on the boat his own
+  Thompson, which the script only gives him as the ramp goes down). His view ducks with that man's.
+- **The player's rounds always count** (v0.41), and organs still decide what they do. A round that misses his drawn shape is still tested against the stock hit balls (`SV_TraceDeep`), so it no longer goes through him to the wall behind. The client carves every round the server says hit him: a little before where it met him, else into the nearest of him, so far off his organs count too. And the server waits up to 2.5 s (`HR_WORD_WAIT`) for the client's word of what it went through, as a man far off, or one of many new men, has his body made first: at half a second his round came off his health as plain damage instead.
+- **A neck round disables him the moment it lands** (v0.42), whatever the gun. The server's own hit test of the throat locks him up that frame (an artery: `G_HitReact_Think`, `neckDue`), and the client's word can still make it the spine. The client also finds the neck along the round's whole path (under the jaw, into the collar), and calls it the spine only near its middle (`BG_NECK_SPINE`): a round that clips the bone at the side is through his arteries. Through the spine or the brain he is dead there and then, no lock-up and no fight. Through an artery his rifle goes, his left hand goes up for his throat for under 0.4 s and gets nowhere (`cg_ragdollNeckReach`, ms, 0 none), he stays locked on his feet about a second, then folds and bleeds out.
+- **The dying fight on** (v0.42). Counted dead at once (`g_organKillDowned`), a man down for good of a wound kept no fight: his body went limp the moment the game called him dead. Now he writhes and tries to rise till his wound kills him (`cg_ragdollDyingFight`, 0: the old way).
+- **Every run leaves its game log** (v0.42): `logfile 2` by default, written as it goes so a crash keeps it (qconsole.log in the home folder's main).
+- **Lee-Enfield sights** (v0.42): its rear aperture sat a little low.
+- **Sights on the hole, not the ring** (v0.43). The aperture sights were lined up on the top of their rear ring, so the hole sat below the middle of the screen. Measured on each gun's own model as the game holds it (`adsdump`: every point of the guns he carries, in the gun's own space; `cg_adsNudge "y z [rear z] [distance]"` tries a gun's sights elsewhere): the Sten's rear is its hole's middle and its front the post's top, not the guards beside it; the Lee-Enfield the same; the DeLisle's post now stands in its notch.
+- **Where he was shot no longer blocks** (v0.44). A downed man was made passable on the server without being linked again, so the client's own prediction still met his box there. The game now also follows a body that lies dead or dying, a man getting up goes from where he lies, and his ragdoll isn't given up while he is out of sight (`RD_DOWN_LOST_MS`) or when his model changes.
+- **Shot arms** (v0.44). Any round through an arm takes it: it hangs limp, and he can't use a two-handed gun any more. Right arm: his pistol goes to his left hand (the pistol animations, mirrored, `hrpose`). Left arm: the usual right-handed pistol stance. The pistol is given without changing his model (`GiveWeaponAsHeIs`), and human_pistol.tik is added to soldiers on maps that leave it out (`TIKI_WantsPistol`).
+- **Taken in two by a lift** (v0.44). A body lying across the edge of a lift going down is cut where the lintel meets him: at the waist across his hips, else the leg (`CG_Physics_LiftShears`, `RD_LiftOn`). Each half keeps its own part of the ragdoll. A living downed man dies of it (`hrcrush`).
