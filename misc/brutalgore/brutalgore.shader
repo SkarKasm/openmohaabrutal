@@ -207,3 +207,18 @@ brutalgore/bulletglow
 		rgbGen exactVertex
 	}
 }
+
+// the VR weapon wheel's silhouettes (cg_drawtools.cpp CG_VRWheel_AddModels): each gun drawn flat in
+// the entity's colour, over the world
+brutalgore/silhouette
+{
+	nopicmip
+	cull none
+	sort nearest
+	{
+		map $whiteimage
+		blendFunc GL_SRC_ALPHA GL_ONE_MINUS_SRC_ALPHA
+		rgbGen entity
+		alphaGen entity
+	}
+}

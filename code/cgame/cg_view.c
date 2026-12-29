@@ -1107,6 +1107,7 @@ void CG_DrawActiveFrame(int serverTime, int frameTime, stereoFrame_t stereoView,
         CG_AddPacketEntities(); // after calcViewValues, so predicted player state is correct
         CG_BrutalGore_AddFrame();
         CG_AddMarks();
+        CG_VRWheel_AddModels(); // Brutally MoHAA: the VR weapon wheel's silhouettes
     }
 
     if (stereoView != STEREO_RIGHT) {

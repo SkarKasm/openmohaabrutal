@@ -128,7 +128,43 @@ void     VR_SetClimbing(qboolean c) {}
 void     VR_SetArmed(qboolean a) {}
 qboolean VR_GetThrow(vec3_t v, float *b) { return qfalse; }
 qboolean VR_GetClimbPull(vec3_t out) { return qfalse; }
-qboolean VR_GetWheel(int *sel, const char **names, int maxNames, int *count, int *page, int *pages) { return qfalse; }
+// vr_stubWheel N: the wheel held open on the first page of guns, the Nth lit (cloud tests)
+qboolean VR_GetWheel(int *sel, const char **names, int maxNames, int *count, int *page, int *pages)
+{
+	static char  buf[8][64];
+	const char  *p = Cvar_VariableString("g_vrCarried");
+	int          n = 0, want = Cvar_VariableIntegerValue("vr_stubWheel");
+
+	if (!want) {
+		return qfalse;
+	}
+	while (*p && n < 8 && n < maxNames) {
+		int k = 0;
+		const qboolean gun = *p == 'g';
+		for (p++; *p && *p != '|'; p++) {
+			if (k < 63) {
+				buf[n][k++] = *p;
+			}
+		}
+		buf[n][k] = 0;
+		if (*p) {
+			p++;
+		}
+		if (gun && k) {
+			names[n] = buf[n];
+			n++;
+		}
+	}
+	*sel   = want - 1 < n ? want - 1 : -1;
+	*count = n;
+	if (page) {
+		*page = 0;
+	}
+	if (pages) {
+		*pages = 2;
+	}
+	return n > 0;
+}
 void VR_Haptic(int hand, float amplitude, int ms) {}
 qboolean VR_ReloadHands(int mode, vrHands_t *hands) { return qfalse; }
 static qboolean VRS_Hand(int hand, vec3_t off, vec3_t ang, float *baseYaw)

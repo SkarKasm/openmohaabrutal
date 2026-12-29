@@ -1591,6 +1591,164 @@ void CG_DrawVote()
 CG_Draw2D
 ==============
 */
+
+/*
+================
+VR wheel silhouettes (vr_wheelSilhouettes)
+
+Each gun on the wheel is its own model drawn flat, as a silhouette in the ring where its name was,
+the one he points at lit; its name shows in the middle of the ring while he points at it. Things
+with no model (Quick Save, Quick Load) keep their names. The models come from the game in the
+order of the names (g_vrCarried, g_vrCarriedModels: fgame player.cpp).
+================
+*/
+static cvar_t *vr_wheelSilhouettes;
+
+static const char *CG_VRWheel_Model(const char *name)
+{
+    static char models[64][MAX_QPATH], names[64][64];
+    static char lastCarried[1024], lastModels[1024];
+    static int  num;
+    const char *c, *m;
+    int         i;
+
+    c = cgi.Cvar_Get("g_vrCarried", "", 0)->string;
+    m = cgi.Cvar_Get("g_vrCarriedModels", "", 0)->string;
+    if (strcmp(c, lastCarried) || strcmp(m, lastModels)) {
+        Q_strncpyz(lastCarried, c, sizeof(lastCarried));
+        Q_strncpyz(lastModels, m, sizeof(lastModels));
+        for (num = 0; *c && *m && num < 64; num++) {
+            int n = 0;
+            for (c++; *c && *c != '|'; c++) {
+                if (n < 63) {
+                    names[num][n++] = *c;
+                }
+            }
+            names[num][n] = 0;
+            if (*c) {
+                c++;
+            }
+            for (n = 0; *m && *m != '|'; m++) {
+                if (n < MAX_QPATH - 1) {
+                    models[num][n++] = *m;
+                }
+            }
+            models[num][n] = 0;
+            if (*m) {
+                m++;
+            }
+        }
+    }
+    for (i = 0; i < num; i++) {
+        if (!Q_stricmp(names[i], name) && models[i][0]) {
+            return models[i];
+        }
+    }
+    return NULL;
+}
+
+static qboolean CG_VRWheel_On(void)
+{
+    if (!vr_wheelSilhouettes) {
+        vr_wheelSilhouettes = cgi.Cvar_Get("vr_wheelSilhouettes", "1", CVAR_ARCHIVE);
+    }
+    return vr_wheelSilhouettes->integer ? qtrue : qfalse;
+}
+
+void CG_VRWheel_AddModels(void)
+{
+    static qhandle_t silhouette;
+    const char      *names[8];
+    int              selection = -1, count = 0, page = 0, pages = 1, i, k;
+    vec3_t           head, headOff, axis[3], ang;
+    float            baseYaw = 0;
+
+    if (!CG_VRWheel_On() || !cgi.VR_GetWheel || !cgi.VR_GetWheel(&selection, names, (int)ARRAY_LEN(names), &count, &page, &pages)) {
+        return;
+    }
+    if (!silhouette) {
+        silhouette = cgi.R_RegisterShader("brutalgore/silhouette");
+    }
+    // the head and the way it looks, where the ring hangs before the eyes
+    VectorCopy(cg.refdef.vieworg, head);
+    if (cgi.VR_GetHeadOffset && cgi.VR_GetHeadOffset(headOff, &baseYaw)) {
+        vec3_t yawAxis[3];
+        VectorSet(ang, 0, cg.refdefViewAngles[YAW] - baseYaw, 0);
+        AnglesToAxis(ang, yawAxis);
+        for (k = 0; k < 3; k++) {
+            VectorMA(head, headOff[k], yawAxis[k], head);
+        }
+    }
+    AnglesToAxis(cg.refdefViewAngles, axis);
+
+    for (i = 0; i < count; i++) {
+        const float  angle = (float)i * (2.0f * M_PI / (float)count);
+        const char  *path  = CG_VRWheel_Model(names[i]);
+        refEntity_t  e;
+        qhandle_t    h;
+        vec3_t       mins, maxs, centre, at;
+        float        size, s;
+
+        if (!path || !(h = cgi.R_RegisterModel(path))) {
+            continue;
+        }
+        memset(&e, 0, sizeof(e));
+        e.hModel = h;
+        e.tiki   = cgi.R_Model_GetHandle(h);
+        if (!e.tiki) {
+            continue;
+        }
+        cgi.R_ModelBounds(h, mins, maxs);
+        size = 0;
+        for (k = 0; k < 3; k++) {
+            centre[k] = (mins[k] + maxs[k]) * 0.5f;
+            size      = maxs[k] - mins[k] > size ? maxs[k] - mins[k] : size;
+        }
+        if (size < 1) {
+            continue;
+        }
+        if (cgi.Cvar_Get("vr_wheelDebug", "0", 0)->integer) {
+            cgi.Printf("wheel %d %s: %s bounds %.1f %.1f %.1f .. %.1f %.1f %.1f radius %.1f\n", i, names[i], path, mins[0], mins[1], mins[2],
+                       maxs[0], maxs[1], maxs[2], cgi.R_ModelRadius(h));
+        }
+        // each one the same width, side on, its muzzle to his right
+        // long guns all the same length; a pistol or a grenade smaller, as they are
+        s = 11.0f / size;
+        s = s > 0.42f ? 0.42f : s;
+        if (i == selection) {
+            s *= 1.15f;
+        }
+        VectorMA(head, 34.0f, axis[0], at);
+        VectorMA(at, -sinf(angle) * 15.0f, axis[1], at);
+        VectorMA(at, cosf(angle) * 10.5f, axis[2], at);
+        VectorScale(axis[1], -1, e.axis[0]);
+        VectorCopy(axis[0], e.axis[1]);
+        VectorCopy(axis[2], e.axis[2]);
+        VectorCopy(at, e.origin);
+        for (k = 0; k < 3; k++) {
+            VectorMA(e.origin, -centre[k] * s, e.axis[k], e.origin);
+        }
+        VectorCopy(e.origin, e.oldorigin);
+        e.scale                = s;
+        e.actionWeight         = 1;
+        e.frameInfo[0].index   = 0;
+        e.frameInfo[0].weight  = 1;
+        e.entityNumber         = ENTITYNUM_NONE;
+        e.customShader         = silhouette;
+        e.renderfx             = RF_DEPTHHACK | RF_FULLBRIGHT;
+        if (i == selection) {
+            e.shaderRGBA[0] = 255;
+            e.shaderRGBA[1] = 220;
+            e.shaderRGBA[2] = 120;
+            e.shaderRGBA[3] = 255;
+        } else {
+            e.shaderRGBA[0] = e.shaderRGBA[1] = e.shaderRGBA[2] = 18;
+            e.shaderRGBA[3] = 230;
+        }
+        cgi.R_AddRefEntityToScene(&e, ENTITYNUM_NONE);
+    }
+}
+
 /*
 =================
 CG_DrawVRWheel
@@ -1636,13 +1794,18 @@ static void CG_DrawVRWheel(void)
         //  the wrong word. (-1: the page, in the middle)
         const float    angle = (float)i * (2.0f * M_PI / (float)(count > 0 ? count : 1));
         const qboolean lit   = i >= 0 && i == selection ? qtrue : qfalse;
-        const char    *text  = i < 0 ? va("%d / %d", page + 1, pages) : names[i];
-        const float    scale = unit * (lit ? 1.3f : i < 0 ? 0.8f : 1.0f);
+        const qboolean sil   = i >= 0 && CG_VRWheel_On() && CG_VRWheel_Model(names[i]) ? qtrue : qfalse;
+        const char    *text  = i < 0 ? (selection >= 0 && selection < count && CG_VRWheel_On() ? names[selection] : va("%d / %d", page + 1, pages)) : names[i];
+        const float    scale = unit * (lit ? 1.3f : i < 0 ? (CG_VRWheel_On() && selection >= 0 ? 1.7f : 0.8f) : 1.0f);
         const float    width = cgi.UI_FontStringWidth(cgs.media.objectiveFont, text, -1) * scale;
         const float    x     = cx + (i < 0 ? 0 : sinf(angle) * 190.0f * unit) - width * 0.5f;
         const float    y     = cy - (i < 0 ? 0 : cosf(angle) * 130.0f * unit) - height * scale * 0.5f;
 
-        if (i < 0 && pages < 2) {
+        if (i < 0 && pages < 2 && !(CG_VRWheel_On() && selection >= 0 && selection < count)) {
+            continue;
+        }
+        if (sil) {
+            // its silhouette is in the ring (CG_VRWheel_AddModels); its name, when lit, in the middle
             continue;
         }
         VectorSet(colour, 0, 0, 0);

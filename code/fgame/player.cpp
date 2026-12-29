@@ -7681,13 +7681,14 @@ void Player::UpdateStats(void)
         // ("g" a gun, "i" an item), and whether the gun in his hand has a round in the chamber
         static const int order[] = {WEAPON_CLASS_PISTOL, WEAPON_CLASS_RIFLE, WEAPON_CLASS_SMG, WEAPON_CLASS_MG,
                                     WEAPON_CLASS_GRENADE, WEAPON_CLASS_HEAVY};
-        static cvar_t   *carried, *chambered;
-        str              list;
+        static cvar_t   *carried, *chambered, *carriedModels;
+        str              list, models;
         int              k;
 
         if (!carried) {
-            carried   = gi.Cvar_Get("g_vrCarried", "", 0);
-            chambered = gi.Cvar_Get("g_vrChambered", "1", 0);
+            carried       = gi.Cvar_Get("g_vrCarried", "", 0);
+            chambered     = gi.Cvar_Get("g_vrChambered", "1", 0);
+            carriedModels = gi.Cvar_Get("g_vrCarriedModels", "", 0); // each one's model, in the same order (the wheel's silhouettes)
         }
         for (k = 0; k <= (int)ARRAY_LEN(order); k++) {
             for (i = 1; i <= count; i++) {
@@ -7699,12 +7700,17 @@ void Player::UpdateStats(void)
                 if (w->IsSubclassOfInventoryItem()) {
                     if (k == (int)ARRAY_LEN(order)) {
                         list += str("i") + w->item_name + "|";
+                        models += w->model + "|";
                     }
                 } else if (k < (int)ARRAY_LEN(order) && (w->GetWeaponClass() & order[k])
                            && (order[k] != WEAPON_CLASS_GRENADE || w->HasAmmo(FIRE_PRIMARY))) {
                     list += str("g") + w->item_name + "|";
+                    models += w->model + "|";
                 }
             }
+        }
+        if (strcmp(models.c_str(), carriedModels->string)) {
+            gi.cvar_set("g_vrCarriedModels", models.c_str());
         }
         if (strcmp(list.c_str(), carried->string)) {
             gi.cvar_set("g_vrCarried", list.c_str());
