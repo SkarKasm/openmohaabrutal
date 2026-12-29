@@ -155,6 +155,36 @@ char *TIKI_CopyString(const char *s)
 
 /*
 ===============
+TIKI_WantsPistol
+
+Single player: a soldier (he can fight with some weapon) without a pistol's animations
+===============
+*/
+static bool TIKI_WantsPistol(const dloaddef_t *ld)
+{
+    cvar_t *gametype = Cvar_Get("g_gametype", "0", 0);
+    bool    fights   = false;
+
+    if (gametype->integer != 0 || Q_stricmpn(ld->path, "models/human/", 13)) {
+        return false;
+    }
+    for (int i = 0; i < ld->numanims; i++) {
+        const char *alias = ld->loadanims[i] ? ld->loadanims[i]->alias : NULL;
+        if (!alias) {
+            continue;
+        }
+        if (!Q_stricmp(alias, "pistol_aim")) {
+            return false;
+        }
+        if (!Q_stricmpn(alias, "rifle_", 6) || !Q_stricmpn(alias, "mp40_", 5) || !Q_stricmpn(alias, "mp44_", 5)) {
+            fights = true;
+        }
+    }
+    return fights && ld->numanims + 400 < MAX_TIKI_LOAD_ANIMS;
+}
+
+/*
+===============
 TIKI_LoadTikiAnim
 ===============
 */
@@ -232,6 +262,19 @@ dtikianim_t *TIKI_LoadTikiAnim(const char *path)
                 while (loaddef.tikiFile.TokenAvailable(false)) {
                     loaddef.tikiFile.GetToken(false);
                 }
+            }
+        }
+
+        // a soldier whose map gives his kind no pistol animations: he may have to draw one (shot in the
+        // arm: fgame g_hitreact.cpp HR_Hands), and stood there with none to play
+        if (!loaddef.bInIncludesSection && TIKI_WantsPistol(&loaddef)
+            && loaddef.tikiFile.IncludeFile("models/human/animation/human_pistol.tik")) {
+            while (loaddef.tikiFile.TokenAvailable(true)) {
+                token = loaddef.tikiFile.GetToken(true);
+                if (Q_stricmp(token, "animations")) {
+                    break;
+                }
+                TIKI_ParseAnimations(&loaddef);
             }
         }
 

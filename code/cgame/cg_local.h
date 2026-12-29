@@ -938,6 +938,9 @@ extern "C" {
     qboolean CG_BrutalGore_Sprays(void);
     void CG_BrutalGore_Player(centity_t *cent, refEntity_t *body, float *drawn, const float *whole, int numBones, qboolean hidden);
     void CG_BrutalGore_PhysicsTime(double ms); // (cg_goreSlowLog)
+    // cut through between two bones (t of the way from a to b): what is beyond b goes on as his ragdoll's
+    // segment seg has it (cg_ragdoll.cpp). qfalse: it can't be (no wounds, or his body isn't made yet)
+    qboolean CG_BrutalGore_Tear(int entityNum, const char *a, const char *b, float t, const vec3_t at, int seg);
     void CG_BrutalGore_FrameTime(int done);
     void CG_BrutalGore_Test_f(void);
     void CG_Ragdoll_StaggerTest_f(void);

@@ -708,6 +708,16 @@ bool G_HitReact_JustMaimed(Entity *ent)
 }
 
 // a hand shot through, or by a rifle's round the arm (sentient.cpp, a hit he lives through): dealt with in G_HitReact_Think
+// a round of the player's through his arm, whatever fired it: that arm is no use to him any more
+static bool HR_ArmLost(Sentient *self, Entity *attacker)
+{
+    if (!g_limbShots || !g_limbShots->integer || !self->IsSubclassOfActor() || !attacker || !attacker->IsSubclassOfPlayer()) {
+        return G_HitReact_JustMaimed(self);
+    }
+    return !((Actor *)self)->m_bIsAnimal && !self->GetTurret() && !self->GetVehicle()
+        && ((Actor *)self)->CurrentThink() != THINK_MACHINEGUNNER;
+}
+
 void G_HitReact_Hand(Sentient *self, Entity *attacker, int location, int mod)
 {
     hrState_t *s;
@@ -716,7 +726,7 @@ void G_HitReact_Hand(Sentient *self, Entity *attacker, int location, int mod)
     if (self->entnum >= 0 && self->entnum < MAX_GENTITIES) {
         hrShots[self->entnum].loc     = location;
         hrShots[self->entnum].locTime = HR_Now();
-        if (!bit && G_HitReact_JustMaimed(self)) {
+        if (!bit && HR_ArmLost(self, attacker)) {
             bit = HR_LimbBit(location) & 3;
         }
     }
@@ -1039,14 +1049,18 @@ static void HR_Hands(Actor *self, hrState_t *s)
         HR_Surrender(self, s);
         return;
     }
-    HR_DropWeapon(self);
     {
-        Event *ev = new Event(EV_Actor_SetWeapon);
-        ev->AddString(HR_Pistol(self));
-        self->ProcessEvent(ev);
+        // (nothing that takes two hands; a pistol he has already he keeps. His model stays the one he
+        // has: see GiveWeaponAsHeIs)
+        Weapon *w = self->GetActiveWeapon(WEAPON_MAIN);
+        if (!w || !(w->GetWeaponClass() & WEAPON_CLASS_PISTOL)) {
+            HR_DropWeapon(self);
+            self->GiveWeaponAsHeIs(HR_Pistol(self));
+        }
     }
     s->lefty = (s->hands & 1) ? 1 : 0;
-    gi.SendServerCommand(0, "hrpose %d %d", self->entnum, s->lefty);
+    // (1: mirrored, his right arm hanging. 3: as he is, his left arm hanging)
+    gi.SendServerCommand(0, "hrpose %d %d", self->entnum, s->lefty ? 1 : 3);
     HR_Debug(self, s->lefty ? "his right hand shot: pistol in his left" : "his left hand shot: pistol in his right");
 }
 
@@ -1540,6 +1554,7 @@ void G_HitReact_Think(Actor *self)
         // off, or an actor we leave alone (pain off, scripted, animal...): never held
         if (s->passable && self->getContents() == CONTENTS_WEAPONCLIP) {
             self->setContentsSolid();
+            self->link();
         }
         memset(s, 0, sizeof(*s));
         s->spawnId = HR_SpawnId(self);
@@ -1594,6 +1609,7 @@ void G_HitReact_Think(Actor *self)
     if (s->downedAt && !s->upAt) {
         if (!s->passable && self->getContents() == CONTENTS_NOBOTCLIP) {
             self->setContents(CONTENTS_WEAPONCLIP);
+            self->link(); // (the client only hears of it so: till he next moved, it still had the player walk into him)
             s->passable = 1;
             HR_Debug(self, "walk-through while down");
         }
@@ -1602,6 +1618,7 @@ void G_HitReact_Think(Actor *self)
         if (!tr.startsolid && !tr.allsolid) {
             if (self->getContents() == CONTENTS_WEAPONCLIP) {
                 self->setContentsSolid();
+                self->link();
             }
             s->passable = 0;
             HR_Debug(self, "solid again");
@@ -1725,6 +1742,9 @@ static void HR_PlaceBody(Actor *a, const Vector& at)
     const int mask   = CONTENTS_SOLID | CONTENTS_FENCE | CONTENTS_PLAYERCLIP | CONTENTS_MONSTERCLIP;
     Entity   *player = G_GetEntity(0);
 
+    if (a->getContents() != CONTENTS_NOBOTCLIP) {
+        player = NULL; // (down or dead, the player walks through him: he needn't keep clear)
+    }
     for (int i = 0; i < 17; i++) {
         Vector  from(at[0] + round[i][0], at[1] + round[i][1], at[2] + HR_STEP), to = from;
         Vector  old = a->origin;
@@ -1744,13 +1764,48 @@ static void HR_PlaceBody(Actor *a, const Vector& at)
             && tr.endpos[2] <= player->absmax[2]) {
             continue; // (the player would be stuck in him)
         }
-        a->SafeSetOrigin(tr.endpos);
+        if (player) {
+            a->SafeSetOrigin(tr.endpos);
+        } else {
+            a->setOrigin(Vector(tr.endpos));
+        }
         if (g_hitreact_debug && g_hitreact_debug->integer) {
             gi.Printf("hitreact: %d carried %.0f units to %.0f %.0f %.0f\n", a->entnum, (a->origin - old).length(),
                       a->origin[0], a->origin[1], a->origin[2]);
         }
         return;
     }
+}
+
+// there on foot; or, if the player, a ledge or a step was in the way, put there all the same (left
+// behind, he was dragged back to where he'd been shot, and stood there unseen)
+static void HR_GoTo(Actor *a, float x, float y, float maxDist)
+{
+    Vector to(x, y, 0);
+
+    HR_MoveTo(a, x, y, maxDist);
+    to[2] = a->origin[2];
+    if ((to - a->origin).length() > 24) {
+        HR_PlaceBody(a, to);
+    }
+}
+
+// a dead man of the client's: his ragdoll lies somewhere else than where he was shot
+static Actor *HR_DeadTarget(gentity_t *ent, int argc)
+{
+    Entity *e;
+    int     n;
+
+    if (!g_hitreact || g_hitreact->integer <= 0 || g_gametype->integer != GT_SINGLE_PLAYER || !ent || !ent->entity
+        || gi.Argc() < argc || (n = atoi(gi.Argv(1))) <= 0 || n >= globals.num_entities) {
+        return NULL;
+    }
+    e = G_GetEntity(n);
+    if (!e || !e->IsSubclassOfActor() || !(e->edict->s.eFlags & EF_DEAD) || e->bindmaster
+        || e->edict->s.parent != ENTITYNUM_NONE) {
+        return NULL;
+    }
+    return static_cast<Actor *>(e);
 }
 
 qboolean G_HitReact_ClientCommand(gentity_t *ent, const char *cmd)
@@ -1879,7 +1934,19 @@ qboolean G_HitReact_ClientCommand(gentity_t *ent, const char *cmd)
         } else if ((a = HR_CommandTarget(ent, 4, &s)) != NULL
             && ((s->downedAt && !s->upAt) || (s->stunUntil && now < s->stunUntil + 1500)
                 || (s->staggerUntil && now < s->staggerUntil + 1500))) {
-            HR_MoveTo(a, atof(gi.Argv(2)), atof(gi.Argv(3)), 128);
+            HR_GoTo(a, atof(gi.Argv(2)), atof(gi.Argv(3)), 128);
+        } else if ((a = HR_DeadTarget(ent, 5)) != NULL) {
+            // (dead, or dying: his body where his ragdoll is. Left where he was shot, the ragdoll made
+            // anew when he came back into sight lay there again)
+            HR_PlaceBody(a, Vector(atof(gi.Argv(2)), atof(gi.Argv(3)), atof(gi.Argv(4))));
+        }
+        return qtrue;
+    }
+    if (!Q_stricmp(cmd, "hrcrush")) {
+        // down across the edge of a lift as it comes down on him
+        if ((a = HR_CommandTarget(ent, 2, &s)) != NULL && s->downedAt) {
+            HR_Debug(a, "caught in a lift");
+            a->Damage(world, world, a->health + 1000, a->origin, vec_zero, vec_zero, 0, DAMAGE_NO_ARMOR, MOD_CRUSH);
         }
         return qtrue;
     }
@@ -1911,7 +1978,7 @@ qboolean G_HitReact_ClientCommand(gentity_t *ent, const char *cmd)
             s->getUpHold = now + HR_GetUpMs(s) - (s->getUpLen ? 0 : 400);
             a->setAngles(Vector(0, s->getUpYaw, 0));
             if (gi.Argc() >= 5) {
-                HR_MoveTo(a, atof(gi.Argv(3)), atof(gi.Argv(4)), 96);
+                HR_GoTo(a, atof(gi.Argv(3)), atof(gi.Argv(4)), 96);
             }
         }
         return qtrue;

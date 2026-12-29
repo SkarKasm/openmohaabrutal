@@ -5438,10 +5438,33 @@ int Gore_Sever( int body, int *pieces, float centres[][3], int *bones, int max )
 			}
 		}
 	}
+	// (what never touched him, a scrap in a sleeve, goes with the part it was in)
+	for ( size_t i = 0; i < pcs.size(); i++ ) {
+		if ( pcs[i].isMain || own[i] || pcs[i].mainBone < 0 || pcs[i].mainBone >= m->numBones || !b->lost[pcs[i].mainBone] ) {
+			continue;
+		}
+		for ( size_t c = 0; c < labels.size(); c++ ) {
+			if ( labels[c] == (int)i ) {
+				b->vb.state[c] = gore::CARVED;
+				b->dirty = true;
+			}
+		}
+	}
 	return n;
 }
 
+int Gore_BoneLost( int body, int bone ) {
+	Body *b = GetBody( body );
+	return b && bone >= 0 && bone < (int)b->lost.size() && b->lost[bone];
+}
+
 int Gore_Chop( int body, int from, int to, float t, float radius ) {
+	return Gore_Part( body, from, to, t, 0, radius, 0 );
+}
+
+static int PartOf( const Model *m, int bone );
+
+int Gore_Part( int body, int from, int to, float t, float half, float radius, int whole ) {
 	Body *b = GetBody( body );
 	Model *m = b ? GetModel( b->model ) : nullptr;
 	int cells = 0;
@@ -5462,12 +5485,15 @@ int Gore_Chop( int body, int from, int to, float t, float radius ) {
 			}
 		}
 	}
-	float r = radius * METRES, half = vb.cell * 1.5f;
+	float r = radius * METRES;
+	const int part0 = PartOf( m, from );
+	half = std::max( half, vb.cell * 1.5f );
 	for ( int z = 0; z < vb.nz; z++ ) {
 		for ( int y = 0; y < vb.ny; y++ ) {
 			for ( int x = 0; x < vb.nx; x++ ) {
 				int i = vb.id( x, y, z );
-				if ( !vb.filled( i ) || vb.boneOf[i] >= m->numBones || !limb[vb.boneOf[i]] ) {
+				if ( !vb.filled( i ) || vb.boneOf[i] >= m->numBones
+					 || !( whole ? PartOf( m, vb.boneOf[i] ) == part0 : limb[vb.boneOf[i]] ) ) {
 					continue;
 				}
 				V3 d = vb.centre( x, y, z ) - at;
@@ -5479,6 +5505,10 @@ int Gore_Chop( int body, int from, int to, float t, float radius ) {
 				cells++;
 			}
 		}
+	}
+	if ( whole ) {
+		b->dirty = true;
+		return cells;       // (his arms go with the upper half, wherever they hang)
 	}
 	// the limb beyond the cut is often pressed against the body (an arm at the side, a thigh
 	// under a coat): part it from whatever it touches that isn't the limb, so it comes away

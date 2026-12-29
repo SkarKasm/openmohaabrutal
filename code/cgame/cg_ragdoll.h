@@ -47,6 +47,10 @@ extern "C" {
     qboolean CG_Physics_Ready(void);     // the world is built and Jolt is running
     float    CG_Physics_UnitsPerInch(void);
     qboolean CG_Physics_OnMover(const vec3_t point); // on or by a truck or a lift on the move
+    qboolean CG_Physics_LiftNear(const vec3_t point, float reach); // a lift (big enough to stand in) going down, this near
+    // a lift going down, with one of these two points in it, the other not, and something of it just
+    // over the line between them: which (entity number, 0 none), and where that line crosses its side
+    int      CG_Physics_LiftShears(const vec3_t a, const vec3_t b, vec3_t at);
 
     //
     // cg_ragdoll.cpp
@@ -74,6 +78,10 @@ extern "C" {
     int  CG_Ragdoll_DownedSince(int entityNum);
     void CG_Ragdoll_OrganDown(int entityNum, int kinds, float secs); // "hrdown"
     void CG_Ragdoll_SetPose(int entityNum, int pose);
+    // taken in two by a lift: his own model is now the half with this segment in it (-1: as it was)...
+    void CG_Ragdoll_TornMain(int entityNum, int seg);
+    // ...and the half with this one, for a piece of its own: his bones round at (world), unscaled, columns
+    qboolean CG_Ragdoll_TornPose(int entityNum, int seg, float scale, float *pose, int maxBones, vec3_t at);
     int  CG_Ragdoll_BorrowPose(dtiki_t *tiki, float *raw, int n, const char *anim, float secs); // the player prone                 // "hrpose": 1 mirrored, 2 surrendering // down for good of an organ wound since then (0: not)
 
     // An explosion throws every ragdoll within radius (strength: the speed at its centre)

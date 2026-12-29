@@ -145,6 +145,7 @@ void        HRP_MoverHide( int mover );
 int         HRP_CreateRagdoll( const hrpPart_t *parts, int numParts, const unsigned char *noCollide );
 void        HRP_DestroyRagdoll( int rd );
 void        HRP_RagdollPose( int rd, float *pos, float *axis );    // per part: pos[3] and axis[9]
+int         HRP_RagdollTear( int rd, int part );    // that part comes off the one it hangs from, with all that hangs from it (0: it had already)
 void        HRP_RagdollMove( int rd, const float *delta );         // everything moved, velocities kept
 void        HRP_RagdollSetPose( int rd, const float *pos, const float *axis );     // every part put there, at rest
 void        HRP_RagdollAddVelocity( int rd, int part, const float *vel );     // part -1: all of it

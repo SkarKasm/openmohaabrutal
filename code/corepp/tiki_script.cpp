@@ -431,6 +431,33 @@ qboolean TikiScript::ProcessCommand(qboolean crossline)
 /*
 ==============
 =
+= IncludeFile
+=
+==============
+*/
+qboolean TikiScript::IncludeFile(const char *name)
+{
+    int i;
+
+    if (include) {
+        return false;
+    }
+    include = new TikiScript;
+    if (!include->LoadFile(name, qtrue)) {
+        Uninclude();
+        return false;
+    }
+    include->SkipNonToken(qtrue);
+    for (i = 0; i < nummacros; i++) {
+        include->AddMacro(macros[i].name, macros[i].macro);
+    }
+    include->parent = this;
+    return true;
+}
+
+/*
+==============
+=
 = Completed
 =
 ==============

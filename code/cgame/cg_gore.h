@@ -182,6 +182,10 @@ int         Gore_Sever( int body, int *pieces, float centres[][3], int *bones, i
 // a limb cut clean through between two bones' joints (t: how far from the first), all of it
 // within radius of that line (units): a blast or a heavy round taking it off. Cells cut.
 int         Gore_Chop( int body, int from, int to, float t, float radius );
+// the same, half as thick as this on each side (metres), and with whole through all of that part of him,
+// whichever bone it is on: his waist
+int         Gore_Part( int body, int from, int to, float t, float half, float radius, int whole );
+int         Gore_BoneLost( int body, int bone );  // that bone went with a part shot (or cut) off this body
 
 // the bone a point of the pose is nearest (the one Gore_Shot / Gore_Slice would take it in through)
 int         Gore_NearBone( int body, const float *pose, const float point[3] );

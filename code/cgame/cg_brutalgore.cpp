@@ -36,6 +36,7 @@ any later version.
 #include "cg_gore.h"
 #include "cg_brutalguts.h"
 #include "cg_ragdoll.h"
+#include "../hitreact/hitreact.h"
 #include "../tiki/tiki_shared.h"
 
 #include <string.h>
@@ -145,6 +146,11 @@ typedef struct {
     bgQueued_t  held[BG_MAX_WOUNDS]; // one of ours, alive: what has hit him, for if he dies of it (BG_Hold)
     int         numHeld;
     qboolean    heldBlast;
+    struct {
+        int  due;                   // since then (0: none)
+        int  a, b, seg;
+        float t;
+    }           tears[4], tearing;  // taken in two by a lift, still to be cut; the one being cut (BG_TearDue)
     int         openDue;            // killed by the story's guns: his front still to be torn open, since then (BG_OpenDue)
     int         cutKind;            // being torn open on the other thread (BG_CUT_*, BG_CutsDone)
     vec3_t      cutDir;
@@ -166,6 +172,7 @@ typedef struct {
     float       spin, scale;
     int         nextDrip;
     int         detail;
+    int         ragEnt, ragSeg;     // half of a man a lift took in two: his ragdoll still moves it (0: it flies)
 } bgPiece_t;
 
 typedef struct {
@@ -1229,6 +1236,7 @@ A dead body's parts shot clean off: each falls away as itself, in the pose it ha
 #define BG_CUT_BLAST 1 // a blast's flesh
 #define BG_CUT_LIMBS 2 // its limbs, or one shot nearly through
 #define BG_CUT_OPEN  3 // his front, killed by the story's guns
+#define BG_CUT_TEAR  4 // clean through, by a lift
 
 static void BG_Parts(bgEnt_t *e, const vec3_t shot, int n, const int *pieces, const float centres[][3], const int *bones)
 {
@@ -2695,6 +2703,101 @@ static qboolean BG_FrontPoint(bgEnt_t *e, bgModel_t *m, float height, vec3_t fro
 
 /*
 =================
+CG_BrutalGore_Tear / BG_TearDue
+
+Taken in two by a lift: cut through between two of his bones. Unlike a limb shot off, neither half
+goes to a piece of its own: his ragdoll has come apart there too (RD_LiftOn), and each half goes on
+with its own bones.
+=================
+*/
+qboolean CG_BrutalGore_Tear(int entityNum, const char *a, const char *b, float t, const vec3_t at, int seg)
+{
+    bgEnt_t *e  = BG_On() ? BG_Ent(entityNum) : NULL;
+    int      mi = e ? BG_Model(e->tiki, e->ref.hModel, 1) : -1, k, ba, bb;
+
+    if (mi < 0 || bgModels[mi].gore <= 0 || cg.time - e->lastSeen > 300) {
+        return qfalse;
+    }
+    e->model    = mi;
+    e->numBones = bgModels[mi].numBones;
+    ba          = BG_BoneIndex(&bgModels[mi], a);
+    bb          = BG_BoneIndex(&bgModels[mi], b);
+    for (k = 0; k < 4 && e->tears[k].due; k++) {
+    }
+    if (k >= 4 || ba < 0 || bb < 0 || !BG_EnsureBody(e)) {
+        return qfalse;
+    }
+    e->tears[k].due = cg.time ? cg.time : 1;
+    e->tears[k].a   = ba;
+    e->tears[k].b   = bb;
+    e->tears[k].t   = t;
+    e->tears[k].seg = seg;
+    if (cg_bloodFX_On()) {
+        vec3_t up = {0, 0, 1}, side = {crandom(), crandom(), 0.3f};
+        for (k = 0; k < 14; k++) {
+            vec3_t v = {crandom() * 140, crandom() * 140, 30 + random() * 120};
+            BG_Drop(at, v);
+        }
+        CG_BB_Impact(at, up, entityNum, 90);
+        VectorNormalize(side);
+        CG_BB_Impact(at, side, entityNum, 90);
+    }
+    return qtrue;
+}
+
+static qboolean BG_TearDue(void)
+{
+    for (int i = 0; i < BG_MAX_ENTS; i++) {
+        bgEnt_t *e = &bgEnts[i];
+
+        if (!e->tears[0].due || e->cutKind) {
+            continue;
+        }
+        e->tearing = e->tears[0];
+        for (int k = 0; k < 3; k++) {
+            e->tears[k] = e->tears[k + 1];
+        }
+        e->tears[3].due = 0;
+        const int   a = e->tearing.a, b = e->tearing.b, seg = e->tearing.seg;
+        const float t = e->tearing.t, wide = 0.34f / bgUnitLoaded;
+        if (!e->body || !BG_Pose(e) || !Gore_CutBegin(e->body, e->pose, [=](int body, const float *pose, goreCut_t &cut) {
+                cut.cells     = Gore_Part(body, a, b, t, 0.02f, wide, seg == HR_S_CHEST);
+                cut.numPieces = Gore_Sever(body, cut.pieces, cut.centres, cut.bones, 4);
+            })) {
+            CG_Ragdoll_TornMain(e->entityNum, -1);
+            continue;
+        }
+        e->cutKind = BG_CUT_TEAR;
+        return qtrue;
+    }
+    return qfalse;
+}
+
+// cut: each half goes on with its own half of the ragdoll
+static void BG_Torn(bgEnt_t *e, goreCut_t& cut)
+{
+    const bgModel_t *m    = &bgModels[e->model];
+    const int        from = bgPieceNext;
+
+    if (!e->body) {
+        return;
+    }
+    // (a leg is always the smaller part; of the rest, which half is still his body?)
+    CG_Ragdoll_TornMain(e->entityNum, !cut.numPieces || e->tearing.seg != HR_S_CHEST ? -1 : Gore_BoneLost(e->body, e->tearing.b) ? HR_S_TORSO : HR_S_CHEST);
+    BG_Parts(e, NULL, cut.numPieces, cut.pieces, cut.centres, cut.bones);
+    for (int i = 0; i < cut.numPieces; i++) {
+        bgPiece_t *p      = &bgPieces[(from + i) % BG_MAX_PIECES];
+        int        beyond = cut.bones[i];
+        while (beyond >= 0 && beyond != e->tearing.b) {
+            beyond = m->parents[beyond];
+        }
+        p->ragEnt = e->entityNum;
+        p->ragSeg = beyond >= 0 ? e->tearing.seg : 0;
+    }
+}
+
+/*
+=================
 BG_ScriptShot
 
 A script's bullet (BG_HIT_SCRIPT) has no place on him: it goes in at his breastbone or his belly, a
@@ -3651,7 +3754,10 @@ static void BG_CutsDone(void)
         bgCuts_n++;
         if (kind == BG_CUT_LIMBS) {
             BG_Parts(e, e->cutDir, cut.numPieces, cut.pieces, cut.centres, cut.bones);
-        } else if (kind == BG_CUT_OPEN) {
+        } else if (kind == BG_CUT_OPEN || kind == BG_CUT_TEAR) {
+            if (kind == BG_CUT_TEAR) {
+                BG_Torn(e, cut);
+            }
             if (cut.cells > 0) {
                 e->edgeLeft = 4; // (and it pours out of what is torn)
                 e->edgeNext = cg.time;
@@ -3724,7 +3830,7 @@ void CG_BrutalGore_AddFrame(void)
             now = BG_Now();
             bgWoundPart[1] += now - was;
             was = now;
-            if (!BG_SeverDue() && !BG_OpenDue()) {
+            if (!BG_TearDue() && !BG_SeverDue() && !BG_OpenDue()) {
                 BG_BlastDue();
             }
             bgWoundPart[2] += BG_Now() - was;
@@ -3741,10 +3847,25 @@ void CG_BrutalGore_AddFrame(void)
         if (!p->start) {
             continue;
         }
-        if (cg.time - p->start > BG_PIECE_LIFE || cg.time < p->start) {
+        if (p->ragEnt) {
+            if (CG_Ragdoll_TornPose(p->ragEnt, p->ragSeg, p->scale, p->pose, BG_MAX_BONES, p->pos)) {
+                AxisClear(p->axis);
+                VectorClear(p->center);
+                VectorClear(p->vel);
+                p->spin    = 0;
+                p->resting = qtrue;
+            } else {
+                p->ragEnt = 0; // (his ragdoll's gone: it lies as it was)
+                p->start  = cg.time ? cg.time : 1;
+            }
+        }
+        if ((cg.time - p->start > BG_PIECE_LIFE && !p->ragEnt) || cg.time < p->start) {
             Gore_FreeBody(p->body);
             memset(p, 0, sizeof(*p));
             continue;
+        }
+        if (p->resting && !p->ragEnt && CG_Physics_OnMover(p->pos)) {
+            p->resting = qfalse; // (what it lay on may have gone from under it)
         }
         if (!p->resting && dt > 0) {
             p->vel[2] -= 512 * dt;

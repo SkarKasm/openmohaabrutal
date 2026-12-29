@@ -5065,6 +5065,28 @@ void Actor::EventGiveWeapon(Event *ev)
 
 /*
 ===============
+Actor::GiveWeaponAsHeIs
+
+As EventGiveWeapon, but he keeps the gear he wears: a pistol drawn in the middle of a fight. (His
+model's name has his weapon in it, so a new weapon makes him another model: whatever the client had
+going on the old one, his ragdoll, his wounds, was lost.)
+===============
+*/
+void Actor::GiveWeaponAsHeIs(str weapName)
+{
+    Event event(EV_Listener_ExecuteScript);
+
+    weapName.tolower();
+    m_csLoadOut = Director.AddString(weapName);
+    m_csWeapon  = m_csLoadOut;
+
+    event.AddConstString(STRING_GLOBAL_WEAPON_SCR);
+    event.AddString(weapName);
+    ExecuteScript(&event);
+}
+
+/*
+===============
 Actor::EventGetWeapon
 
 Returns weapon path to script.
