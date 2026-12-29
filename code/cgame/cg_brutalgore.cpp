@@ -2735,9 +2735,9 @@ qboolean CG_BrutalGore_Tear(int entityNum, const char *a, const char *b, float t
     e->tears[k].t   = t;
     e->tears[k].seg = seg;
     if (cg_bloodFX_On()) {
-        vec3_t up = {0, 0, 1}, side = {crandom(), crandom(), 0.3f};
+        vec3_t up = {0, 0, 1}, side = {(float)crandom(), (float)crandom(), 0.3f};
         for (k = 0; k < 14; k++) {
-            vec3_t v = {crandom() * 140, crandom() * 140, 30 + random() * 120};
+            vec3_t v = {(float)(crandom() * 140), (float)(crandom() * 140), (float)(30 + random() * 120)};
             BG_Drop(at, v);
         }
         CG_BB_Impact(at, up, entityNum, 90);
