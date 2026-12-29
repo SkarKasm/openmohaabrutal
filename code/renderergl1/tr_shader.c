@@ -900,6 +900,12 @@ static qboolean ParseStage(shaderStage_t* stage, char** text, qboolean picmip)
 				stage->bundle[cntBundle].image[0] = tr.whiteImage;
 				continue;
 			}
+			else if (!Q_stricmp(token, "$scopeview"))
+			{
+				// Brutally MoHAA: what a rifle scope sees (RDF_SCOPE)
+				stage->bundle[cntBundle].image[0] = tr.scopeImage ? tr.scopeImage : tr.whiteImage;
+				continue;
+			}
 			else if (!Q_stricmp(token, "$lightmap"))
 			{
 				stage->bundle[cntBundle].isLightmap = qtrue;

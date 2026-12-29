@@ -456,7 +456,7 @@ void RE_RenderScene( const refdef_t *fd ) {
 	// Every camera the game has arrives here, so composing the head pose on at
 	// this point is what makes head tracking follow cutscenes and ladders as
 	// well as the player's own view. See R_ApplyVRView.
-	if ( vrView.active ) {
+	if ( vrView.active && !( fd->rdflags & RDF_SCOPE ) ) {
 		vrRefdef = *fd;
 		R_ApplyVRView( &vrRefdef );
 		fd = &vrRefdef;
@@ -645,6 +645,23 @@ void RE_RenderScene( const refdef_t *fd ) {
 
 	R_ClearRealDlights();
 	R_RenderView( &parms );
+
+	if ( fd->rdflags & RDF_SCOPE ) {
+		// Brutally MoHAA: a scope's view, into *scopeview; the next scene (the eye's own) draws
+		// the same entities, sprites, lights and marks, so only the draw surfaces move on
+		copyScopeCommand_t *cmd = R_GetCommandBuffer( sizeof( *cmd ) );
+		if ( cmd ) {
+			cmd->commandId = RC_COPYSCOPE;
+			cmd->x         = parms.viewportX;
+			cmd->y         = parms.viewportY;
+			cmd->width     = parms.viewportWidth;
+			cmd->height    = parms.viewportHeight;
+		}
+		r_firstSceneDrawSurf = tr.refdef.numDrawSurfs;
+		r_firstSceneSpriteSurf = tr.refdef.numSpriteSurfs;
+		tr.frontEndMsec += ri.Milliseconds() - startTime;
+		return;
+	}
 
 	// the next scene rendered in this frame will tack on after this one
 	r_firstSceneDrawSurf = tr.refdef.numDrawSurfs;

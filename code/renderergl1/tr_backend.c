@@ -1384,6 +1384,21 @@ RB_ClearDepth
 
 =============
 */
+const void *RB_CopyScope(const void *data)
+{
+	const copyScopeCommand_t *cmd = data;
+
+	if (tess.numIndexes)
+		RB_EndSurface();
+	if (tr.scopeImage) {
+		GL_Bind(tr.scopeImage);
+		qglCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, cmd->x, cmd->y,
+			cmd->width < SCOPE_IMAGE_SIZE ? cmd->width : SCOPE_IMAGE_SIZE,
+			cmd->height < SCOPE_IMAGE_SIZE ? cmd->height : SCOPE_IMAGE_SIZE);
+	}
+	return (const void *)(cmd + 1);
+}
+
 const void *RB_ClearDepth(const void *data)
 {
 	const clearDepthCommand_t *cmd = data;
@@ -1500,6 +1515,9 @@ void RB_ExecuteRenderCommands( const void *data ) {
 			break;
 		case RC_CLEARDEPTH:
 			data = RB_ClearDepth(data);
+			break;
+		case RC_COPYSCOPE:
+			data = RB_CopyScope(data);
 			break;
 		case RC_END_OF_LIST:
 		default:

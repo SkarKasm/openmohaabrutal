@@ -948,6 +948,9 @@ void CG_DrawActive(stereoFrame_t stereoView)
         VectorMA(cg.refdef.vieworg, -separation, cg.refdef.viewaxis[1], cg.refdef.vieworg);
     }
 
+    // Brutally MoHAA: a rifle scope's own view onto its lens, first (cg_vrscope.cpp)
+    CG_VRScope_Frame();
+
     // draw 3D view
     cgi.R_RenderScene(&cg.refdef);
 

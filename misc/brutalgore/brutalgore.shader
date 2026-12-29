@@ -222,3 +222,14 @@ brutalgore/silhouette
 		alphaGen entity
 	}
 }
+
+// a rifle scope's lens in VR (cg_vrscope.cpp): what the scope sees, drawn into $scopeview each frame
+brutalgore/scopelens
+{
+	nopicmip
+	cull none
+	{
+		map $scopeview
+		rgbGen identity
+	}
+}

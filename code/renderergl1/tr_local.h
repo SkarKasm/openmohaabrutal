@@ -1343,6 +1343,7 @@ typedef struct {
 	image_t					*dlightImage;	// inverse-quare highlight for projective adding
 	image_t					*flareImage;
 	image_t					*whiteImage;			// full of 0xff
+	image_t					*scopeImage;			// Brutally MoHAA: what a rifle scope sees (RDF_SCOPE)
 	image_t					*identityLightImage;	// full of tr.identityLightByte
 	image_t					*dlightImages[15];
 
@@ -2509,6 +2510,15 @@ typedef struct
 	int commandId;
 } clearDepthCommand_t;
 
+// Brutally MoHAA: the scope's view, just drawn into this rectangle, copied into *scopeview
+#define SCOPE_IMAGE_SIZE 256
+
+typedef struct
+{
+	int commandId;
+	int x, y, width, height;
+} copyScopeCommand_t;
+
 typedef enum {
 	RC_END_OF_LIST,
 	RC_SET_COLOR,
@@ -2520,7 +2530,8 @@ typedef enum {
 	RC_SCREENSHOT,
 	RC_VIDEOFRAME,
 	RC_COLORMASK,
-	RC_CLEARDEPTH
+	RC_CLEARDEPTH,
+	RC_COPYSCOPE
 } renderCommand_t;
 
 

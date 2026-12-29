@@ -1299,6 +1299,24 @@ extern "C" void CG_VRReload_Hands(refEntity_t *arms, const char *offHand)
     }
 }
 
+static struct {
+    vec3_t   o, a[3];
+    dtiki_t *tiki;
+    int      time;
+} vrrGunPose;
+
+// the held gun as it was drawn last (its model's space in the world), for its scope (cg_vrscope.cpp)
+extern "C" qboolean CG_VRReload_GunPose(vec3_t o, vec3_t a[3], dtiki_t **tiki)
+{
+    if (!vrrGunPose.time || !vrrGunPose.tiki || cg.time - vrrGunPose.time > 100 || cg.time < vrrGunPose.time) {
+        return qfalse;
+    }
+    VectorCopy(vrrGunPose.o, o);
+    AxisCopy(vrrGunPose.a, a);
+    *tiki = vrrGunPose.tiki;
+    return qtrue;
+}
+
 /*
 =================
 CG_VRReload_Muzzle
@@ -1366,6 +1384,11 @@ extern "C" void CG_VRReload_Muzzle(const refEntity_t *arms)
     if (DotProduct(dir, gunA[0]) < 0) {
         VectorNegate(dir, dir);
     }
+    // the gun as drawn, for its scope's picture (cg_vrscope.cpp)
+    VectorCopy(gunO, vrrGunPose.o);
+    AxisCopy(gunA, vrrGunPose.a);
+    vrrGunPose.tiki = gun.tiki;
+    vrrGunPose.time = cg.time ? cg.time : 1;
     if (cgi.Cvar_Get("vr_muzzleDebug", "0", 0)->integer) {
         static int last;
         if (cg.time - last > 1000 || cg.time < last) {

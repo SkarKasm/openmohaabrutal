@@ -2799,6 +2799,13 @@ void R_CreateBuiltinImages(void) {
 	tr.whiteImage = R_CreateImageOld("*white", (byte *)data, 8, 8, 0, 1, qfalse, qfalse, qfalse, qfalse, GL_REPEAT, GL_REPEAT);
 	tr.whiteImage->r_sequence = -1;
 
+	// Brutally MoHAA: what a rifle scope sees, drawn each frame and copied in (RDF_SCOPE)
+	{
+		static byte scope[SCOPE_IMAGE_SIZE * SCOPE_IMAGE_SIZE * 4];
+		tr.scopeImage = R_CreateImageOld("*scopeview", scope, SCOPE_IMAGE_SIZE, SCOPE_IMAGE_SIZE, 0, 1, qfalse, qfalse, qfalse, qfalse, GL_CLAMP, GL_CLAMP);
+		tr.scopeImage->r_sequence = -1;
+	}
+
 	// with overbright bits active, we need an image which is some fraction of full color,
 	// for default lightmaps, etc
 	for (x=0 ; x<DEFAULT_SIZE ; x++) {

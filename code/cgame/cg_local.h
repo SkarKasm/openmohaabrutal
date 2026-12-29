@@ -928,6 +928,7 @@ extern "C" {
     qboolean CG_VRReload_Wrist(const refEntity_t *arms, int i, vec3_t out); // a hand's wrist, for the body's arms
     void     CG_VRReload_Muzzle(const refEntity_t *arms); // the drawn gun's muzzle, for the game to fire from
     void     CG_VRWheel_AddModels(void); // the VR weapon wheel's silhouettes (cg_drawtools.cpp)
+    void     CG_VRScope_Frame(void); // a rifle scope's picture on its lens in VR (cg_vrscope.cpp)
     void     CG_VRReload_Sleeve(const refEntity_t *arms); // the gun hand's first-person sleeve to the body's elbow
     void     CG_VRReload_Draw(const refEntity_t *arms);                 // and draws them, with what they hold
     qboolean CG_VRReload_Mutes(int entnum, const dtiki_t *tiki);
