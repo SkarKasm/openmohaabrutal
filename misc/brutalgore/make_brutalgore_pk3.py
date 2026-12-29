@@ -228,6 +228,8 @@ def main():
         z.writestr('textures/brutalgore/bullet.tga', bullet())
         z.writestr('textures/brutalgore/bullettrail.tga', bullet_trail())
         z.writestr('textures/brutalgore/muzzleflash.tga', muzzle_flash())
+        with open(os.path.join(HERE, 'ui', 'brutal_features.urc')) as f:
+            z.writestr('ui/brutal_features.urc', f.read())  # (the Mod Features menu)
         z.writestr('sound/brutalgore/xray_fly.wav', xray_fly())
         z.writestr('sound/brutalgore/xray_out.wav', xray_out())
         # the prone animations' skeleton (names the stock files only)

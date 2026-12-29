@@ -27,6 +27,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "scriptmaster.h"
 #include "g_spawn.h"
 #include "g_bot.h"
+#include "g_hitreact.h"
 
 // g_client.c -- client functions that don't happen every frame
 
@@ -1032,6 +1033,7 @@ void G_ClientBegin(gentity_t *ent, usercmd_t *cmd)
         if (ent->entity) {
             ent->entity->EndFrame();
         }
+        G_HitReact_ClientBegin(ent);
     } catch (const char *error) {
         G_ExitWithError(error);
     }

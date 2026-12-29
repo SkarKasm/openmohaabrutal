@@ -951,6 +951,9 @@ extern "C" {
     void CG_WarCrime_Add(const char *what);
     void CG_WarCrime_NewLevel(const char *mapname);
     void CG_WarCrime_Charge(int entityNum, const char *what); // once for each man (BG_WarCrime's mark)
+    void CG_WarCrime_Frame(void); // (asks the server for its tally once a level)
+    void CG_WarCrime_Test_f(void); // (cg_goreDebug: as if one were committed)
+    void CG_WarCrime_SetCount(int count); // the server's tally, kept in the save ("hrwarcount")
     qboolean CG_BrutalGore_WarCrimeMark(int entityNum);      // true the first time
 
     //

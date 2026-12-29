@@ -413,6 +413,10 @@ static void CG_ServerCommand(qboolean modelOnly)
         CG_WarCrime_Charge(atoi(cgi.Argv(1)), cgi.Argv(2));
         return;
     }
+    if (!strcmp(cmd, "hrwarcount")) {
+        CG_WarCrime_SetCount(atoi(cgi.Argv(1)));
+        return;
+    }
 
     if (!strcmp(cmd, "stopwatch")) {
         CG_Stopwatch_f();
