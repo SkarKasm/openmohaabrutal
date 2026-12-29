@@ -163,6 +163,8 @@ struct Ragdoll {
 	Vec3                pinPos;
 	Quat                pinRot;
 	float               tqScale[HRP_MAX_PARTS];    // hrpPart_t.torqueScale
+	Quat                lockRel[HRP_MAX_PARTS];    // HRP_RagdollLock: a joint held at this turn, whatever the drive asks of it...
+	float               lockS[HRP_MAX_PARTS];      // ...this hard (0: free)
 	float               toneHz[HRP_MAX_PARTS];     // HRP_RagdollTone: a joint's drive frequency and torque share (0: by depth)
 	float               toneTq[HRP_MAX_PARTS];
 	float               catchZ;                     // HRP_RagdollCatch: torso height he's caught below (0 off)
@@ -779,6 +781,7 @@ int HRP_CreateRagdoll( const hrpPart_t *parts, int numParts, const unsigned char
 		rd->joint[i] = nullptr;
 		rd->jointType[i] = HRP_JOINT_NONE;
 		rd->toneOn[i] = false;
+		rd->lockS[i] = 0;
 		rd->toneMs[i] = p->toneMs;
 		rd->parent[i] = p->parent;
 		rd->rot0[i] = rot[i];
@@ -1143,6 +1146,39 @@ over the default by depth (the trunk stiffest, the hands and feet softest): his 
 stand on while he staggers, say. NULL: back to the defaults.
 =================
 */
+/*
+=================
+HRP_RagdollLock
+
+Some of the joints held at the turns that the pose axis gives them (by part: 9 floats each), this hard
+(strength, by part; 0 leaves a joint free), over whatever HRP_RagdollDrive asks of them after: an upper
+body locked stiff while the legs fight on under it. axis NULL: all of them free again. Takes effect at the
+next HRP_RagdollDrive.
+=================
+*/
+void HRP_RagdollLock( int h, const float *axis, const float *strength ) {
+	Ragdoll *rd = GetRagdoll( h );
+	int i;
+
+	if ( !rd ) {
+		return;
+	}
+	for ( i = 0; i < rd->numParts; i++ ) {
+		int p = rd->parent[i];
+		rd->lockS[i] = 0;
+		if ( !axis || !strength || i == 0 || p < 0 || p >= rd->numParts || strength[i] <= 0.01f ) {
+			continue;
+		}
+		Quat rel = ( AxisToQuat( axis + p * 9 ).Conjugated() * AxisToQuat( axis + i * 9 ) ).Normalized();
+		Quat rel0 = rd->rot0[p].Conjugated() * rd->rot0[i];
+		if ( rel.Dot( rel0 ) < 0 ) {
+			rel = -rel;
+		}
+		rd->lockRel[i] = rel;
+		rd->lockS[i] = strength[i] > 1 ? 1 : strength[i];
+	}
+}
+
 void HRP_RagdollTone( int h, const float *hz, const float *torque ) {
 	Ragdoll *rd = GetRagdoll( h );
 	int i;
@@ -1275,11 +1311,15 @@ void HRP_RagdollDrive( int h, const float *axis, const float *strength, float bl
 	for ( i = 1; i < rd->numParts; i++ ) {
 		int p = rd->parent[i];
 		float s = strength ? strength[i] : 0;
+		bool locked = rd->lockS[i] > 0.01f;
 
 		if ( !rd->joint[i] || p < 0 || p >= rd->numParts ) {
 			continue;
 		}
-		if ( s <= 0.01f || !axis ) {
+		if ( locked ) {
+			s = rd->lockS[i];
+		}
+		if ( s <= 0.01f || ( !axis && !locked ) ) {
 			if ( rd->driven[i] || rd->toneOn[i] ) {     // (nor held stiff by tone: a plank)
 				rd->driven[i] = false;
 				rd->toneOn[i] = false;
@@ -1298,7 +1338,7 @@ void HRP_RagdollDrive( int h, const float *axis, const float *strength, float bl
 		rd->toneOn[i] = false;
 
 		Quat rel0 = rd->rot0[p].Conjugated() * rd->rot0[i];
-		Quat rel = ( AxisToQuat( axis + p * 9 ).Conjugated() * AxisToQuat( axis + i * 9 ) ).Normalized();
+		Quat rel = locked ? rd->lockRel[i] : ( AxisToQuat( axis + p * 9 ).Conjugated() * AxisToQuat( axis + i * 9 ) ).Normalized();
 		if ( rel.Dot( rel0 ) < 0 ) {
 			rel = -rel;
 		}
@@ -1318,8 +1358,8 @@ void HRP_RagdollDrive( int h, const float *axis, const float *strength, float bl
 		static const float hz[3] = { PHYS_DRIVE_HZ, PHYS_DRIVE_HZ * 0.6f, PHYS_DRIVE_HZ * 0.45f };
 		static const float tq[3] = { 1.0f, 0.6f, 0.25f };
 		depth = depth > 2 ? 2 : depth;
-		float torque = PHYS_DRIVE_TORQUE * s * ( rd->toneTq[i] > 0 ? rd->toneTq[i] : tq[depth] ) * rd->tqScale[i];
-		float freq = rd->toneHz[i] > 0 ? rd->toneHz[i] : hz[depth];
+		float torque = PHYS_DRIVE_TORQUE * s * ( locked ? 1.0f + 4.0f * s : rd->toneTq[i] > 0 ? rd->toneTq[i] : tq[depth] ) * rd->tqScale[i];
+		float freq = locked ? 2.0f + 14.0f * s : rd->toneHz[i] > 0 ? rd->toneHz[i] : hz[depth];
 		if ( rd->jointType[i] == HRP_JOINT_SWINGTWIST ) {
 			SwingTwistConstraint *c = static_cast<SwingTwistConstraint *>( rd->joint[i].GetPtr() );
 			c->GetSwingMotorSettings().mSpringSettings.mFrequency = freq;
@@ -1606,6 +1646,7 @@ void HRP_RagdollPin( int rd, const float *pos, const float *axis, float omega ) 
 void HRP_RagdollSupport( int rd, float upright, float lift, float maxDrift, const float *up ) { (void)rd; (void)upright; (void)lift; (void)maxDrift; (void)up; }
 void HRP_RagdollCatch( int rd, float z, float slack, float tiltDeg ) { (void)rd; (void)z; (void)slack; (void)tiltDeg; }
 void HRP_RagdollTone( int rd, const float *hz, const float *torque ) { (void)rd; (void)hz; (void)torque; }
+void HRP_RagdollLock( int rd, const float *axis, const float *strength ) { (void)rd; (void)axis; (void)strength; }
 void HRP_Step( float seconds, float gravity ) { (void)seconds; (void)gravity; }
 int HRP_RayCast( const float *start, const float *end, float *fraction, float *endpos ) { (void)start; *fraction = 1; endpos[0] = end[0]; endpos[1] = end[1]; endpos[2] = end[2]; return 0; }
 void HRP_Stats( int *bodies, int *activeBodies, int *worldHulls, int *worldTris ) { *bodies = *activeBodies = *worldHulls = *worldTris = 0; }

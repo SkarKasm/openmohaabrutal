@@ -164,6 +164,7 @@ void        HRP_RagdollGravity( int rd, float k );         // gravity (and drag)
 void        HRP_RagdollLegPush( int rd, int footL, int footR, float shareL, float shareR );     // planted legs carry his weight
 void        HRP_RagdollPin( int rd, const float *pos, const float *axis, float omega );   // torso sprung to a pose, weight carried
 void        HRP_RagdollTone( int rd, const float *hz, const float *torque );     // per part drive stiffness (0 or NULL: by depth)
+void        HRP_RagdollLock( int rd, const float *axis, const float *strength );    // some joints held at a pose's turns over the drive (NULL: free)
 void        HRP_RagdollCatch( int rd, float z, float slack, float tiltDeg );     // a net under a staggering man: free within slack/tilt
 
 void        HRP_Step( float seconds, float gravity );      // gravity in host units/s^2
