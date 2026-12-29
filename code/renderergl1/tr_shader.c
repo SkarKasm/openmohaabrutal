@@ -3299,6 +3299,17 @@ static shader_t *FinishShader( void ) {
 	// determine which stage iterator function is appropriate
 	ComputeStageIteratorFunc();
 
+	// Brutally MoHAA: how the gore's shaders came out, in the log (the headset has no console)
+	if ( !Q_stricmpn( shader.name, "brutalgore/", 11 ) ) {
+		int k;
+		ri.Printf( PRINT_ALL, "gore shader %s: %d passes (overbright %d, gamma %s, %d texture units)", shader.name,
+			shader.numUnfoggedPasses, tr.overbrightBits, glConfig.deviceSupportsGamma ? "hw" : "sw", glConfig.numTextureUnits );
+		for ( k = 0; k < shader.numUnfoggedPasses && k < MAX_SHADER_STAGES; k++ ) {
+			ri.Printf( PRINT_ALL, " [%d: rgbGen %d alphaGen %d state 0x%x env %d]", k, unfoggedStages[k].rgbGen, unfoggedStages[k].alphaGen,
+				unfoggedStages[k].stateBits, unfoggedStages[k].multitextureEnv );
+		}
+		ri.Printf( PRINT_ALL, "\n" );
+	}
 	return GeneratePermanentShader();
 }
 

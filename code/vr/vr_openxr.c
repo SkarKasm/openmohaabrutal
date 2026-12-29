@@ -4512,6 +4512,21 @@ qboolean VR_BeginFrame(void)
 
 		vr.viewsValid = qtrue;
 
+		// Brutally MoHAA (vr_heightCap): the game's eye height is where his head is when he stands
+		// tallest. The origin's height follows his head up, never down, so standing up after the
+		// origin was taken (sitting through the menus, the loading screen) can't lift the camera
+		// above the character's eyes, as it did over the m1l1 truck; crouching still lowers it.
+		if (vr.trackingOriginValid) {
+			static cvar_t *cap;
+			const float    headY = (vr.views[0].pose.position.y + vr.views[1].pose.position.y) * 0.5f;
+			if (!cap) {
+				cap = Cvar_Get("vr_heightCap", "1", CVAR_ARCHIVE);
+			}
+			if (cap->integer && headY > vr.trackingOrigin.y) {
+				vr.trackingOrigin.y = headY;
+			}
+		}
+
 		if (!vr.trackingOriginValid) {
 			Com_Printf("VR: tracking origin taken (%s): head %.2f m above the floor\n",
 				vr.recenterWhy ? vr.recenterWhy : "first frame",
