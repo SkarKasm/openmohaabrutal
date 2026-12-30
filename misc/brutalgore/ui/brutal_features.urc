@@ -1,0 +1,361 @@
+menu "brutal_features" 640 480 NONE 0
+fullscreen 1
+bgcolor 0 0 0 1
+borderstyle NONE
+bgfill 0.04 0.04 0.04 1
+virtualres 1
+
+resource
+Label
+{
+title "MOD FEATURES"
+name "Default"
+rect 24 16 400 32
+fgcolor 0.85 0.15 0.12 1.00
+bgcolor 0.50 0.50 0.50 0.00
+borderstyle "NONE"
+font "facfont-20"
+textalign left
+}
+
+resource
+Label
+{
+title "MoH Brutal Assault. Changes apply at once."
+name "Default"
+rect 24 44 600 20
+fgcolor 0.70 0.70 0.70 1.00
+bgcolor 0.50 0.50 0.50 0.00
+borderstyle "NONE"
+font "facfont-20"
+textalign left
+}
+
+resource
+CheckBox
+{
+title "Gore wounds"
+name "cg_gore"
+rect 24 80 300 24
+fgcolor 1.00 1.00 1.00 1.00
+bgcolor 0.00 0.00 0.00 0.00
+borderstyle "NONE"
+font "facfont-20"
+linkcvar "cg_gore"
+checked_shader "textures/menu/checkbox_checked"
+unchecked_shader "textures/menu/checkbox_unchecked"
+}
+
+resource
+CheckBox
+{
+title "Blood droplets and stains"
+name "cg_bloodFX"
+rect 24 112 300 24
+fgcolor 1.00 1.00 1.00 1.00
+bgcolor 0.00 0.00 0.00 0.00
+borderstyle "NONE"
+font "facfont-20"
+linkcvar "cg_bloodFX"
+checked_shader "textures/menu/checkbox_checked"
+unchecked_shader "textures/menu/checkbox_unchecked"
+}
+
+resource
+CheckBox
+{
+title "Blood running down walls"
+name "cg_bloodRuns"
+rect 24 144 300 24
+fgcolor 1.00 1.00 1.00 1.00
+bgcolor 0.00 0.00 0.00 0.00
+borderstyle "NONE"
+font "facfont-20"
+linkcvar "cg_bloodRuns"
+checked_shader "textures/menu/checkbox_checked"
+unchecked_shader "textures/menu/checkbox_unchecked"
+}
+
+resource
+CheckBox
+{
+title "Ragdolls"
+name "cg_ragdolls"
+rect 24 176 300 24
+fgcolor 1.00 1.00 1.00 1.00
+bgcolor 0.00 0.00 0.00 0.00
+borderstyle "NONE"
+font "facfont-20"
+linkcvar "cg_ragdolls"
+checked_shader "textures/menu/checkbox_checked"
+unchecked_shader "textures/menu/checkbox_unchecked"
+}
+
+resource
+CheckBox
+{
+title "Active ragdolls on the living"
+name "cg_ragdollLiving"
+rect 24 208 300 24
+fgcolor 1.00 1.00 1.00 1.00
+bgcolor 0.00 0.00 0.00 0.00
+borderstyle "NONE"
+font "facfont-20"
+linkcvar "cg_ragdollLiving"
+checked_shader "textures/menu/checkbox_checked"
+unchecked_shader "textures/menu/checkbox_unchecked"
+}
+
+resource
+CheckBox
+{
+title "Dying soldiers fight on"
+name "cg_ragdollDyingFight"
+rect 24 240 300 24
+fgcolor 1.00 1.00 1.00 1.00
+bgcolor 0.00 0.00 0.00 0.00
+borderstyle "NONE"
+font "facfont-20"
+linkcvar "cg_ragdollDyingFight"
+checked_shader "textures/menu/checkbox_checked"
+unchecked_shader "textures/menu/checkbox_unchecked"
+}
+
+resource
+CheckBox
+{
+title "Your body in first person"
+name "cg_playerBody"
+rect 24 272 300 24
+fgcolor 1.00 1.00 1.00 1.00
+bgcolor 0.00 0.00 0.00 0.00
+borderstyle "NONE"
+font "facfont-20"
+linkcvar "cg_playerBody"
+checked_shader "textures/menu/checkbox_checked"
+unchecked_shader "textures/menu/checkbox_unchecked"
+}
+
+resource
+CheckBox
+{
+title "Sniper kill cam"
+name "cg_xrayKill"
+rect 24 304 300 24
+fgcolor 1.00 1.00 1.00 1.00
+bgcolor 0.00 0.00 0.00 0.00
+borderstyle "NONE"
+font "facfont-20"
+linkcvar "cg_xrayKill"
+checked_shader "textures/menu/checkbox_checked"
+unchecked_shader "textures/menu/checkbox_unchecked"
+}
+
+resource
+CheckBox
+{
+title "Organ damage"
+name "g_organDamage"
+rect 330 80 300 24
+fgcolor 1.00 1.00 1.00 1.00
+bgcolor 0.00 0.00 0.00 0.00
+borderstyle "NONE"
+font "facfont-20"
+linkcvar "g_organDamage"
+checked_shader "textures/menu/checkbox_checked"
+unchecked_shader "textures/menu/checkbox_unchecked"
+}
+
+resource
+CheckBox
+{
+title "Wounded men's voices"
+name "cg_organVoices"
+rect 330 112 300 24
+fgcolor 1.00 1.00 1.00 1.00
+bgcolor 0.00 0.00 0.00 0.00
+borderstyle "NONE"
+font "facfont-20"
+linkcvar "cg_organVoices"
+checked_shader "textures/menu/checkbox_checked"
+unchecked_shader "textures/menu/checkbox_unchecked"
+}
+
+resource
+CheckBox
+{
+title "Men down for good count as killed"
+name "g_organKillDowned"
+rect 330 144 300 24
+fgcolor 1.00 1.00 1.00 1.00
+bgcolor 0.00 0.00 0.00 0.00
+borderstyle "NONE"
+font "facfont-20"
+linkcvar "g_organKillDowned"
+checked_shader "textures/menu/checkbox_checked"
+unchecked_shader "textures/menu/checkbox_unchecked"
+}
+
+resource
+CheckBox
+{
+title "Shot hands drop their weapon"
+name "g_handDisarm"
+rect 330 176 300 24
+fgcolor 1.00 1.00 1.00 1.00
+bgcolor 0.00 0.00 0.00 0.00
+borderstyle "NONE"
+font "facfont-20"
+linkcvar "g_handDisarm"
+checked_shader "textures/menu/checkbox_checked"
+unchecked_shader "textures/menu/checkbox_unchecked"
+}
+
+resource
+CheckBox
+{
+title "Men with both hands shot give up"
+name "g_surrender"
+rect 330 208 300 24
+fgcolor 1.00 1.00 1.00 1.00
+bgcolor 0.00 0.00 0.00 0.00
+borderstyle "NONE"
+font "facfont-20"
+linkcvar "g_surrender"
+checked_shader "textures/menu/checkbox_checked"
+unchecked_shader "textures/menu/checkbox_unchecked"
+}
+
+resource
+CheckBox
+{
+title "Prone (Z)"
+name "g_prone"
+rect 330 240 300 24
+fgcolor 1.00 1.00 1.00 1.00
+bgcolor 0.00 0.00 0.00 0.00
+borderstyle "NONE"
+font "facfont-20"
+linkcvar "g_prone"
+checked_shader "textures/menu/checkbox_checked"
+unchecked_shader "textures/menu/checkbox_unchecked"
+}
+
+resource
+CheckBox
+{
+title "War crimes"
+name "cg_warCrimes"
+rect 330 272 300 24
+fgcolor 1.00 1.00 1.00 1.00
+bgcolor 0.00 0.00 0.00 0.00
+borderstyle "NONE"
+font "facfont-20"
+linkcvar "cg_warCrimes"
+checked_shader "textures/menu/checkbox_checked"
+unchecked_shader "textures/menu/checkbox_unchecked"
+}
+
+resource
+PulldownMenuContainer
+{
+title "list"
+name "hitreactlist"
+rect 24 352 24 24
+fgcolor 1.00 1.00 1.00 1.00
+bgcolor 0.50 0.50 0.50 0.00
+borderstyle "NONE"
+menushader "MENU" "textures/menu/pulldownarrow"
+selmenushader "MENU" "textures/menu/pulldownarrow_sel"
+addpopup "MENU" "Off" command "set g_hitreact 0"
+addpopup "MENU" "Stun only" command "set g_hitreact 1"
+addpopup "MENU" "Stun and knock down" command "set g_hitreact 2"
+}
+resource
+Label
+{
+title "Hit reactions"
+name "Default"
+rect 52 352 150 24
+fgcolor 1.00 1.00 1.00 1.00
+bgcolor 0.50 0.50 0.50 0.00
+borderstyle "NONE"
+font "facfont-20"
+textalign left
+}
+resource
+Label
+{
+title "hitreactlistdisplay"
+name "Default"
+rect 202 352 200 24
+fgcolor 1.00 0.85 0.40 1.00
+bgcolor 0.50 0.50 0.50 0.00
+borderstyle "NONE"
+font "facfont-20"
+textalign left
+linkcvar "g_hitreact"
+linkstring "0" "Off"
+linkstring "1" "Stun only"
+linkstring "2" "Stun and knock down"
+}
+
+resource
+PulldownMenuContainer
+{
+title "list"
+name "warcrimelist"
+rect 24 384 24 24
+fgcolor 1.00 1.00 1.00 1.00
+bgcolor 0.50 0.50 0.50 0.00
+borderstyle "NONE"
+menushader "MENU" "textures/menu/pulldownarrow"
+selmenushader "MENU" "textures/menu/pulldownarrow_sel"
+addpopup "MENU" "Console only" command "set cg_warCrimeNotice 0"
+addpopup "MENU" "Top left" command "set cg_warCrimeNotice 1"
+addpopup "MENU" "Middle" command "set cg_warCrimeNotice 2"
+}
+resource
+Label
+{
+title "War crime notice"
+name "Default"
+rect 52 384 150 24
+fgcolor 1.00 1.00 1.00 1.00
+bgcolor 0.50 0.50 0.50 0.00
+borderstyle "NONE"
+font "facfont-20"
+textalign left
+}
+resource
+Label
+{
+title "warcrimelistdisplay"
+name "Default"
+rect 202 384 200 24
+fgcolor 1.00 0.85 0.40 1.00
+bgcolor 0.50 0.50 0.50 0.00
+borderstyle "NONE"
+font "facfont-20"
+textalign left
+linkcvar "cg_warCrimeNotice"
+linkstring "0" "Console only"
+linkstring "1" "Top left"
+linkstring "2" "Middle"
+}
+
+resource
+Button
+{
+name "back"
+rect 8 448 96 24
+fgcolor 1.00 1.00 1.00 1.00
+bgcolor 0.00 0.00 0.00 0.00
+borderstyle "NONE"
+shader "textures/mohmenu/back"
+hovershader "textures/mohmenu/back_h"
+clicksound "sound/menu/apply.wav"
+stuffcommand "popmenu 0"
+}
+
+end.

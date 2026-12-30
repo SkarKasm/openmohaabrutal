@@ -950,6 +950,8 @@ void CG_DrawActiveFrame(int serverTime, int frameTime, stereoFrame_t stereoView,
         return;
     }
 
+    CG_WarCrime_Frame(); // (the server's war crime tally, asked for once a level)
+
     // this counter will be bumped for every valid scene we generate
     cg.clientFrame++;
 

@@ -74,6 +74,7 @@ bool     G_HitReact_Holding(Actor *self);         // stunned, staggering, down o
 bool     G_HitReact_ClientActs(void);             // single player, with the client's ragdolls on
 bool     G_HitReact_Owns(Actor *self);            // ...and the client's ragdoll acts it out: no stock pain animation
 bool     G_HitReact_Downed(Actor *self);          // on the floor (or getting up)
+void     G_HitReact_ClientBegin(gentity_t *ent); // the war crime tally back to the client
 qboolean G_HitReact_ClientCommand(gentity_t *ent, const char *cmd); // hrfell, hrdownpos, hrstagger, hrgetupyaw, hrhead, hritem
 
 // a round into an enemy's head kills him, whatever health he has left (g_headshotKills)

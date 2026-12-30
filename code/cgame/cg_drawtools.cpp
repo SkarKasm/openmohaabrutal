@@ -1831,24 +1831,55 @@ War crimes (cg_warCrimes)
 
 A shot into an enemy who is dead, or down and dying, counts once for each body, after a grace
 time from when he went down (cg_warCrimeGrace: the rest of a burst that killed him doesn't count).
-A line comes up like a new objective, and the mission's tally goes on its end screen
-(ui_WarCrimes, cl_ui.cpp adds the row).
+A line comes up at the top left, as an item picked up does (cg_warCrimeNotice 2 puts it back in
+the middle of the screen, as a new objective; 0 shows none), and the mission's tally goes on its end
+screen (ui_WarCrimes, cl_ui.cpp adds the row). The server keeps the tally in the game's variables,
+so a save keeps it, through a reload or a restart ("hrwarcrimes" up, "hrwarcount" down).
 ================
 */
-static int  cgWarCrimeTime;
-static char cgWarCrimeLine[64];
+static int      cgWarCrimeTime;
+static char     cgWarCrimeLine[64];
+static qboolean cgWarCrimeAsked; // (the server's tally asked for, this level)
 
 void CG_WarCrime_Add(const char *what)
 {
     cvar_t *n = cgi.Cvar_Get("cg_warCrimeCount", "0", 0);
     int     count = n->integer + 1;
 
+    static cvar_t *notice;
+    if (!notice) {
+        notice = cgi.Cvar_Get("cg_warCrimeNotice", "1", CVAR_ARCHIVE);
+    }
     cgi.Cvar_Set("cg_warCrimeCount", va("%d", count));
     cgi.Cvar_Set("ui_WarCrimes", va("%d", count));
+    cgi.SendClientCommand(va("hrwarcrimes %d", count)); // (the server keeps it in the save)
     Com_sprintf(cgWarCrimeLine, sizeof(cgWarCrimeLine), "War crime: %s (%d this mission)", what, count);
-    cgWarCrimeTime = cg.time ? cg.time : 1;
-    cgi.Printf("%s\n", cgWarCrimeLine);
-    cgi.S_StartLocalSound("objective_text1", qfalse);
+    if (notice->integer == 2) {
+        cgWarCrimeTime = cg.time ? cg.time : 1;
+        cgi.Printf("%s\n", cgWarCrimeLine);
+        cgi.S_StartLocalSound("objective_text1", qfalse);
+    } else if (notice->integer) {
+        cgi.Printf(HUD_MESSAGE_YELLOW "%s\n", cgWarCrimeLine); // (top left, with the pick-ups)
+    } else {
+        cgi.Printf("%s\n", cgWarCrimeLine); // (the console only)
+    }
+}
+
+void CG_WarCrime_Test_f(void)
+{
+    if (cgi.Cvar_Get("cg_goreDebug", "0", 0)->integer) {
+        CG_WarCrime_Add("shooting a dead enemy");
+    }
+}
+
+// the server's word on the tally: at each level's start and each save loaded ("hrwarcount")
+void CG_WarCrime_SetCount(int count)
+{
+    if (cgi.Cvar_Get("cg_goreDebug", "0", 0)->integer) {
+        cgi.Printf("war crimes: the server's tally is %d\n", count);
+    }
+    cgi.Cvar_Set("cg_warCrimeCount", va("%d", count < 0 ? 0 : count));
+    cgi.Cvar_Set("ui_WarCrimes", va("%d", count < 0 ? 0 : count));
 }
 
 // the server's word: he was killed after he gave up ("hrcrime")
@@ -1864,25 +1895,29 @@ void CG_WarCrime_Charge(int entityNum, const char *what)
     CG_WarCrime_Add(!Q_stricmp(what, "surrendered") ? "killing a man who surrendered" : "killing a disarmed man");
 }
 
-// a new mission (its first level): the tally starts again
+// a new level or a save loaded: the server sends the tally once he's in ("hrwarcount"), and starts
+// it again at a mission's first level (g_hitreact.cpp G_HitReact_ClientBegin)
 void CG_WarCrime_NewLevel(const char *mapname)
 {
-    const char *base = strrchr(mapname, '/');
-    size_t      len;
-
-    base = base ? base + 1 : mapname;
-    len  = strlen(base);
-    if (len >= 2 && (base[len - 1] == '1') && (base[len - 2] == 'l' || base[len - 2] == 'L')) {
-        cgi.Cvar_Set("cg_warCrimeCount", "0");
-    }
+    (void)mapname;
     cgi.Cvar_Set("ui_WarCrimes", cgi.Cvar_Get("cg_warCrimeCount", "0", 0)->string);
-    cgWarCrimeTime = 0;
+    cgWarCrimeTime  = 0;
+    cgWarCrimeAsked = qfalse;
+}
+
+void CG_WarCrime_Frame(void)
+{
+    if (!cgWarCrimeAsked && cg.snap && cgs.gametype == GT_SINGLE_PLAYER) {
+        cgWarCrimeAsked = qtrue;
+        cgi.SendClientCommand("hrwarcrimes ?");
+    }
 }
 
 static void CG_DrawWarCrime(void)
 {
     float  c[4] = {1.0f, 0.22f, 0.18f, 1.0f}, x, y, w;
     int    t = cg.time - cgWarCrimeTime;
+
 
     if (!cgWarCrimeTime || t < 0 || t > 4000 || !cgs.media.objectiveFont) {
         return;

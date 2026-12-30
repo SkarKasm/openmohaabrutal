@@ -214,20 +214,28 @@ void UILayout::ProcessCommands(bool bFullLoad)
 }
 
 // MoH Brutal Assault: the mission's end screen gets a War Crimes row (cgame's cg_warCrimes,
-// ui_WarCrimes), added under the kills as the game's own menu is read (its file is left as it is)
+// ui_WarCrimes), added under the kills as the game's own menu is read (its file is left as it is),
+// and the options menu a Mod Features button
 static bool UILayout_LoadStats(Script *script, const char *filename)
 {
-    static const char *row =
+    const char *row =
         "resource\nLabel\n{\ntitle \"War Crimes:\"\nname \"Default\"\nrect 16 240 176 24\n"
         "fgcolor 0.85 0.15 0.12 1.00\nbgcolor 0.50 0.50 0.50 0.00\nborderstyle \"NONE\"\n"
         "font \"facfont-20\"\ntextalign left\n}\n"
         "resource\nLabel\n{\ntitle \"crimes\"\nname \"WarCrimes\"\nrect 192 240 144 24\n"
         "fgcolor 0.85 0.15 0.12 1.00\nbgcolor 0.50 0.50 0.50 0.00\nborderstyle \"NONE\"\n"
         "linkcvar \"ui_WarCrimes\"\nfont \"facfont-20\"\ntextalign left\n}\n";
+    // the options menu gets a Mod Features button (ui/brutal_features.urc, in zz_brutalgore.pk3)
+    static const char *features =
+        "resource\nButton\n{\ntitle \"Mod Features\"\nname \"modfeatures\"\nrect 464 448 168 24\n"
+        "fgcolor 1.00 0.85 0.40 1.00\nbgcolor 0.00 0.00 0.00 0.60\nborderstyle \"NONE\"\n"
+        "font \"facfont-20\"\nclicksound \"sound/menu/apply.wav\"\nstuffcommand \"pushmenu brutal_features\"\n}\n";
     char       *data, *out, *end;
     int         len, rowLen, head;
 
-    if (!filename || (Q_stricmp(filename, "ui/statsscreen_success.urc") && Q_stricmp(filename, "ui/statsscreen_failed.urc"))) {
+    if (filename && !Q_stricmp(filename, "ui/options_main.urc") && FS_ReadFile("ui/brutal_features.urc", NULL) > 0) {
+        row = features;
+    } else if (!filename || (Q_stricmp(filename, "ui/statsscreen_success.urc") && Q_stricmp(filename, "ui/statsscreen_failed.urc"))) {
         return false;
     }
     len = FS_ReadFile(filename, (void **)&data);

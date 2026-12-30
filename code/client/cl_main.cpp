@@ -3705,6 +3705,26 @@ static void CL_GenerateQKey(void)
 CL_Init
 ====================
 */
+/*
+====================
+CL_BrutalFeatures_Init
+
+MoH Brutal Assault: the Mod Features menu's settings (ui/brutal_features.urc), known from the start
+with their defaults, so the menu shows them right before the first level loads them.
+====================
+*/
+static void CL_BrutalFeatures_Init( void ) {
+	static const char *on[] = {
+		"cg_gore", "cg_bloodFX", "cg_bloodRuns", "cg_ragdolls", "cg_ragdollLiving", "cg_ragdollDyingFight",
+		"cg_playerBody", "cg_xrayKill", "g_organDamage", "cg_organVoices", "g_organKillDowned", "g_handDisarm",
+		"g_surrender", "g_prone", "cg_warCrimes", "cg_warCrimeNotice"
+	};
+	for (size_t i = 0; i < sizeof(on) / sizeof(on[0]); i++) {
+		Cvar_Get( on[i], "1", CVAR_ARCHIVE );
+	}
+	Cvar_Get( "g_hitreact", "2", CVAR_ARCHIVE );
+}
+
 void CL_Init( void ) {
 	int start, end;
 
@@ -3732,6 +3752,7 @@ void CL_Init( void ) {
 	cls.realtime = 0;
 
 	CL_InitInput ();
+	CL_BrutalFeatures_Init ();
 
 	if( !L_EventSystemStarted() ) {
 		L_InitEvents();

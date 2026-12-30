@@ -28,6 +28,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "level.h"
 #include "g_phys.h"
 #include "g_spawn.h"
+#include "game.h"
 
 // timings, from RealRTCW-VR (g_vrextras.c), in ms
 #define HR_STUN_MS    1100 // shot and still on his feet: stunned this long...
@@ -313,6 +314,10 @@ bool G_HitReact_Prone(Player *p, usercmd_t *ucmd, bool allowed)
     }
     if (!g_prone->integer || !allowed || p->IsDead() || p->waterlevel >= 2 || p->movetype == MOVETYPE_NOCLIP
         || (p->client->ps.pm_flags & (PMF_TURRET | PMF_CAMERA_VIEW))) {
+        if (hrProne[c].on && p->maxs.z == PRONE_MAXS_Z) {
+            p->maxs.z     = MAXS_Z; // (the same, when something else takes him out of it)
+            p->viewheight = DEFAULT_VIEWHEIGHT;
+        }
         hrProne[c].want = hrProne[c].on = 0;
         p->client->ps.stats[STAT_BRUTAL] = 0;
         return false;
@@ -337,6 +342,11 @@ bool G_HitReact_Prone(Player *p, usercmd_t *ucmd, bool allowed)
         tr         = G_Trace(p->origin, p->mins, mx, p->origin, p, MASK_PLAYERSOLID, qtrue, "prone up");
         if (!tr.startsolid && !tr.allsolid) {
             hrProne[c].on = 0;
+            // back to his standing (or crouching) size and eyes: left at pmove's prone 20, the player's
+            // flags read that as the stock low view (PMF_VIEW_PRONE) and kept him there, every frame,
+            // so he ran upright with his eyes on the ground until the legs state next set a height
+            p->maxs.z     = mx.z;
+            p->viewheight = ucmd && ucmd->upmove < 0 ? CROUCH_VIEWHEIGHT : DEFAULT_VIEWHEIGHT;
             if (g_hitreact_debug->integer) {
                 gi.Printf("hitreact: player %d gets up\n", c);
             }
@@ -1822,6 +1832,20 @@ qboolean G_HitReact_ClientCommand(gentity_t *ent, const char *cmd)
         }
         return qtrue;
     }
+    if (!Q_stricmp(cmd, "hrwarcrimes")) {
+        // the client's tally of war crimes: kept in the game's variables, so a save keeps it
+        if (g_gametype->integer == GT_SINGLE_PLAYER && gi.Argc() >= 2 && !strcmp(gi.Argv(1), "?")) {
+            // (the client asks, once it's up: a count sent as he came in can arrive before it is)
+            ScriptVariable *v = game.Vars()->GetVariable("brutal_warcrimes");
+            gi.SendServerCommand(ent - g_entities, "hrwarcount %d", v ? v->intValue() : 0);
+        } else if (g_gametype->integer == GT_SINGLE_PLAYER && gi.Argc() >= 2) {
+            game.Vars()->SetVariable("brutal_warcrimes", atoi(gi.Argv(1)));
+            if (g_hitreact_debug->integer) {
+                gi.Printf("hitreact: war crimes now %s\n", gi.Argv(1));
+            }
+        }
+        return qtrue;
+    }
     if (!Q_stricmp(cmd, "hrhead")) {
         HR_HeadShot(gi.Argc() >= 2 ? atoi(gi.Argv(1)) : 0);
         return qtrue;
@@ -2006,4 +2030,47 @@ qboolean G_HitReact_ClientCommand(gentity_t *ent, const char *cmd)
         return qtrue;
     }
     return qfalse;
+}
+
+/*
+===============
+G_HitReact_ClientBegin
+
+He's in, on a new level or from a save: the client gets the war crime tally back ("hrwarcount").
+A mission's first level starts the tally again, once: the game's variables (kept in a save, and
+from level to level) remember which first level last did, so a save of it doesn't start it again.
+===============
+*/
+void G_HitReact_ClientBegin(gentity_t *ent)
+{
+    ScriptVariable *v;
+    int             n = 0;
+    const char     *base;
+    char            name[MAX_QPATH];
+    size_t          len;
+
+    if (g_gametype->integer != GT_SINGLE_PLAYER || !ent || !ent->client) {
+        return;
+    }
+    base = strrchr(level.mapname.c_str(), '/');
+    Q_strncpyz(name, base ? base + 1 : level.mapname.c_str(), sizeof(name));
+    len = strlen(name);
+    if (len > 4 && !Q_stricmp(name + len - 4, ".bsp")) {
+        name[len -= 4] = 0;
+    }
+    if (len >= 2 && name[len - 1] == '1' && (name[len - 2] == 'l' || name[len - 2] == 'L')) {
+        v = game.Vars()->GetVariable("brutal_warcrimes_from");
+        if (!v || Q_stricmp(v->stringValue().c_str(), name)) {
+            game.Vars()->SetVariable("brutal_warcrimes", 0);
+            game.Vars()->SetVariable("brutal_warcrimes_from", name);
+        }
+    }
+    v = game.Vars()->GetVariable("brutal_warcrimes");
+    if (v) {
+        n = v->intValue();
+    }
+    if (g_hitreact_debug && g_hitreact_debug->integer) {
+        gi.Printf("hitreact: war crimes %d (map %s)\n", n, name);
+    }
+    gi.SendServerCommand(ent - g_entities, "hrwarcount %d", n);
 }
