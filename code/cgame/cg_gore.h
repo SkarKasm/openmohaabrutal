@@ -127,6 +127,9 @@ int         Gore_ShotOn( int body, const float *pose, const goreShot_t *r, const
 // how near its way passed to his backbone, hips to neck (units); names: 32 characters a bone
 float       Gore_FromSpine( int body, const float *pose, const float from[3], const float to[3], const char *names );
 // how near a round passed to the middle of his neck (1e9: above or below it)
+// how near a round's way (from, along dir, reach units) passes to a bone and the one after it, as he is posed
+// (units; 1e9: no such bone)
+float       Gore_PassesBone( int body, const float *pose, const float from[3], const float dir[3], float reach, int bone );
 float       Gore_FromNeck( int body, const float *pose, const float from[3], const float to[3], const char *names );
 // how near the round passed to the stretch f0..f1 of the line from boneA to boneB (units; 1e9: not near it)
 float       Gore_FromBone( int body, const float *pose, const float from[3], const float to[3], const char *names,

@@ -4267,28 +4267,74 @@ int Gore_ShotOn( int body, const float *pose, const goreShot_t *r, const float d
 	const V3 a = ToV3( r->entry ), d = gore::norm( ToV3( dir ) );
 	const float step = b->vb.cell * 0.5f / METRES;
 	int in[2] = { -1, -1 };
+	// At each step along its way, the bones of the other parts of him that the round passes near (not only
+	// the nearest one: a round along a raised arm stays nearest that arm while it goes on past his face,
+	// into his head, his neck or his chest), nearest first: is it inside one of them, as he is posed?
+	struct Cand { float dist; int bone, child; };
 	for ( float t = step; t <= reach; t += step ) {
 		const V3 p = a + d * t;
-		int bone, child;
-		if ( !NearBone( m, pose, p, bone, child ) ) {
-			continue;
+		Cand cand[4];
+		int nc = 0;
+		for ( int i = 0; i < m->numBones; i++ ) {
+			const int pa = m->parents[i];
+			if ( pa < 0 || ( m->flags[i] & 1 ) || ( m->flags[pa] & 1 ) ) {
+				continue;
+			}
+			const int part = PartOf( m, pa );
+			// (his head and his neck are one with his chest: that is told by the server's own scoring)
+			if ( part == was || ( ( was == 0 || was == 5 ) && ( part == 0 || part == 5 ) ) ) {
+				continue;
+			}
+			const float dist = SegDist( p, ToV3( pose + pa * 12 + 9 ), ToV3( pose + i * 12 + 9 ) );
+			if ( dist > 14.0f ) {
+				continue;
+			}
+			int k = nc < 4 ? nc++ : 3;
+			if ( k == 3 && nc == 4 && dist >= cand[3].dist ) {
+				continue;
+			}
+			cand[k] = { dist, pa, i };
+			for ( ; k > 0 && cand[k].dist < cand[k - 1].dist; k-- ) {
+				std::swap( cand[k], cand[k - 1] );
+			}
 		}
-		const int part = PartOf( m, bone );
-		// (his head and his neck are one with his chest: that is told by the server's own scoring)
-		if ( part == was || ( ( was == 0 || was == 5 ) && ( part == 0 || part == 5 ) ) ) {
-			continue;
+		for ( int k = 0; k < nc; k++ ) {
+			const int bone = cand[k].bone, part = PartOf( m, bone );
+			const V3 q = Point( Mul( m->rest[bone], Inverse( PoseBone( pose, bone ) ) ), p ) * METRES;
+			const int c = BoneCell( b->vb, q );
+			// (a cell of his that no one bone owns, between them, counts as the part it's found by)
+			if ( c < 0 || !b->vb.filled( c ) || ( b->vb.boneOf[c] < m->numBones && PartOf( m, b->vb.boneOf[c] ) != part ) ) {
+				continue;
+			}
+			in[0] = bone;
+			in[1] = cand[k].child;
+			const float at[3] = { p.x, p.y, p.z };
+			return Shoot( body, pose, at, dir, radiusIn, radiusOut, energy, small != 0, out, in );
 		}
-		const V3 q = Point( Mul( m->rest[bone], Inverse( PoseBone( pose, bone ) ) ), p ) * METRES;
-		const int c = BoneCell( b->vb, q );
-		if ( c < 0 || !b->vb.filled( c ) || b->vb.boneOf[c] >= m->numBones || PartOf( m, b->vb.boneOf[c] ) != part ) {
-			continue;
-		}
-		in[0] = bone;
-		in[1] = child;
-		const float at[3] = { p.x, p.y, p.z };
-		return Shoot( body, pose, at, dir, radiusIn, radiusOut, energy, small != 0, out, in );
 	}
 	return 0;
+}
+
+float Gore_PassesBone( int body, const float *pose, const float from[3], const float dir[3], float reach, int bone ) {
+	Body *b = GetBody( body );
+	Model *m = b ? GetModel( b->model ) : nullptr;
+	float best = 1e9f;
+	if ( !m || !pose || bone < 0 || bone >= m->numBones ) {
+		return best;
+	}
+	int child = -1;
+	for ( int i = 0; i < m->numBones; i++ ) {
+		if ( m->parents[i] == bone ) {
+			child = i;
+			break;
+		}
+	}
+	const V3 a = ToV3( from ), d = gore::norm( ToV3( dir ) ), lo = ToV3( pose + bone * 12 + 9 );
+	const V3 hi = child >= 0 ? ToV3( pose + child * 12 + 9 ) : lo;
+	for ( float t = 0; t <= reach; t += 0.5f ) {
+		best = std::min( best, SegDist( a + d * t, lo, hi ) );
+	}
+	return best;
 }
 
 // how near the round passed to his backbone, from his hips to his neck (units), its way as he is posed

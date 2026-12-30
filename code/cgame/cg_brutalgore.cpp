@@ -1484,6 +1484,7 @@ What a round is about to go through (the kill cam has to know before it is shown
 g_organsOnly nobody else does), and does it kill or put him down for good (g_hitreact.cpp HR_OrganShot)
 =================
 */
+static int bgHeadOn; // BG_Shot: the round went on, past what it hit first, through his head
 static int bgForeseen, bgForeseenEnt = -1;      // (it is what is told of it when its bullet gets there)
 
 qboolean CG_BrutalGore_XRayFatal(int entityNum, const vec3_t point, const vec3_t dir, int location, int calibre)
@@ -1612,6 +1613,9 @@ static void BG_Organs(int entityNum, bgEnt_t *e, bgModel_t *m, const goreShot_t 
     }
     if ((r->boneCells > 0 && BG_BackHit(e, m, r->entry, r->exit)) || (on && on->boneCells > 0 && BG_BackHit(e, m, on->entry, on->exit))) {
         kinds |= BG_ORG_BACK;
+    }
+    if (bgHeadOn) {
+        kinds |= BG_ORG_BRAIN;
     }
     if (bgForeseenEnt == entityNum) {
         kinds |= bgForeseen;
@@ -1840,14 +1844,27 @@ static void BG_Shot(int entityNum, const vec3_t where, const vec3_t dir, int dam
             r.exited ? "out the back" : "stayed in"
         );
     }
-    if (!e->dead && !BG_IsPlayer(entityNum) && (BG_ThroughHead(e, m, &r) || (on && BG_ThroughHead(e, m, &r2)))) {
+    // Through his hand or his arm, and on past it into his head: his head's voxels may not be his body's (it can be
+    // a model of its own), so it goes by where his skull is, as he is posed, on the round's way past the arm
+    bgHeadOn = 0;
+    if (m->head >= 0 && !BG_ThroughHead(e, m, &r) && !(on && BG_ThroughHead(e, m, &r2))) {
+        float reach = calibre == BG_CALIBRE_PISTOL ? 40.0f : calibre == BG_CALIBRE_PELLET ? 24.0f : calibre == BG_CALIBRE_HEAVY ? 100.0f : 75.0f;
+        float near  = Gore_PassesBone(e->body, e->pose, r.exited ? r.exit : r.entry, d, reach, m->head);
+        if (near < 4.0f) {
+            bgHeadOn = 1;
+            if (cg_goreDebug->integer) {
+                cgi.Printf("brutal gore: %d: and on into his head (%.1f units from the middle of it)\n", entityNum, near);
+            }
+        }
+    }
+    if (!e->dead && !BG_IsPlayer(entityNum) && (bgHeadOn || BG_ThroughHead(e, m, &r) || (on && BG_ThroughHead(e, m, &r2)))) {
         cgi.SendClientCommand(va("hrhead %d", entityNum));
     }
     if (e->dead && !BG_IsPlayer(entityNum)) {
         // a man dying on the ground, still fighting it (cg_ragdollDyingFight): a round through his head or his
         // heart ends it there and then
         int k = BG_KindsOnWay(e, r.entry, r.exit) | (on ? BG_KindsOnWay(e, r2.entry, r2.exit) : 0);
-        if (BG_ThroughHead(e, m, &r) || (on && BG_ThroughHead(e, m, &r2))) {
+        if (bgHeadOn || BG_ThroughHead(e, m, &r) || (on && BG_ThroughHead(e, m, &r2))) {
             k |= BG_ORG_BRAIN;
         }
         if (k & (BG_ORG_BRAIN | BG_ORG_HEART)) {
@@ -1861,6 +1878,7 @@ static void BG_Shot(int entityNum, const vec3_t where, const vec3_t dir, int dam
     if (!e->dead && !BG_IsPlayer(entityNum)) {
         BG_Organs(entityNum, e, m, &r, on ? &r2 : NULL, location);
     }
+    bgHeadOn = 0;
     {
         // the wound keeps bleeding (a jet out of an artery, or where the round came out)
         qboolean artery = location == HITLOC_NECK || location == HITLOC_HEAD || location == HITLOC_R_LEG_UPPER
@@ -4178,6 +4196,60 @@ void CG_BrutalGore_Test_f(void)
     trace_t tr;
     int     n = cgi.Argc() > 1 ? atoi(cgi.Argv(1)) : 1, i;
 
+    // "goretest along <ent> <boneA> <boneB> [offset]": a rifle round into that living man, through bone A and on
+    // along the way to bone B (as he is posed now), its hit as from the server: a hand into his head, an arm
+    // into his neck (g_hitreact_debug, cg_goreDebug)
+    if (cgi.Argc() > 4 && !Q_stricmp(cgi.Argv(1), "along")) {
+        int        num = atoi(cgi.Argv(2)), ia = -1, ib = -1, j;
+        float      off = cgi.Argc() > 5 ? atof(cgi.Argv(5)) : 0;
+        bgEnt_t   *e   = BG_Ent(num);
+        bgModel_t *m;
+        vec3_t     a, b, u, pw, dw;
+        if (!e || e->model < 0 || !BG_Pose(e)) {
+            cgi.Printf("goretest along: %d not drawn, or no body yet (shoot him once first)\n", num);
+            return;
+        }
+        m = &bgModels[e->model];
+        {
+            char na[64], nb[64], *c;
+            Q_strncpyz(na, cgi.Argv(3), sizeof(na));
+            Q_strncpyz(nb, cgi.Argv(4), sizeof(nb));
+            for (c = na; *c; c++) {
+                if (*c == '_') {
+                    *c = ' ';
+                }
+            }
+            for (c = nb; *c; c++) {
+                if (*c == '_') {
+                    *c = ' ';
+                }
+            }
+            for (j = 0; j < m->numBones; j++) {
+                if (!Q_stricmp(m->names[j], na)) {
+                    ia = j;
+                }
+                if (!Q_stricmp(m->names[j], nb)) {
+                    ib = j;
+                }
+            }
+        }
+        if (ia < 0 || ib < 0) {
+            cgi.Printf("goretest along: no such bones\n");
+            return;
+        }
+        VectorCopy(e->pose + ia * 12 + 9, a);
+        VectorCopy(e->pose + ib * 12 + 9, b);
+        b[2] += off;
+        VectorSubtract(b, a, u);
+        VectorNormalize(u);
+        VectorMA(a, -3, u, a);
+        BG_ToWorld(e->origin, e->axis, e->scale, a, pw, qfalse);
+        BG_ToWorld(e->origin, e->axis, e->scale, u, dw, qtrue);
+        VectorNormalize(dw);
+        cgi.Printf("goretest along: %d through %s towards %s\n", num, cgi.Argv(3), cgi.Argv(4));
+        BG_Shot(num, pw, dw, 75, Q_stristr(cgi.Argv(3), "Hand") ? HITLOC_L_HAND : HITLOC_L_ARM_LOWER, BG_CALIBRE_RIFLE);
+        return;
+    }
     // "goretest corpse [n]": n rounds from the eye into the nearest dead body's middle, the way
     // a bullet's path from the server is taken (BG_Path)
     if (cgi.Argc() > 1 && !Q_stricmp(cgi.Argv(1), "corpse")) {
