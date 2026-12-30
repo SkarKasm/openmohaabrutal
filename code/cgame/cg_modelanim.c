@@ -1011,11 +1011,10 @@ void CG_ModelAnim(centity_t *cent, qboolean bDoShaderTime)
         return;
     }
 
-    // Brutally MoHAA: in the sniper kill cam, no glow models (a sprite, or a model named as a glint, glare,
-    // flare, corona or glow) on anyone but the player: such a glow, placed at the enemy snipers by another
-    // mod (War Chest Restored) and sized to be seen from far off, whited the view out as the camera came to him
-    if (CG_XRay_Active() && s1->number != cg.snap->ps.clientNum && s1->parent != cg.snap->ps.clientNum
-        && !CG_XRay_IsTarget(s1->number) && CG_XRay_GlowModel(s1->modelindex)) {
+    // Brutally MoHAA: in the sniper kill cam, no sniper glint (War Chest Restored's: CG_XRay_GlowModel),
+    // the glow it puts on the hand of an enemy sniper, sized for the player far off
+    if (CG_XRay_Active() && s1->parent != ENTITYNUM_NONE && s1->parent != cg.snap->ps.clientNum
+        && CG_XRay_GlowModel(s1->modelindex)) {
         return;
     }
 
@@ -1297,20 +1296,6 @@ void CG_ModelAnim(centity_t *cent, qboolean bDoShaderTime)
         // hide all surfaces while zooming or if the viewmodel shouldn't be shown
         for (i = 0; i < MAX_MODEL_SURFACES; i++) {
             model.surfaces[i] |= MDL_SURFACE_NODRAW;
-        }
-    }
-
-    // Brutally MoHAA: the scope lens on the enemy snipers' rifles (their glare, all over the sniper
-    // missions) is not drawn in the sniper kill cam, where it blinded the view at the man shot
-    if (CG_XRay_Active() && model.tiki && s1->parent != cg.snap->ps.clientNum) {
-        static dtiki_t *lensTiki;
-        static int      lensSurface = -1;
-        if (lensTiki != model.tiki) {
-            lensTiki    = model.tiki;
-            lensSurface = cgi.Surface_NameToNum(model.tiki, "lens");
-        }
-        if (lensSurface >= 0 && lensSurface < MAX_MODEL_SURFACES) {
-            model.surfaces[lensSurface] |= MDL_SURFACE_NODRAW;
         }
     }
 

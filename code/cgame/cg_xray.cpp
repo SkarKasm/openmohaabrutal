@@ -351,30 +351,19 @@ void CG_XRay_Stop(void)
 
 qboolean CG_XRay_GlowModel(int modelindex)
 {
-    int *known = xrGlowKnown;
     // 0 not looked at, 1 no, 2 yes (looked at again on each level: CG_XRay_Init)
+    int        *known = xrGlowKnown;
     const char *name;
-    char        low[MAX_QPATH];
-    int         i, n;
 
     if (modelindex <= 0 || modelindex >= MAX_MODELS) {
         return qfalse;
     }
     if (!known[modelindex]) {
-        name = CG_ConfigString(CS_MODELS + modelindex);
-        for (i = 0; name && name[i] && i < MAX_QPATH - 1; i++) {
-            low[i] = tolower((unsigned char)name[i]);
-        }
-        low[i] = 0;
-        n      = i;
-        known[modelindex] = (n > 4 && !strcmp(low + n - 4, ".spr")) || strstr(low, "glint") || strstr(low, "glare")
-                                || strstr(low, "flare") || strstr(low, "corona") || strstr(low, "glow")
-                                || strstr(low, "lensfl") || strstr(low, "shine")
-                              ? 2
-                              : 1;
-        if (known[modelindex] == 2) {
-            cgi.DPrintf("kill cam: %s not shown in it\n", name);
-        }
+        // War Chest Restored's sniper glint (global/sniperglint.scr): a searchlight's glow on the sniper's
+        // left hand, scaled up to thirty times by how far he is from the player, so that it shows from far
+        // off. The kill cam's camera goes right up to him: there it filled the view white
+        name              = CG_ConfigString(CS_MODELS + modelindex);
+        known[modelindex] = name && strstr(name, "searchlight.tik") ? 2 : 1;
     }
     return known[modelindex] == 2;
 }
@@ -675,7 +664,6 @@ qboolean CG_XRay_Begin(int entityNum, const vec3_t point, const vec3_t dir, int 
     // his rifle's sound, if the game didn't get to it before the clock stopped
     xrMute.entity = CG_PlayerBody_Rifle();
     xr.phase      = XR_FLY1;
-    CG_FreeTempModelsAwayFrom(cg.predicted_player_state.origin, 160);
     if (CG_PlayerBody_Muzzle(xr.muzzle)) {
         XR_PlaceMuzzle();
     }
@@ -731,7 +719,6 @@ qboolean CG_XRay_Rocket(int entityNum, const vec3_t start, const vec3_t hit, int
     xr.lastMs      = cgi.Milliseconds();
     xrMute.entity  = ENTITYNUM_NONE;
     xr.phase       = XR_FLY1;
-    CG_FreeTempModelsAwayFrom(cg.predicted_player_state.origin, 160);
     // he is only shown firing it if he still stands where he did, and as he did
     AngleVectors(cg.refdefViewAngles, view, NULL, NULL);
     if (Distance(cg.predicted_player_state.origin, start) < 150 && DotProduct(view, xr.dir) > 0.93f) {

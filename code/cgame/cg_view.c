@@ -1061,10 +1061,7 @@ void CG_DrawActiveFrame(int serverTime, int frameTime, stereoFrame_t stereoView,
     }
 
     if (vss_draw->integer) {
-        if (!CG_XRay_Active()) {
-            // (Brutally MoHAA: no gun smoke in the sniper kill cam: frozen as the clock stops, it hid the man)
-            CG_AddVSSSources();
-        }
+        CG_AddVSSSources();
     }
 
     CG_AddBulletTracers();
