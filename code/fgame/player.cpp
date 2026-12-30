@@ -4063,7 +4063,6 @@ void Player::ClientMove(usercmd_t *ucmd)
     if (prone) {
         client->ps.pm_flags &= ~(PMF_DUCKED | PMF_VIEW_PRONE | PMF_VIEW_DUCK_RUN | PMF_VIEW_JUMP_START);
     }
-    G_HitReact_QuickGrenade(this, ucmd); // (G: holds the fire button for the throw)
 
     switch (movecontrol) {
     case MOVECONTROL_USER:
@@ -4513,6 +4512,10 @@ void Player::ClientThink(void)
     if (g_gametype->integer != GT_SINGLE_PLAYER && dm_team == TEAM_SPECTATOR && !IsSpectator()) {
         Spectator();
     }
+
+    // Brutally MoHAA: G (g_hitreact.cpp) holds the fire button for the throw. Here, before the buttons
+    // are read: in ClientMove it came after, and only held where the same command ran again (a slow frame)
+    G_HitReact_QuickGrenade(this, current_ucmd);
 
     last_ucmd = *current_ucmd;
 

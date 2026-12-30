@@ -105,7 +105,10 @@ void UICheckBox::Draw()
     }
 
     float titleX = m_indent * 1.5f + m_check_width;
-    float titleY = (m_frame.size.height / m_vVirtualScale[1] - getTitleHeight()) * 0.5f - 1.0f;
+    // Brutally MoHAA: the title's height is in screen pixels (getTitleHeight scales it), the frame's taken
+    // back to virtual units here: in a virtualres menu at a high resolution the title sat above the box,
+    // cut off by its frame
+    float titleY = (m_frame.size.height - getTitleHeight()) / m_vVirtualScale[1] * 0.5f - 1.0f;
     return DrawTitle(titleX, titleY);
 }
 

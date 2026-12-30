@@ -371,4 +371,16 @@ font "facfont-20"
 clicksound "sound/menu/apply.wav"
 stuffcommand "popmenu 0; sighttool"
 }
+resource
+Label
+{
+title "Closes this menu, then use the keys shown on screen"
+name "sighttoolhelp"
+rect 330 442 300 14
+fgcolor 0.75 0.75 0.75 1.00
+bgcolor 0.50 0.50 0.50 0.00
+borderstyle "NONE"
+font "verdana-12"
+textalign left
+}
 end.

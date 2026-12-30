@@ -887,7 +887,7 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 	}
 
 	RB_ShadowFinish();
-	if (!(backEnd.refdef.rdflags & RDF_HUD)) {
+	if (!(backEnd.refdef.rdflags & (RDF_HUD | RDF_NOFLARES))) {
 		RB_RenderFlares();
 		R_DrawLensFlares();
 	}

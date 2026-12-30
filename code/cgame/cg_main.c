@@ -900,6 +900,14 @@ void CG_DrawActive(stereoFrame_t stereoView)
         VectorMA(cg.refdef.vieworg, -separation, cg.refdef.viewaxis[1], cg.refdef.vieworg);
     }
 
+    // Brutally MoHAA: no lens flares in the sniper kill cam (the sun's, the lights', the German snipers'
+    // glare): they blinded it where the round got to him
+    if (CG_XRay_Active()) {
+        cg.refdef.rdflags |= RDF_NOFLARES;
+    } else {
+        cg.refdef.rdflags &= ~RDF_NOFLARES;
+    }
+
     // draw 3D view
     cgi.R_RenderScene(&cg.refdef);
 

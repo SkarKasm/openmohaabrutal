@@ -253,49 +253,72 @@ qboolean CG_Ads_ToolKey(int key, qboolean down)
 void CG_Ads_ToolDraw(void)
 {
     static const char *help[] = {
-        "Arrows: rear sight     I J K L: front sight     U O: both up/down",
-        "PgUp PgDn: eye distance     , . : lean     [ ]: step smaller/bigger",
-        "Enter: keep for this gun     Backspace: back as it came     F10: leave",
+        "Your gun is held at the eye. Move its sights until they line up on the green cross.",
+        "Arrow keys: move the rear sight          I J K L: move the front sight",
+        "U O: both sights up or down               PgUp PgDn: eye closer or farther",
+        ", and . : lean the gun                     [ and ]: smaller or bigger steps",
+        "Enter: keep this for the gun (kept after a restart)",
+        "Backspace: put this gun back as it came      F10: leave the sight tool",
+        "Other guns: leave with F10, take the gun out, then open the tool again.",
     };
-    float c[4] = {1, 0.85f, 0.4f, 1}, y = 120, x = 20;
+    static qhandle_t white;
+    float c[4] = {1, 0.85f, 0.4f, 1}, k, x, y, lh, f[6];
     char  line[256];
+    int   n = sizeof(help) / sizeof(help[0]);
 
     if (!adsTool || !cgs.media.objectiveFont) {
         return;
     }
+    if (!white) {
+        white = cgi.R_RegisterShader("brutalgore/white2d");
+    }
+    // big enough to read at any resolution: 1 at 720 lines, 1.5 at 1080
+    k  = cgs.glconfig.vidHeight / 720.0f;
+    if (k < 1) {
+        k = 1;
+    }
+    if (k < cgs.uiHiResScale[1]) {
+        k = cgs.uiHiResScale[1];
+    }
+    vec2_t sc = {k, k};
+    // (the text is placed in units the font scale multiplies; the panel in pixels)
+    lh = 20;
+    x  = 24;
+    y  = 110;
+    {
+        float bg[4] = {0, 0, 0, 0.6f};
+        cgi.R_SetColor(bg);
+        cgi.R_DrawStretchPic((x - 10) * k, (y - 8) * k, 700 * k, (lh * (n + 3) + 16) * k, 0, 0, 1, 1, white);
+    }
     cgi.R_SetColor(c);
-    Com_sprintf(line, sizeof(line), "SIGHT TOOL: %s", adsGun ? adsGun->name : "this gun has no sights to line up");
-    cgi.R_DrawString(cgs.media.objectiveFont, line, x, y, -1, cgs.uiHiResScale);
+    Com_sprintf(line, sizeof(line), "SIGHT TOOL: %s", adsGun ? adsGun->name : "this gun has no sights to line up (take out another gun)");
+    cgi.R_DrawString(cgs.media.objectiveFont, line, x, y, -1, sc);
     if (adsGun) {
-        float f[6];
+        float kept[6];
+        Ads_ReadFix(adsGun, kept);
         if (adsEdited) {
             memcpy(f, adsEdit, sizeof(f));
         } else {
-            Ads_ReadFix(adsGun, f);
+            memcpy(f, kept, sizeof(f));
         }
-        Com_sprintf(line, sizeof(line), "rear %+.2f %+.2f   front %+.2f %+.2f   eye %+.1f   lean %+.1f   step %.2f", f[0], -f[1], f[2], -f[3], f[4], f[5], adsStep);
-        cgi.R_DrawString(cgs.media.objectiveFont, line, x, y + 18, -1, cgs.uiHiResScale);
+        Com_sprintf(line, sizeof(line), "rear %+.2f %+.2f    front %+.2f %+.2f    eye %+.1f    lean %+.1f    step %.2f%s", f[0], -f[1], f[2], -f[3], f[4], f[5], adsStep, memcmp(f, kept, sizeof(f)) ? "    (not kept yet: Enter)" : "");
+        cgi.R_DrawString(cgs.media.objectiveFont, line, x, y + lh, -1, sc);
     }
-    c[0] = c[1] = c[2] = 0.9f;
+    c[0] = c[1] = c[2] = 0.92f;
     cgi.R_SetColor(c);
-    for (int i = 0; i < 3; i++) {
-        cgi.R_DrawString(cgs.media.objectiveFont, help[i], x, y + 44 + i * 16, -1, cgs.uiHiResScale);
+    for (int i = 0; i < n; i++) {
+        cgi.R_DrawString(cgs.media.objectiveFont, help[i], x, y + lh * (i + 2.5f), -1, sc);
     }
-    cgi.R_SetColor(NULL);
     {
         // the middle of the screen, where the sights should meet
-        float w = 6, h = 1;
+        float w = 10 * k, h = 2 * k;
         float cx = cgs.glconfig.vidWidth * 0.5f, cy = cgs.glconfig.vidHeight * 0.5f;
-        float g[4] = {0.2f, 1, 0.3f, 0.8f};
-        static qhandle_t white;
-        if (!white) {
-            white = cgi.R_RegisterShader("brutalgore/white2d");
-        }
+        float g[4] = {0.2f, 1, 0.3f, 0.85f};
         cgi.R_SetColor(g);
         cgi.R_DrawStretchPic(cx - w, cy - h * 0.5f, w * 2, h, 0, 0, 1, 1, white);
         cgi.R_DrawStretchPic(cx - h * 0.5f, cy - w, h, w * 2, 0, 0, 1, 1, white);
-        cgi.R_SetColor(NULL);
     }
+    cgi.R_SetColor(NULL);
 }
 
 void CG_Ads_Init(void)

@@ -63,6 +63,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #define RDF_NOWORLDMODEL	0x0001		// used for player configuration screen
 #define RDF_HUD				0x0002
 #define RDF_HYPERSPACE		0x0004		// teleportation effect
+#define RDF_NOFLARES		0x0008		// Brutally MoHAA: no lens flares, sun or lights (the sniper kill cam)
 
 typedef struct {
 	vec3_t		xyz;

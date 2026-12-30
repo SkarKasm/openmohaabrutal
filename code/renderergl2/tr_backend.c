@@ -1232,7 +1232,9 @@ const void	*RB_DrawSurfs( const void *data ) {
 		RB_ShadowFinish();		
 
 		// add light flares on lights that aren't obscured
-		RB_RenderFlares();
+		if (!(backEnd.refdef.rdflags & RDF_NOFLARES)) {
+			RB_RenderFlares();
+		}
 	}
 
 	if (glRefConfig.framebufferObject && tr.renderCubeFbo && backEnd.viewParms.targetFbo == tr.renderCubeFbo)

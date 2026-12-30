@@ -8,11 +8,11 @@ brutalgore/flesh
 	nopicmip
 	cull none
 	{
-		map $whiteimage
+		map *white
 		rgbGen lightingSpherical
 	}
 	{
-		map $whiteimage
+		map *white
 		blendFunc GL_DST_COLOR GL_ZERO
 		rgbGen vertex
 	}
@@ -25,7 +25,7 @@ brutalgore/soak
 	nopicmip
 	polygonOffset
 	{
-		map $whiteimage
+		map *white
 		blendFunc GL_DST_COLOR GL_ZERO
 		rgbGen exactVertex
 	}
@@ -39,7 +39,7 @@ brutalgore/inside
 	nopicmip
 	cull back
 	{
-		map $whiteimage
+		map *white
 		rgbGen const 0.14 0.0085 0.0065
 	}
 }
@@ -63,7 +63,7 @@ brutalgore/bloodrope
 	nopicmip
 	cull none
 	{
-		map $whiteimage
+		map *white
 		blendFunc blend
 		rgbGen vertex
 		alphaGen vertex
@@ -123,7 +123,7 @@ brutalgore/xrayback
 	nopicmip
 	cull back
 	{
-		map $whiteimage
+		map *white
 		blendFunc blend
 		rgbGen const 0.055 0.012 0.012
 		alphaGen const 0.80
@@ -135,7 +135,7 @@ brutalgore/xraybone
 	nopicmip
 	cull none
 	{
-		map $whiteimage
+		map *white
 		rgbGen exactVertex
 	}
 }
@@ -161,7 +161,7 @@ brutalgore/bullet
 		rgbGen exactVertex
 	}
 	{
-		map $whiteimage
+		map *white
 		blendFunc GL_SRC_ALPHA GL_ONE
 		rgbGen const 1.0 0.86 0.68
 		alphaGen vertex
@@ -201,7 +201,7 @@ brutalgore/bulletglow
 	cull none
 	sort nearest
 	{
-		map $whiteimage
+		map *white
 		blendFunc GL_ONE GL_ONE
 		noDepthTest
 		rgbGen exactVertex
@@ -228,9 +228,9 @@ brutalgore/white2d
 	nopicmip
 	nomipmaps
 	{
-		map $whiteimage
+		map *white
 		blendFunc blend
-		rgbGen vertex
+		rgbGen exactVertex
 		alphaGen vertex
 	}
 }
