@@ -30,6 +30,8 @@ Springfield (models/ammo/springfieldclip), read when it is first needed: nothing
 
 #include <math.h>
 
+static int xrGlowKnown[MAX_MODELS]; // CG_XRay_GlowModel
+
 enum { XR_OFF, XR_MUZZLE, XR_FLY1, XR_FLY2, XR_NEAR, XR_BODY, XR_LINGER, XR_AFTER };
 
 #define XR_BEFORE   18.0f   // the bullet is this far short of where it hit him when he's first seen through
@@ -307,6 +309,7 @@ CG_XRay_Init / CG_XRay_Stop
 */
 void CG_XRay_Init(void)
 {
+    memset(xrGlowKnown, 0, sizeof(xrGlowKnown));
     cg_xrayKill    = cgi.Cvar_Get("cg_xrayKill", "1", CVAR_ARCHIVE);       // 0: no kill cam
     cg_xrayChance  = cgi.Cvar_Get("cg_xrayChance", "1", CVAR_ARCHIVE);     // how many of the kills have one (0 to 1)
     cg_xrayBest    = cgi.Cvar_Get("cg_xrayBest", "1", CVAR_ARCHIVE);       // 1: the good kills (XR_Good), and some of the rest; 0: all alike
@@ -344,6 +347,36 @@ void CG_XRay_Stop(void)
     memset(xrChips, 0, sizeof(xrChips));
     memset(xrPuffs, 0, sizeof(xrPuffs));
     cgi.Cvar_Set("com_killCam", "0");
+}
+
+qboolean CG_XRay_GlowModel(int modelindex)
+{
+    int *known = xrGlowKnown;
+    // 0 not looked at, 1 no, 2 yes (looked at again on each level: CG_XRay_Init)
+    const char *name;
+    char        low[MAX_QPATH];
+    int         i, n;
+
+    if (modelindex <= 0 || modelindex >= MAX_MODELS) {
+        return qfalse;
+    }
+    if (!known[modelindex]) {
+        name = CG_ConfigString(CS_MODELS + modelindex);
+        for (i = 0; name && name[i] && i < MAX_QPATH - 1; i++) {
+            low[i] = tolower((unsigned char)name[i]);
+        }
+        low[i] = 0;
+        n      = i;
+        known[modelindex] = (n > 4 && !strcmp(low + n - 4, ".spr")) || strstr(low, "glint") || strstr(low, "glare")
+                                || strstr(low, "flare") || strstr(low, "corona") || strstr(low, "glow")
+                                || strstr(low, "lensfl") || strstr(low, "shine")
+                              ? 2
+                              : 1;
+        if (known[modelindex] == 2) {
+            cgi.DPrintf("kill cam: %s not shown in it\n", name);
+        }
+    }
+    return known[modelindex] == 2;
 }
 
 qboolean CG_XRay_Active(void)

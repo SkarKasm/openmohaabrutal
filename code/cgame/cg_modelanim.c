@@ -1011,6 +1011,14 @@ void CG_ModelAnim(centity_t *cent, qboolean bDoShaderTime)
         return;
     }
 
+    // Brutally MoHAA: in the sniper kill cam, no glow models (a sprite, or a model named as a glint, glare,
+    // flare, corona or glow) on anyone but the player: such a glow, placed at the enemy snipers by another
+    // mod (War Chest Restored) and sized to be seen from far off, whited the view out as the camera came to him
+    if (CG_XRay_Active() && s1->number != cg.snap->ps.clientNum && s1->parent != cg.snap->ps.clientNum
+        && !CG_XRay_IsTarget(s1->number) && CG_XRay_GlowModel(s1->modelindex)) {
+        return;
+    }
+
     memset(&model, 0, sizeof(model));
 
     if (cent->interpolate) {

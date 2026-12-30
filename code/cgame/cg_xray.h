@@ -9,6 +9,7 @@ void     CG_XRay_Init(void);
 void     CG_FreeTempModelsAwayFrom(const vec3_t org, float radius); // (cg_tempmodels.cpp)
 void     CG_XRay_Stop(void);
 qboolean CG_XRay_Active(void);
+qboolean CG_XRay_GlowModel(int modelindex); // a sprite, or a glint, glare or glow: not shown in the kill cam
 qboolean CG_XRay_Holds(void);
 qboolean CG_XRay_ShowsPlayer(void);
 qboolean CG_XRay_IsTarget(int entityNum);
