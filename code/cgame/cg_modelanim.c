@@ -1292,6 +1292,20 @@ void CG_ModelAnim(centity_t *cent, qboolean bDoShaderTime)
         }
     }
 
+    // Brutally MoHAA: the scope lens on the enemy snipers' rifles (their glare, all over the sniper
+    // missions) is not drawn in the sniper kill cam, where it blinded the view at the man shot
+    if (CG_XRay_Active() && model.tiki && s1->parent != cg.snap->ps.clientNum) {
+        static dtiki_t *lensTiki;
+        static int      lensSurface = -1;
+        if (lensTiki != model.tiki) {
+            lensTiki    = model.tiki;
+            lensSurface = cgi.Surface_NameToNum(model.tiki, "lens");
+        }
+        if (lensSurface >= 0 && lensSurface < MAX_MODEL_SURFACES) {
+            model.surfaces[lensSurface] |= MDL_SURFACE_NODRAW;
+        }
+    }
+
     if (!(s1->renderfx & RF_DONTDRAW) && (model.renderfx & RF_SHADOW) && cg_shadows->integer
         && !CG_SimpleDistanceCull(model.origin, Square(1400))
         && !CG_FrustumCullSphere(model.origin, model.radius + 64)) {
