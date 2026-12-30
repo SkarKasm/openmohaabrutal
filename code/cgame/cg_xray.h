@@ -6,6 +6,7 @@ extern "C" {
 #endif
 
 void     CG_XRay_Init(void);
+void     CG_FreeTempModelsAwayFrom(const vec3_t org, float radius); // (cg_tempmodels.cpp)
 void     CG_XRay_Stop(void);
 qboolean CG_XRay_Active(void);
 qboolean CG_XRay_Holds(void);

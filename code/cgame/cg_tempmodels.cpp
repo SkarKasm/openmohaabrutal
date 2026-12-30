@@ -127,6 +127,40 @@ void ClientGameCommandManager::FreeAllTempModels(void)
 }
 
 //===============
+// FreeTempModelsAwayFrom (Brutally MoHAA)
+//
+// The sniper kill cam stops the clock, and every effect alive at that moment stays as it was through
+// it: the German snipers' muzzle flash, its light and its smoke, frozen in their window, read as a glare
+// that never went out, and whited the view out as the camera came to the man. Those away from the
+// player (his own shot is shown) are let go.
+//===============
+void ClientGameCommandManager::FreeTempModelsAwayFrom(const Vector& org, float radius)
+{
+    ctempmodel_t *p, *next;
+
+    p = m_active_tempmodels.prev;
+    for (; p != &m_active_tempmodels; p = next) {
+        next = p->prev;
+        Vector at = p->cgd.origin;
+        if ((p->cgd.flags & (T_PARENTLINK | T_HARDLINK)) && p->cgd.parent >= 0 && p->cgd.parent < MAX_GENTITIES) {
+            // (linked to a man or his gun: where it is, is where he is)
+            at = cg_entities[p->cgd.parent].lerpOrigin;
+            if (p->cgd.parent == cg.snap->ps.clientNum) {
+                continue;
+            }
+        }
+        if ((at - org).lengthSquared() > radius * radius) {
+            FreeTempModel(p);
+        }
+    }
+}
+
+void CG_FreeTempModelsAwayFrom(const vec3_t org, float radius)
+{
+    commandManager.FreeTempModelsAwayFrom(Vector(org), radius);
+}
+
+//===============
 // FreeSomeTempModels
 //===============
 void ClientGameCommandManager::FreeSomeTempModels(void)

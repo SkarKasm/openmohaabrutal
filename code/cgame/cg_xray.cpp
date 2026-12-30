@@ -642,6 +642,7 @@ qboolean CG_XRay_Begin(int entityNum, const vec3_t point, const vec3_t dir, int 
     // his rifle's sound, if the game didn't get to it before the clock stopped
     xrMute.entity = CG_PlayerBody_Rifle();
     xr.phase      = XR_FLY1;
+    CG_FreeTempModelsAwayFrom(cg.predicted_player_state.origin, 160);
     if (CG_PlayerBody_Muzzle(xr.muzzle)) {
         XR_PlaceMuzzle();
     }
@@ -697,6 +698,7 @@ qboolean CG_XRay_Rocket(int entityNum, const vec3_t start, const vec3_t hit, int
     xr.lastMs      = cgi.Milliseconds();
     xrMute.entity  = ENTITYNUM_NONE;
     xr.phase       = XR_FLY1;
+    CG_FreeTempModelsAwayFrom(cg.predicted_player_state.origin, 160);
     // he is only shown firing it if he still stands where he did, and as he did
     AngleVectors(cg.refdefViewAngles, view, NULL, NULL);
     if (Distance(cg.predicted_player_state.origin, start) < 150 && DotProduct(view, xr.dir) > 0.93f) {

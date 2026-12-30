@@ -946,6 +946,7 @@ public:
     spawnthing_t *InitializeSpawnthing(spawnthing_t *ep);
     void          SpawnEffect(int count, spawnthing_t *sp);
     void          FreeAllTempModels(void);
+    void          FreeTempModelsAwayFrom(const Vector& org, float radius); // Brutally MoHAA: the kill cam
     void          FreeSomeTempModels(void);
     void          RestartAllEmitters(void);
 
