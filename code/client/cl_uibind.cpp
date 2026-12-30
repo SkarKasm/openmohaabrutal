@@ -323,6 +323,15 @@ void bindlistener::NewItem(Event *ev)
 
         bind->binds.AddObject(bt);
     }
+    if (!Q_stricmp(c, "+attacksecondary") || !Q_stricmp(c, "+attackright")) {
+        // ...and a grenade at a key's press, after the secondary fire
+        bt               = new bind_item_t;
+        bt->name         = "Quick Grenade";
+        bt->command      = "quickgrenade";
+        bt->nameMaterial = NULL;
+
+        bind->binds.AddObject(bt);
+    }
 }
 
 void bindlistener::Width(Event *ev)

@@ -546,6 +546,9 @@ static consoleCommand_t commands[] = {
     {"adsdump",                &CG_Ads_Dump_f              },
     {"warcrimetest",           &CG_WarCrime_Test_f         },
     {"prone",                  &CG_Prone_f                 },
+    {"quickgrenade",           &CG_QuickGrenade_f          },
+    {"sighttool",              &CG_Ads_Tool_f              },
+    {"sighttool_print",        &CG_Ads_ToolPrint_f         },
     {"rd_deathanims",          &CG_Ragdoll_DumpDeathAnims_f},
     {"organtest",              &CG_Ragdoll_OrganTest_f     },
 };

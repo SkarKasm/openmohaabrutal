@@ -358,4 +358,17 @@ clicksound "sound/menu/apply.wav"
 stuffcommand "popmenu 0"
 }
 
+resource
+Button
+{
+title "Sight Tool"
+name "sighttool"
+rect 330 416 300 24
+fgcolor 1.00 0.85 0.40 1.00
+bgcolor 0.00 0.00 0.00 0.60
+borderstyle "NONE"
+font "facfont-20"
+clicksound "sound/menu/apply.wav"
+stuffcommand "popmenu 0; sighttool"
+}
 end.

@@ -1779,6 +1779,11 @@ static int RD_NeckDying(int entityNum)
 }
 
 // prone (bound to Z): down onto his belly, or back up (fgame g_hitreact.cpp G_HitReact_Prone)
+void CG_QuickGrenade_f(void)
+{
+    cgi.SendClientCommand("brgrenade");
+}
+
 void CG_Prone_f(void)
 {
     cgi.SendClientCommand("brprone");
@@ -1888,7 +1893,7 @@ static bool RD_StillDying(int entityNum)
     }
     o = &rdOrgan[entityNum];
     return o->time && o->downAt && o->until && cg.time < o->until - 1000
-        && !(o->kinds & (RD_ORG_NECK | RD_ORG_BRAIN | RD_ORG_SPINE)); // (no fight in a man shot through the brain or the spine)
+        && !(o->kinds & (RD_ORG_NECK | RD_ORG_BRAIN | RD_ORG_SPINE | RD_ORG_HEART)); // (no fight in a man shot through the brain, the spine or the heart)
 }
 
 void CG_Ragdoll_Organ(int entityNum, int kinds)
@@ -2013,8 +2018,8 @@ static void RD_Voice(int num, const char *const *list, int count, float volume)
     if (!on) {
         on = cgi.Cvar_Get("cg_organVoices", "1", CVAR_ARCHIVE);
     }
-    if (!on->integer || !RD_Mouth(num, at, fwd)) {
-        return;
+    if (!on->integer || RD_IsDog(num) || !RD_Mouth(num, at, fwd)) {
+        return; // (a dog, a German shepherd by its model's name, had a German soldier's voice)
     }
     // (only the other side speaks German)
     {

@@ -23,6 +23,7 @@ or (at your option) any later version.
 
 #include "cg_local.h"
 #include "../fgame/bg_public.h"
+#include "../client/keycodes.h"
 
 typedef struct {
     const char *name;     // as in the weapon's tiki
@@ -82,6 +83,221 @@ static int             adsKickTime;
 static vec3_t          adsKickOrigin; // the kick shown, already cut down
 static vec3_t          adsKickAxis[3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
 
+/*
+===============
+The sight tool ("sighttool", or Options > Mod Features > Sight Tool)
+
+Lines a gun's sights up by eye, in the game: the gun held at the eye, and keys move its rear sight and its
+front sight, the eye's distance from them and the gun's lean, as it is seen. Enter keeps it for that gun (an
+archived cvar for each, cg_adsFix_<gun>: it lasts through a restart), Backspace puts that gun back as it came.
+"sighttool_print" writes every gun's fixed sights into the console and the log, as the table above has them.
+The numbers are added to the table's, in the mesh's own centimetres (x forward, y right, z down).
+===============
+*/
+static qboolean adsTool;
+static float    adsEdit[6];      // rear y, rear z, front y, front z, distance, roll: the tool's, unsaved
+static qboolean adsEdited;
+static float    adsStep = 0.1f;
+
+static const char *Ads_FixName(const adsGun_t *gun)
+{
+    static char n[MAX_QPATH];
+    int         k = 0;
+    Com_sprintf(n, sizeof(n), "cg_adsFix_%s%s", gun->name, gun->mesh ? "_pa" : "");
+    for (char *c = n; *c; c++, k++) {
+        if (!((*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') || (*c >= '0' && *c <= '9') || *c == '_')) {
+            *c = '_';
+        }
+    }
+    return n;
+}
+
+static void Ads_ReadFix(const adsGun_t *gun, float out[6])
+{
+    const char *v = cgi.Cvar_Get(Ads_FixName(gun), "", CVAR_ARCHIVE)->string;
+    memset(out, 0, sizeof(float) * 6);
+    if (v && v[0]) {
+        sscanf(v, "%f %f %f %f %f %f", &out[0], &out[1], &out[2], &out[3], &out[4], &out[5]);
+    }
+}
+
+// the gun with its fix on (the one saved, or the tool's while it's being made)
+static const adsGun_t *Ads_Fixed(const adsGun_t *gun)
+{
+    static adsGun_t fixed;
+    float           f[6];
+
+    if (!gun) {
+        return gun;
+    }
+    if (adsTool && adsEdited) {
+        memcpy(f, adsEdit, sizeof(f));
+    } else {
+        Ads_ReadFix(gun, f);
+    }
+    if (!f[0] && !f[1] && !f[2] && !f[3] && !f[4] && !f[5]) {
+        return gun;
+    }
+    fixed = *gun;
+    fixed.rear[1] += f[0];
+    fixed.rear[2] += f[1];
+    fixed.front[1] += f[2];
+    fixed.front[2] += f[3];
+    fixed.distance += f[4];
+    fixed.roll += f[5];
+    return &fixed;
+}
+
+void CG_Ads_Tool_f(void)
+{
+    adsTool   = !adsTool;
+    adsEdited = qfalse;
+    if (adsTool && adsGun) {
+        Ads_ReadFix(adsGun, adsEdit);
+        adsEdited = qtrue;
+    }
+    cgi.Printf("sight tool %s\n", adsTool ? "on" : "off");
+}
+
+void CG_Ads_ToolPrint_f(void)
+{
+    for (int i = 0; i < (int)ARRAY_LEN(adsGuns); i++) {
+        float           f[6];
+        const adsGun_t *g = &adsGuns[i];
+        Ads_ReadFix(g, f);
+        if (!f[0] && !f[1] && !f[2] && !f[3] && !f[4] && !f[5]) {
+            continue;
+        }
+        cgi.Printf("SIGHTFIX {\"%s\", {%.2ff, %.2ff, %.2ff}, {%.2ff, %.2ff, %.2ff}, %.1ff, %.1ff%s%s%s},\n", g->name, g->rear[0], g->rear[1] + f[0],
+                   g->rear[2] + f[1], g->front[0], g->front[1] + f[2], g->front[2] + f[3], g->distance + f[4], g->roll + f[5],
+                   g->mesh ? ", \"" : "", g->mesh ? g->mesh : "", g->mesh ? "\"" : "");
+    }
+}
+
+// the tool's keys (cg_ui.cpp CG_CheckCaptureKey): true when it took the key
+qboolean CG_Ads_ToolKey(int key, qboolean down)
+{
+    int k = -1;
+    float d = 0;
+
+    if (!adsTool) {
+        return qfalse;
+    }
+    if (key == K_ESCAPE || key == K_CONSOLE || key == '`' || key == '~' || key == K_F11 || key == K_F12) {
+        return qfalse;
+    }
+    if (!down) {
+        return qtrue;
+    }
+    if (!adsGun) {
+        if (key == K_F10) {
+            CG_Ads_Tool_f();
+        }
+        return qtrue;
+    }
+    if (!adsEdited) {
+        Ads_ReadFix(adsGun, adsEdit);
+        adsEdited = qtrue;
+    }
+    switch (key) {
+    case K_UPARROW:    k = 1; d = -adsStep; break; // (z is down)
+    case K_DOWNARROW:  k = 1; d = adsStep; break;
+    case K_LEFTARROW:  k = 0; d = -adsStep; break;
+    case K_RIGHTARROW: k = 0; d = adsStep; break;
+    case 'i': case 'I': k = 3; d = -adsStep; break;
+    case 'k': case 'K': k = 3; d = adsStep; break;
+    case 'j': case 'J': k = 2; d = -adsStep; break;
+    case 'l': case 'L': k = 2; d = adsStep; break;
+    case 'u': case 'U': // the whole gun up or down: both sights together
+        adsEdit[1] -= adsStep;
+        adsEdit[3] -= adsStep;
+        return qtrue;
+    case 'o': case 'O':
+        adsEdit[1] += adsStep;
+        adsEdit[3] += adsStep;
+        return qtrue;
+    case K_PGUP:       k = 4; d = adsStep * 10; break;
+    case K_PGDN:       k = 4; d = -adsStep * 10; break;
+    case ',':          k = 5; d = -adsStep * 5; break;
+    case '.':          k = 5; d = adsStep * 5; break;
+    case '[':
+        adsStep = adsStep > 0.015f ? adsStep * 0.5f : 0.01f;
+        return qtrue;
+    case ']':
+        adsStep = adsStep < 0.9f ? adsStep * 2 : 1.0f;
+        return qtrue;
+    case K_ENTER:
+    case K_KP_ENTER:
+        cgi.Cvar_Set(Ads_FixName(adsGun), va("%.3f %.3f %.3f %.3f %.2f %.2f", adsEdit[0], adsEdit[1], adsEdit[2], adsEdit[3], adsEdit[4], adsEdit[5]));
+        cgi.Printf("sight tool: %s kept (%s)\n", adsGun->name, Ads_FixName(adsGun));
+        CG_Ads_ToolPrint_f();
+        return qtrue;
+    case K_BACKSPACE:
+        memset(adsEdit, 0, sizeof(adsEdit));
+        cgi.Cvar_Set(Ads_FixName(adsGun), "");
+        cgi.Printf("sight tool: %s as it came\n", adsGun->name);
+        return qtrue;
+    case K_F10:
+        CG_Ads_Tool_f();
+        return qtrue;
+    default:
+        return qtrue; // (no moving, no firing while it's on)
+    }
+    if (k >= 0) {
+        adsEdit[k] += d;
+    }
+    return qtrue;
+}
+
+// what it shows: the gun, its numbers, the keys
+void CG_Ads_ToolDraw(void)
+{
+    static const char *help[] = {
+        "Arrows: rear sight     I J K L: front sight     U O: both up/down",
+        "PgUp PgDn: eye distance     , . : lean     [ ]: step smaller/bigger",
+        "Enter: keep for this gun     Backspace: back as it came     F10: leave",
+    };
+    float c[4] = {1, 0.85f, 0.4f, 1}, y = 120, x = 20;
+    char  line[256];
+
+    if (!adsTool || !cgs.media.objectiveFont) {
+        return;
+    }
+    cgi.R_SetColor(c);
+    Com_sprintf(line, sizeof(line), "SIGHT TOOL: %s", adsGun ? adsGun->name : "this gun has no sights to line up");
+    cgi.R_DrawString(cgs.media.objectiveFont, line, x, y, -1, cgs.uiHiResScale);
+    if (adsGun) {
+        float f[6];
+        if (adsEdited) {
+            memcpy(f, adsEdit, sizeof(f));
+        } else {
+            Ads_ReadFix(adsGun, f);
+        }
+        Com_sprintf(line, sizeof(line), "rear %+.2f %+.2f   front %+.2f %+.2f   eye %+.1f   lean %+.1f   step %.2f", f[0], -f[1], f[2], -f[3], f[4], f[5], adsStep);
+        cgi.R_DrawString(cgs.media.objectiveFont, line, x, y + 18, -1, cgs.uiHiResScale);
+    }
+    c[0] = c[1] = c[2] = 0.9f;
+    cgi.R_SetColor(c);
+    for (int i = 0; i < 3; i++) {
+        cgi.R_DrawString(cgs.media.objectiveFont, help[i], x, y + 44 + i * 16, -1, cgs.uiHiResScale);
+    }
+    cgi.R_SetColor(NULL);
+    {
+        // the middle of the screen, where the sights should meet
+        float w = 6, h = 1;
+        float cx = cgs.glconfig.vidWidth * 0.5f, cy = cgs.glconfig.vidHeight * 0.5f;
+        float g[4] = {0.2f, 1, 0.3f, 0.8f};
+        static qhandle_t white;
+        if (!white) {
+            white = cgi.R_RegisterShader("brutalgore/white2d");
+        }
+        cgi.R_SetColor(g);
+        cgi.R_DrawStretchPic(cx - w, cy - h * 0.5f, w * 2, h, 0, 0, 1, 1, white);
+        cgi.R_DrawStretchPic(cx - h * 0.5f, cy - w, h, w * 2, 0, 0, 1, 1, white);
+        cgi.R_SetColor(NULL);
+    }
+}
+
 void CG_Ads_Init(void)
 {
     g_ads      = cgi.Cvar_Get("g_ads", "1", CVAR_ARCHIVE);
@@ -125,6 +341,9 @@ static qboolean Ads_Wanted(void)
         return qfalse;
     }
 
+    if (adsTool) {
+        return qtrue; // (the sight tool: held at the eye)
+    }
     cgi.GetUserCmd(cgi.GetCurrentCmdNumber(), &cmd);
     if ((cmd.buttons & BUTTON_ATTACKRIGHT) && cgi.Cvar_Get("cg_adsDebug", "0", 0)->integer) {
         cgi.Printf("ads: %s up, view anim %d\n", adsGun ? adsGun->name : "?", ps->iViewModelAnim);
@@ -386,6 +605,7 @@ void CG_Ads_PlaceArms(refEntity_t *arms)
     // so that the gun comes out exactly in its place
     tag = cgi.TIKI_Orientation(arms, iTag);
 
+    gun = Ads_Fixed(gun);
     {
         // cg_adsNudge "y z [rear z] [distance]": a gun's sights tried elsewhere (cm, units), to measure them by
         static adsGun_t tried;

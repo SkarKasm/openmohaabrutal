@@ -402,6 +402,9 @@ static void CG_ServerCommand(qboolean modelOnly)
         return;
     }
     if (!strcmp(cmd, "hrpose")) {
+        if (cgi.Argc() > 3) {
+            CG_BrutalGore_Transfer(atoi(cgi.Argv(3)), atoi(cgi.Argv(1)));
+        }
         CG_Ragdoll_SetPose(atoi(cgi.Argv(1)), atoi(cgi.Argv(2)));
         return;
     }

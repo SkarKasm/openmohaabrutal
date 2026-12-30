@@ -80,6 +80,11 @@ typedef struct {
     float pending;      // g_organsOnly: damage held back till the client says what that round went through
     int   pendAt, pendBy, pendMod;
     float bled;         // how much his wounds have cost him (g_organBleedOut)
+    float bloodLost;    // blood he has lost, mL (HR_Bleed; of HR_BLOOD_ML)
+    float bleedFast;    // mL/s from torn arteries: it doesn't stop by itself
+    float bleedSlow;    // mL/s from torn flesh and small vessels: it slows as it clots
+    int   bleedTick;    // HR_Bleed last counted it then
+    int   hemo;         // how far it's gone: 0, 1 weakened (30%), 2 collapsed (40%)
 } hrState_t;
 
 static hrState_t hrState[MAX_GENTITIES];
@@ -359,6 +364,100 @@ bool G_HitReact_Prone(Player *p, usercmd_t *ucmd, bool allowed)
         ucmd->upmove = 0;
     }
     return hrProne[c].on != 0;
+}
+
+/*
+===============
+G_HitReact_QuickGrenade ("brgrenade", G)
+
+A grenade thrown at a key's press, with no trip to the weapon bar: out comes his grenade (whichever he
+has), it's thrown as the fire button throws it (held a moment, let go: the game's own arm and fuse), and
+back comes the gun he had. Without a grenade: a word, nothing else.
+===============
+*/
+static struct {
+    int stage; // 0 none, 1 drawing the grenade, 2 throwing, 3 putting it away
+    int at;
+    int prev;  // the weapon he had, by entity number (0: none)
+} hrNade[MAX_CLIENTS];
+
+static void HR_QuickGrenadeStart(Player *p)
+{
+    int     c = p->edict ? (int)(p->edict - g_entities) : -1;
+    Weapon *w;
+
+    if (c < 0 || c >= MAX_CLIENTS || hrNade[c].stage || p->IsDead() || p->GetTurret() || p->GetVehicle()) {
+        return;
+    }
+    w = p->GetActiveWeapon(WEAPON_MAIN);
+    if (w && (w->GetWeaponClass() & WEAPON_CLASS_GRENADE)) {
+        hrNade[c].prev  = 0;
+        hrNade[c].stage = 2; // (one in his hand already: throw it)
+        hrNade[c].at    = HR_Now();
+        return;
+    }
+    hrNade[c].prev  = w ? w->entnum : 0;
+    hrNade[c].stage = 1;
+    hrNade[c].at    = HR_Now();
+    {
+        Event *ev = new Event("useweaponclass");
+        ev->AddString("grenade");
+        p->ProcessEvent(ev);
+    }
+}
+
+void G_HitReact_QuickGrenade(Player *p, usercmd_t *ucmd)
+{
+    int     c = p->edict ? (int)(p->edict - g_entities) : -1, now = HR_Now();
+    Weapon *w;
+
+    if (c < 0 || c >= MAX_CLIENTS || !hrNade[c].stage || !ucmd) {
+        return;
+    }
+    if (p->IsDead() || now < hrNade[c].at) {
+        hrNade[c].stage = 0;
+        return;
+    }
+    w = p->GetActiveWeapon(WEAPON_MAIN);
+    switch (hrNade[c].stage) {
+    case 1:
+        if (w && (w->GetWeaponClass() & WEAPON_CLASS_GRENADE) && w->GetState() == WEAPON_READY) {
+            if (g_hitreact_debug->integer) {
+                gi.Printf("hitreact: quick grenade: %s out, throwing\n", w->getName().c_str());
+            }
+            hrNade[c].stage = 2;
+            hrNade[c].at    = now;
+        } else if (now - hrNade[c].at > 1500) {
+            // (nothing came out: he has none)
+            hrNade[c].stage = 0;
+            if (!w || !(w->GetWeaponClass() & WEAPON_CLASS_GRENADE)) {
+                p->HUDPrint(va("%s\n", gi.LV_ConvertString("No grenades")));
+            }
+        }
+        break;
+    case 2:
+        // held for a moment, then let go: thrown
+        if (now - hrNade[c].at < 220) {
+            ucmd->buttons |= BUTTON_ATTACKLEFT;
+        } else {
+            ucmd->buttons &= ~BUTTON_ATTACKLEFT;
+            hrNade[c].stage = 3;
+            hrNade[c].at    = now;
+        }
+        break;
+    case 3:
+        if (now - hrNade[c].at > 400 && (!w || !(w->GetWeaponClass() & WEAPON_CLASS_GRENADE) || w->GetState() == WEAPON_READY || now - hrNade[c].at > 2500)) {
+            Entity *prev    = hrNade[c].prev ? G_GetEntity(hrNade[c].prev) : NULL;
+            hrNade[c].stage = 0;
+            if (prev && prev->isSubclassOf(Weapon) && ((Weapon *)prev)->GetOwner() == p && prev != w) {
+                p->useWeapon((Weapon *)prev, WEAPON_MAIN);
+                if (g_hitreact_debug->integer) {
+                    gi.Printf("hitreact: quick grenade: thrown, back to %s\n", ((Weapon *)prev)->getName().c_str());
+                }
+            }
+        }
+        break;
+    }
 }
 
 float G_HitReact_ProneSpeed(void)
@@ -878,6 +977,120 @@ static void HR_Pin(Actor *self, hrState_t *s, const char *why)
 
 /*
 ===============
+Blood loss (g_bleed, g_bleedScale)
+
+What a round tears open bleeds, by what it tore (the client's word, "hrorgan": the vessels beside his bones,
+and how much flesh it went through). Torn flesh and small vessels bleed a few mL a second and slow as it
+clots; a torn artery in the arm or the thigh bleeds hundreds of mL a minute and doesn't stop by itself. The
+stages are the trauma courses' classes of haemorrhage (ATLS, 10th ed.): past 30% of his blood (class III)
+he is weak and confused, aims worse and moves slower; past 40% (class IV) he collapses, and dies of it
+(HR_Pin). The subclavian and axillary arteries, and the great vessels at the root of the neck: a few
+seconds of shock on his feet, then down, bleeding out within the minute (most such wounds kill before help
+comes: Demetriades et al., J Am Coll Surg 1999). A broken thigh bone: he can't stand.
+The rates are rough figures from the wound ballistics and combat trauma literature (an untreated femoral
+or brachial artery can kill in three to five minutes: Kelly et al., J Trauma 2008; TCCC guidelines);
+docs/BRUTAL-GORE.md lists them. g_bleedScale speeds it all up or slows it.
+===============
+*/
+#define HR_BLOOD_ML 5000.0f // an adult man's blood, mL
+#define HR_VES_GREAT 1
+#define HR_VES_BRACHIAL 2
+#define HR_VES_FEMORAL 4
+#define HR_VES_MINOR 8
+#define HR_FRAC_FEMUR 16
+#define HR_FRAC_HUMERUS 32
+
+static cvar_t *g_bleed, *g_bleedScale;
+
+static void HR_Vessels(Actor *self, hrState_t *s, int vessels, int cells, bool rifle)
+{
+    int now = HR_Now();
+
+    if (!g_bleed) {
+        g_bleed      = gi.Cvar_Get("g_bleed", "1", CVAR_ARCHIVE);
+        g_bleedScale = gi.Cvar_Get("g_bleedScale", "1", CVAR_ARCHIVE);
+    }
+    if (!g_bleed->integer || self->IsDead()) {
+        return;
+    }
+    if (!s->bleedTick) {
+        s->bleedTick = now ? now : 1;
+    }
+    // torn flesh: by how much of him the round went through (a rifle round tears a wider track)
+    s->bleedSlow += cells * (rifle ? 0.06f : 0.04f);
+    if (vessels & HR_VES_MINOR) {
+        s->bleedSlow += 6;
+    }
+    if (vessels & HR_VES_BRACHIAL) {
+        s->bleedFast += 9 * (0.7f + 0.6f * G_Random());
+    }
+    if (vessels & HR_VES_FEMORAL) {
+        s->bleedFast += 13 * (0.7f + 0.6f * G_Random());
+    }
+    if ((vessels & HR_VES_GREAT) && !s->pinned && !s->pinAt) {
+        s->bleedFast += 40;
+        s->pinAt   = now + 1500 + (int)(3500 * G_Random());
+        s->pinSecs = 20 + 25 * G_Random();
+        HR_Stun(self, s);
+        HR_DropWeapon(self);
+        HR_Debug(self, "the subclavian or the great vessels at the root of his neck: a few seconds on his feet");
+    }
+    if ((vessels & HR_FRAC_FEMUR) && !s->pinned) {
+        HR_Pin(self, s, "his thigh bone broken: can't stand");
+        return;
+    }
+    if ((vessels & HR_FRAC_HUMERUS) && !(s->hands & 3)) {
+        HR_DropWeapon(self);
+        HR_Debug(self, "the bone of his upper arm broken: drops his weapon");
+    }
+    if (g_hitreact_debug->integer && (vessels || cells)) {
+        gi.Printf("hitreact: %d bleeds %.0f mL/s from arteries, %.1f from his wounds (lost %.0f mL)\n", self->entnum, s->bleedFast,
+                  s->bleedSlow, s->bloodLost);
+    }
+}
+
+// once a frame: what his wounds cost him since the last
+static void HR_Bleed(Actor *self, hrState_t *s)
+{
+    int   now = HR_Now();
+    float dt, k;
+
+    if (!s->bleedTick || (s->bleedFast <= 0 && s->bleedSlow <= 0.01f) || !g_bleed || !g_bleed->integer) {
+        return;
+    }
+    if (now < s->bleedTick) {
+        s->bleedTick = now;
+        return;
+    }
+    dt = (now - s->bleedTick) / 1000.0f;
+    if (dt < 0.25f) {
+        return;
+    }
+    s->bleedTick = now;
+    k            = g_bleedScale->value > 0 ? g_bleedScale->value : 1;
+    s->bloodLost += (s->bleedFast + s->bleedSlow) * dt * k;
+    s->bleedSlow *= expf(-dt * k / 90.0f); // (it clots: down by two thirds in a minute and a half)
+    if (s->hemo < 1 && s->bloodLost > HR_BLOOD_ML * 0.3f) {
+        // class III: weak, confused, his aim and his legs going
+        s->hemo = 1;
+        if (!s->lungAt) {
+            s->baseAccuracy = self->mAccuracy;
+            s->baseRunRate  = self->m_fRunAnimRate;
+        }
+        self->mAccuracy      = s->baseAccuracy * 0.45f;
+        self->m_fRunAnimRate = s->baseRunRate * 0.7f;
+        HR_Debug(self, va("lost %.0f mL of blood: weak, his aim going", s->bloodLost));
+    }
+    if (s->hemo < 2 && s->bloodLost > HR_BLOOD_ML * 0.4f && !s->pinned) {
+        // class IV: he collapses
+        s->hemo = 2;
+        HR_DieIn(s, 20, 60);
+        HR_Pin(self, s, va("lost %.0f mL of blood: collapses", s->bloodLost));
+    }
+}
+
+/*
+===============
 HR_OrganShot
 
 g_organDamage: where the round went decides what it does to him, not only how much it took off.
@@ -887,7 +1100,9 @@ bleeding, out of the fight, alive. Both lungs: down, fighting for air, out of th
 he coughs blood (the client's) and fights on.
 ===============
 */
-static void HR_OrganShot(int num, int kinds)
+static void HR_Vessels(Actor *self, hrState_t *s, int vessels, int cells, bool rifle);
+
+static void HR_OrganShot(int num, int kinds, int vessels = 0, int cells = 0)
 {
     Entity    *e, *by;
     Actor     *self;
@@ -927,6 +1142,7 @@ static void HR_OrganShot(int num, int kinds)
         s->pending = 0;
         s->bled += hrShots[num].blood;
     }
+    HR_Vessels(self, s, vessels, cells, hrShots[num].rifle != 0);
     if (kinds & (HR_ORG_BRAIN | HR_ORG_SPINE)) {
         hrShots[num].time = 0;
         HR_KillNow(self, by, hrShots[num].mod, kinds & HR_ORG_BRAIN ? HITLOC_HEAD : HITLOC_NECK,
@@ -1115,7 +1331,7 @@ static void HR_Surrender(Actor *self, hrState_t *s)
         as->surrendered = HR_Now() ? HR_Now() : 1;
         as->runAt       = as->surrendered + 2500 + (int)(G_Random() * 3500);
     }
-    gi.SendServerCommand(0, "hrpose %d 2", a->entnum);
+    gi.SendServerCommand(0, "hrpose %d 2 %d", a->entnum, self->entnum); // (his wounds go onto it)
     HR_Debug(self, va("both hands shot: gives up (stand-in %d), counted dead now", a->entnum));
     // he goes from sight first: nobody sees him die
     self->hideModel();
@@ -1552,6 +1768,10 @@ void G_HitReact_Think(Actor *self)
         }
         self->velocity = vec_zero;
     }
+    HR_Bleed(self, s);
+    if (self->IsDead()) {
+        return;
+    }
     if (s->pinAt && now >= s->pinAt && !s->pinned) {
         s->pinAt = 0;
         HR_DieIn(s, s->pinSecs * 0.9f, s->pinSecs);
@@ -1933,9 +2153,33 @@ qboolean G_HitReact_ClientCommand(gentity_t *ent, const char *cmd)
         }
         return qtrue;
     }
+    if (!Q_stricmp(cmd, "hrblastwound")) {
+        // a blast he lived through tore this much off him (the client's count of voxels): it bleeds
+        int n = gi.Argc() >= 3 ? atoi(gi.Argv(1)) : 0;
+        Entity *t = n > 0 && n < globals.num_entities ? G_GetEntity(n) : NULL;
+        hrState_t *hs;
+        if (t && t->IsSubclassOfActor() && !((Actor *)t)->IsDead() && !((Actor *)t)->m_bIsAnimal && (hs = HR_Slot((Actor *)t)) != NULL) {
+            int cells = atoi(gi.Argv(2));
+            HR_Vessels((Actor *)t, hs, 0, cells / 3, false); // (shrapnel and burns: a shallow wound over a wide one)
+            // (torn wide open he's down; less, it's by chance, more likely the more it took)
+            if (cells > 900 && !hs->pinned && G_Random() < (cells - 900) / 900.0f) {
+                HR_DieIn(hs, 30, 90);
+                HR_Pin((Actor *)t, hs, "torn open by a blast: down");
+            }
+        }
+        return qtrue;
+    }
     if (!Q_stricmp(cmd, "hrorgan")) {
         if (gi.Argc() >= 3) {
-            HR_OrganShot(atoi(gi.Argv(1)), atoi(gi.Argv(2)));
+            HR_OrganShot(atoi(gi.Argv(1)), atoi(gi.Argv(2)), gi.Argc() >= 5 ? atoi(gi.Argv(3)) : 0, gi.Argc() >= 5 ? atoi(gi.Argv(4)) : 0);
+        }
+        return qtrue;
+    }
+    if (!Q_stricmp(cmd, "brgrenade")) {
+        if (g_gametype->integer == GT_SINGLE_PLAYER || 1) {
+            if (ent && ent->entity && ent->entity->IsSubclassOfPlayer()) {
+                HR_QuickGrenadeStart((Player *)ent->entity);
+            }
         }
         return qtrue;
     }

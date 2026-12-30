@@ -604,6 +604,15 @@ static void BB_Splat(bbDrop_t *d, const vec3_t at, const vec3_t n)
     lo     = d->kind == BB_MIST ? 0.25f : d->kind == BB_GLOB ? 0.9f : 0.5f;
     hi     = d->kind == BB_MIST ? 1.2f : d->kind == BB_GLOB ? 3.5f : 1.8f;
     r      = (r < lo ? lo : (r > hi ? hi : r)) * BB_U;
+    {
+        // (cg_bloodStainScale: stains as big as the drops' physics makes them were small against the
+        // game's walls, whose texels are an inch or more)
+        static cvar_t *scale;
+        if (!scale) {
+            scale = cgi.Cvar_Get("cg_bloodStainScale", "1.8", CVAR_ARCHIVE);
+        }
+        r *= scale->value > 0.1f ? scale->value : 0.1f;
+    }
     VectorMA(vdir, c, n, along); // the way it was going, along the wall
     if (VectorNormalize(along) < 0.01f) {
         PerpendicularVector(along, n);

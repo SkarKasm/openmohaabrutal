@@ -948,9 +948,15 @@ extern "C" {
     void CG_Ragdoll_OrganTest_f(void);
     void CG_Ragdoll_HandTest_f(void);
     void CG_Prone_f(void);
+    void CG_QuickGrenade_f(void);
+    void CG_Ads_Tool_f(void);       // the sight tool on or off
+    void CG_Ads_ToolPrint_f(void);  // every gun's fixed sights into the log
+    qboolean CG_Ads_ToolKey(int key, qboolean down);
+    void CG_Ads_ToolDraw(void); // G: a grenade thrown, then back to the gun (fgame G_HitReact_QuickGrenade)
     void CG_WarCrime_Add(const char *what);
     void CG_WarCrime_NewLevel(const char *mapname);
     void CG_WarCrime_Charge(int entityNum, const char *what); // once for each man (BG_WarCrime's mark)
+    void CG_BrutalGore_Transfer(int from, int to); // a surrendered man's wounds onto his stand-in
     void CG_WarCrime_Frame(void); // (asks the server for its tally once a level)
     void CG_WarCrime_Test_f(void); // (cg_goreDebug: as if one were committed)
     void CG_WarCrime_SetCount(int count); // the server's tally, kept in the save ("hrwarcount")

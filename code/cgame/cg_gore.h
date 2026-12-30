@@ -128,6 +128,9 @@ int         Gore_ShotOn( int body, const float *pose, const goreShot_t *r, const
 float       Gore_FromSpine( int body, const float *pose, const float from[3], const float to[3], const char *names );
 // how near a round passed to the middle of his neck (1e9: above or below it)
 float       Gore_FromNeck( int body, const float *pose, const float from[3], const float to[3], const char *names );
+// how near the round passed to the stretch f0..f1 of the line from boneA to boneB (units; 1e9: not near it)
+float       Gore_FromBone( int body, const float *pose, const float from[3], const float to[3], const char *names,
+                           const char *boneA, const char *boneB, float f0, float f1 );
 
 // A blast from origin (the pose's space): flesh torn off him round the one place it caught him, ragged,
 // up to depth (metres) deep, with a few splinters close by, and never the bones under it. Cells taken;
@@ -140,6 +143,7 @@ int         Gore_Open( int body, const float *pose, const float origin[3], float
 // a blast right at his chest breaks his ribs away where it caught him (at: Gore_BlastAt's, the pose's
 // space; radius in metres), never his backbone: how much bone went, 0 if there are no ribs there
 int         Gore_BreakRibs( int body, const float *pose, const float at[3], float radius, unsigned seed );
+int         Gore_BlowTrunk( int body, const float *pose, unsigned seed ); // a rocket's direct hit: his trunk gone, the rest in pieces
 
 // Where he is open wide enough for what is inside to come out: his belly torn open, or his chest with
 // the ribs gone. The organs behind it push out through it from now on. Those new since it was last
@@ -270,8 +274,8 @@ const vrGoreDraw_t *Gore_Draw( int body, const float *pose, const float ambient[
 struct goreCut_t {
 	int   cells = 0, ribs = 0, limbs = 0;       // (run's own to fill in)
 	float at[3] = { 0, 0, 0 };
-	int   numPieces = 0, pieces[4] = {}, bones[4] = {};
-	float centres[4][3] = {};
+	int   numPieces = 0, pieces[6] = {}, bones[6] = {}; // (6: a direct hit leaves his head, arms and legs)
+	float centres[6][3] = {};
 	float ms = 0;                               // how long it took there
 };
 int         Gore_CutBegin( int body, const float *pose, const std::function<void( int body, const float *pose, goreCut_t &cut )> &run );

@@ -207,3 +207,30 @@ brutalgore/bulletglow
 		rgbGen exactVertex
 	}
 }
+
+// the scope lens of the sniper rifles (the game's own, scripts/weapons_allied.shader "lens"): its mirror
+// shine at half strength read from far off as a lens flare that never went out, and filled the kill cam
+// white when the round got to a German sniper. A faint glass sheen now. (This file's shaders come first)
+lens
+{
+	{
+		map textures/common/reflection1.tga
+		rgbGen lightingSpherical
+		tcgen environmentmodel
+		alphaGen const 0.12
+		blendFunc blend
+	}
+}
+
+// a flat colour for the screen (the sight tool's cross: cg_ads.cpp)
+brutalgore/white2d
+{
+	nopicmip
+	nomipmaps
+	{
+		map $whiteimage
+		blendFunc blend
+		rgbGen vertex
+		alphaGen vertex
+	}
+}

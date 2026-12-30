@@ -4341,6 +4341,34 @@ float Gore_FromNeck( int body, const float *pose, const float from[3], const flo
 	return best;
 }
 
+// how near the round passed to the line from bone a to bone b, as posed, taking only the stretch between
+// fractions f0 and f1 of the way from a to b (units; 1e9: not near that stretch, or no such bones).
+// Where his big blood vessels run: along the bone of his upper arm and his thigh, under his collarbone.
+float Gore_FromBone( int body, const float *pose, const float from[3], const float to[3], const char *names,
+					 const char *boneA, const char *boneB, float f0, float f1 ) {
+	Body *b = GetBody( body );
+	Model *m = b ? GetModel( b->model ) : nullptr;
+	float best = 1e9f;
+	if ( !m || !pose || !names || !boneA || !boneB ) {
+		return best;
+	}
+	const int i = BoneByName( names, m->numBones, boneA ), j = BoneByName( names, m->numBones, boneB );
+	if ( i < 0 || j < 0 ) {
+		return best;
+	}
+	const V3 a = ToV3( from ), c = ToV3( to ), lo = ToV3( pose + i * 12 + 9 ), up = ToV3( pose + j * 12 + 9 ) - lo;
+	const float L2 = gore::dot( up, up );
+	const int steps = std::max( 2, std::min( 200, (int)( gore::len( c - a ) * 4 ) ) );
+	for ( int k = 0; k <= steps && L2 > 0.01f; k++ ) {
+		const V3 p = a + ( c - a ) * ( (float)k / steps );
+		const float f = gore::dot( p - lo, up ) / L2;
+		if ( f >= f0 && f <= f1 ) {
+			best = std::min( best, gore::len( p - ( lo + up * f ) ) );
+		}
+	}
+	return best;
+}
+
 // which organs a path through the body as posed crosses (bit n-1 for organ n: Gore_OrganName)
 int Gore_OrgansOnPath( int body, const float *pose, const float from[3], const float to[3] ) {
 	Body *b = GetBody( body );
@@ -5318,6 +5346,70 @@ int Gore_Slice( int body, const float *pose, const float point[3], const float d
 		*out = res;
 	}
 	return cells ? cells : 1;
+}
+
+// A rocket's direct hit: his trunk is gone, chest and belly, ribs, spine and all that's in them, torn off
+// ragged at the shoulders, the hips and the root of the neck. What is left (his head and neck, his arms, his
+// legs) is in pieces for Gore_Sever. Returns the voxels taken.
+int Gore_BlowTrunk( int body, const float *pose, unsigned seed ) {
+	Body *b = GetBody( body );
+	Model *m = b ? GetModel( b->model ) : nullptr;
+	if ( !m || !pose || b->piece || m->numBones < 2 ) {
+		return 0;
+	}
+	gore::VoxelBody &vb = b->vb;
+	const int nb = m->numBones, head = m->headBone, neck = head >= 0 && head < nb ? m->parents[head] : -1;
+	// where each limb and the neck begin: the stumps are torn ragged round there
+	std::vector<V3> roots;
+	for ( int i = 0; i < nb; i++ ) {
+		const int p = m->parents[i];
+		if ( p >= 0 && p < nb && ( ( m->side[i] && !m->side[p] ) || i == neck ) ) {
+			roots.push_back( ToV3( m->rest[i].t ) * METRES );
+		}
+	}
+	auto Trunk = [&]( int bone ) { return bone >= 0 && bone < nb && !m->side[bone] && bone != head && bone != neck; };
+	int cells = 0;
+	vb.removed.clear();
+	for ( int z = 0; z < vb.nz; z++ ) {
+		for ( int y = 0; y < vb.ny; y++ ) {
+			for ( int x = 0; x < vb.nx; x++ ) {
+				const int i = vb.id( x, y, z );
+				if ( ( vb.state[i] != gore::SOLID && vb.state[i] != gore::BONE ) || !Trunk( vb.boneOf[i] ) ) {
+					continue;
+				}
+				const V3 p = vb.centre( x, y, z );
+				float nearest = 1e9f;
+				for ( const V3 &r : roots ) {
+					nearest = std::min( nearest, gore::len( p - r ) );
+				}
+				// (a torn rim round each stump: kept where the noise says so, a few cm at most)
+				if ( nearest < 0.07f && Ragged( p * ( 1.0f / 0.025f ), seed ) * 0.07f > nearest ) {
+					continue;
+				}
+				vb.state[i] = gore::CARVED;
+				vb.removed.push_back( i );
+				cells++;
+			}
+		}
+	}
+	// and the bones and organs drawn in it: his ribs, his spine, his heart, lungs and guts go with it
+	b->boneGone.resize( m->boneT.size() / 3, 0 );
+	for ( size_t t = 0; t + 2 < m->boneT.size(); t += 3 ) {
+		const Model::BoneVert &v = m->boneV[m->boneT[t]];
+		const V3 mid = ( v.p + m->boneV[m->boneT[t + 1]].p + m->boneV[m->boneT[t + 2]].p ) * ( 1.0f / 3 );
+		float nearest = 1e9f;
+		for ( const V3 &r : roots ) {
+			nearest = std::min( nearest, gore::len( mid - r ) );
+		}
+		if ( ( v.organ || Trunk( v.bone[0] ) ) && v.bone[0] != head && nearest > 0.04f ) {
+			b->boneGone[t / 3] = 1;
+		}
+	}
+	if ( cells ) {
+		Took( *b, *m );
+		b->dirty = true;
+	}
+	return cells;
 }
 
 int Gore_Sever( int body, int *pieces, float centres[][3], int *bones, int max ) {

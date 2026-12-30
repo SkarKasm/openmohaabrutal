@@ -4063,6 +4063,7 @@ void Player::ClientMove(usercmd_t *ucmd)
     if (prone) {
         client->ps.pm_flags &= ~(PMF_DUCKED | PMF_VIEW_PRONE | PMF_VIEW_DUCK_RUN | PMF_VIEW_JUMP_START);
     }
+    G_HitReact_QuickGrenade(this, ucmd); // (G: holds the fire button for the throw)
 
     switch (movecontrol) {
     case MOVECONTROL_USER:
@@ -6396,17 +6397,22 @@ void Player::DamageFeedback(void)
 
     VectorNormalize2(damage_from, vDir);
 
-    damage_angles.x -=
-        DotProduct(vDir, orientation[0]) * damage_blood * g_viewkick_pitch->value * g_viewkick_dmmult->value;
-    damage_angles.x = Q_clamp_float(damage_angles.x, -30, 30);
+    // MoH Brutal Assault: no aim punch (g_aimPunch 0, the default): a hit no longer knocks his view off
+    // where he aimed it. The red flash, the damage direction and his pain stay
+    static cvar_t *g_aimPunch = gi.Cvar_Get("g_aimPunch", "0", CVAR_ARCHIVE);
+    if (g_aimPunch->integer) {
+        damage_angles.x -=
+            DotProduct(vDir, orientation[0]) * damage_blood * g_viewkick_pitch->value * g_viewkick_dmmult->value;
+        damage_angles.x = Q_clamp_float(damage_angles.x, -30, 30);
 
-    damage_angles.y -=
-        DotProduct(vDir, orientation[1]) * damage_blood * g_viewkick_yaw->value * g_viewkick_dmmult->value;
-    damage_angles.y = Q_clamp_float(damage_angles.y, -30, 30);
+        damage_angles.y -=
+            DotProduct(vDir, orientation[1]) * damage_blood * g_viewkick_yaw->value * g_viewkick_dmmult->value;
+        damage_angles.y = Q_clamp_float(damage_angles.y, -30, 30);
 
-    damage_angles.z +=
-        DotProduct(vDir, orientation[2]) * damage_blood * g_viewkick_roll->value * g_viewkick_dmmult->value;
-    damage_angles.z = Q_clamp_float(damage_angles.z, -25, 25);
+        damage_angles.z +=
+            DotProduct(vDir, orientation[2]) * damage_blood * g_viewkick_roll->value * g_viewkick_dmmult->value;
+        damage_angles.z = Q_clamp_float(damage_angles.z, -25, 25);
+    }
 
     damage_count += damage_blood;
     count     = damage_blood;
@@ -6437,7 +6443,8 @@ void Player::DamageFeedback(void)
         damage_blend += (damage_blood / realcount) * bcolor;
     }
 
-    if (g_target_game >= target_game_e::TG_MOHTA) {
+    if (g_target_game >= target_game_e::TG_MOHTA && gi.Cvar_Get("g_aimPunch", "0", CVAR_ARCHIVE)->integer) {
+        // (MoH Brutal Assault: with no aim punch, no flinch of his arms and gun either)
         //
         // Added in 2.0
         //  try to find and play pain animation

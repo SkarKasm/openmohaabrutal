@@ -1652,6 +1652,7 @@ void CG_Draw2D(void)
     CG_HudDrawElements();
     CG_DrawObjectives();
     CG_DrawWarCrime();
+    CG_Ads_ToolDraw();
     CG_DrawIcons();
     CG_DrawStopwatch();
     CG_DrawSpectatorView();

@@ -25,11 +25,37 @@ def tga(w, h, pixels):
     return head + bytes(body)
 
 
-def blood_drop(size=64, seed=7):
-    # a white blot (the mark's colour tints it) with a ragged edge and a few spatters round it
+def value_noise(rnd, n):
+    # a grid of random values to sample smoothly (one octave of noise)
+    g = [[rnd.random() for _ in range(n + 1)] for _ in range(n + 1)]
+    def at(u, v):
+        x, y = (u * 0.5 + 0.5) * n, (v * 0.5 + 0.5) * n
+        x, y = max(0.0, min(n - 1e-4, x)), max(0.0, min(n - 1e-4, y))
+        i, j = int(x), int(y)
+        fx, fy = x - i, y - j
+        fx, fy = fx * fx * (3 - 2 * fx), fy * fy * (3 - 2 * fy)
+        a = g[j][i] * (1 - fx) + g[j][i + 1] * fx
+        b = g[j + 1][i] * (1 - fx) + g[j + 1][i + 1] * fx
+        return a * (1 - fy) + b * fy
+    return at
+
+
+def fractal(rnd, octaves):
+    layers = [(value_noise(rnd, n), w) for n, w in octaves]
+    total = sum(w for _, w in layers)
+    return lambda u, v: sum(f(u, v) * w for f, w in layers) / total
+
+
+def blood_drop(size=128, seed=7):
+    # a stain as dried blood leaves it on a wall: a torn, crinkled edge (fractal noise, not smooth
+    # lobes), a darker rim where it dried first (the coffee-ring), mottled inside, a scatter of
+    # specks and short spines thrown out round it. White: the mark's colour tints it
     rnd = random.Random(seed)
-    lobes = [(rnd.uniform(0, 2 * math.pi), rnd.uniform(0.05, 0.14), rnd.randint(3, 7)) for _ in range(4)]
-    spots = [(rnd.uniform(-0.8, 0.8), rnd.uniform(-0.8, 0.8), rnd.uniform(0.03, 0.08)) for _ in range(7)]
+    lobes = [(rnd.uniform(0, 2 * math.pi), rnd.uniform(0.015, 0.045), rnd.randint(3, 9)) for _ in range(5)]
+    edge_n = fractal(rnd, [(8, 1.0), (20, 0.8), (48, 0.6)])
+    body_n = fractal(rnd, [(5, 1.0), (12, 0.7), (28, 0.5), (56, 0.3)])
+    spots = [(rnd.uniform(-0.9, 0.9), rnd.uniform(-0.9, 0.9), rnd.uniform(0.012, 0.05)) for _ in range(26)]
+    spines = [(rnd.uniform(0, 2 * math.pi), rnd.uniform(0.62, 0.9), rnd.uniform(0.012, 0.03)) for _ in range(9)]
     px = []
     for y in range(size):
         for x in range(size):
@@ -37,22 +63,34 @@ def blood_drop(size=64, seed=7):
             v = (y + 0.5) / size * 2 - 1
             r = math.hypot(u, v)
             ang = math.atan2(v, u)
-            edge = 0.55 + sum(a * math.sin(n * ang + p) for p, a, n in lobes)
-            a = max(0.0, min(1.0, (edge - r) / 0.08))
+            edge = 0.52 + sum(a * math.sin(n * ang + p) for p, a, n in lobes) + (edge_n(u, v) - 0.5) * 0.42
+            a = max(0.0, min(1.0, (edge - r) / 0.025))
+            # spines: thin streaks out from the edge along their angle
+            for sa, reach, w in spines:
+                da = math.atan2(math.sin(ang - sa), math.cos(ang - sa))
+                if r < reach and abs(da) * r < w * (1 - r / reach) + 0.004:
+                    a = max(a, 1.0)
             for sx, sy, sr in spots:
                 d = math.hypot(u - sx, v - sy)
-                a = max(a, max(0.0, min(1.0, (sr - d) / 0.02)))
-            if r > 0.98:
+                a = max(a, max(0.0, min(1.0, (sr - d) / 0.01)))
+            if r > 0.985:
                 a = 0.0
-            px.append((255, 255, 255, int(a * 255)))
+            inner = edge - r
+            rim = 1.0 if inner < 0.06 else 0.0
+            shade = 0.78 + 0.22 * body_n(u * 1.3, v * 1.3) - 0.18 * rim
+            mott = 0.82 + 0.18 * body_n(-v, u)
+            c = int(255 * max(0.45, min(1.0, shade)))
+            px.append((c, c, c, int(a * mott * 255)))
     return tga(size, size, px)
 
 
-def blood_pool(size=64, seed=11):
-    # a soft white pool with an uneven edge, solid in the middle (a run's ribbon takes its middle
-    # across the width; a pool mark all of it)
+def blood_pool(size=128, seed=11):
+    # a pool, and the ribbon a run down a wall takes across its middle: solid, but with a torn edge
+    # and the grain of the surface through it, never a smooth blob
     rnd = random.Random(seed)
-    lobes = [(rnd.uniform(0, 2 * math.pi), rnd.uniform(0.03, 0.08), rnd.randint(2, 6)) for _ in range(5)]
+    lobes = [(rnd.uniform(0, 2 * math.pi), rnd.uniform(0.01, 0.035), rnd.randint(2, 7)) for _ in range(6)]
+    edge_n = fractal(rnd, [(7, 1.0), (18, 0.8), (44, 0.5)])
+    body_n = fractal(rnd, [(6, 1.0), (16, 0.6), (40, 0.4)])
     px = []
     for y in range(size):
         for x in range(size):
@@ -60,11 +98,13 @@ def blood_pool(size=64, seed=11):
             v = (y + 0.5) / size * 2 - 1
             r = math.hypot(u, v)
             ang = math.atan2(v, u)
-            edge = 0.78 + sum(a * math.sin(n * ang + p) for p, a, n in lobes)
-            a = max(0.0, min(1.0, (edge - r) / 0.18))
+            edge = 0.78 + sum(a * math.sin(n * ang + p) for p, a, n in lobes) + (edge_n(u, v) - 0.5) * 0.3
+            a = max(0.0, min(1.0, (edge - r) / 0.06))
             if r > 0.99:
                 a = 0.0
-            px.append((255, 255, 255, int(a * 255)))
+            shade = 0.8 + 0.2 * body_n(u, v)
+            c = int(255 * shade)
+            px.append((c, c, c, int(a * (0.85 + 0.15 * body_n(v, -u)) * 255)))
     return tga(size, size, px)
 
 

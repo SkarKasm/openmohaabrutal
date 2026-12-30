@@ -993,7 +993,7 @@ static bool Key_IsBoundTo(const char *key, const char *binding)
 ===================
 Key_BrutalKeys_f
 
-Brutally MoHAA: F uses, Q and E lean, X holsters. The game's default.cfg has use on E, holster on Q
+Brutally MoHAA: F uses, Q and E lean, X holsters, G throws a grenade. The game's default.cfg has use on E, holster on Q
 and nothing on F and X. Run after default.cfg, and once over the player's own config: only the keys that
 still do what default.cfg gave them are changed, so a key he chose himself stays his.
 ===================
@@ -1003,7 +1003,15 @@ static void Key_BrutalKeys_f(void)
     cvar_t    *done  = Cvar_Get("cl_brutalKeys", "0", CVAR_ARCHIVE);
     const bool force = !Q_stricmp(Cmd_Argv(1), "default");
 
-    if (!force && done->integer >= 3) {
+    if (!force && done->integer >= 4) {
+        return;
+    }
+    if (!force && done->integer == 3) {
+        // (4: a grenade on G, without the weapon bar, where G was left free)
+        if (Key_IsBoundTo("g", "")) {
+            Key_SetBinding(Key_StringToKeynum("g"), "quickgrenade");
+        }
+        Cvar_Set("cl_brutalKeys", "4");
         return;
     }
 
@@ -1028,8 +1036,12 @@ static void Key_BrutalKeys_f(void)
         Key_SetBinding(Key_StringToKeynum("z"), "prone");
     }
 
+    if (Key_IsBoundTo("g", "")) {
+        Key_SetBinding(Key_StringToKeynum("g"), "quickgrenade");
+    }
+
     if (!force) {
-        Cvar_Set("cl_brutalKeys", "3");
+        Cvar_Set("cl_brutalKeys", "4");
     }
 }
 

@@ -120,6 +120,7 @@ typedef struct {
     qboolean    dead;
     int         deadAt;             // cg.time he was first seen dead (0: alive)
     qboolean    warCrime;           // the player has been charged for shooting him once already
+    int         lastVessels;        // the last round's vessels and bones (BG_VesselsOn): its wound jets if an artery
     int         organsHit;          // BG_ORG_*: all that has been shot in him
     int         poolSteps, nextPool; // the pool under him: marks laid, when the next one grows it
     qboolean    severed;            // what was shot through has fallen off (once, after he died)
@@ -138,6 +139,7 @@ typedef struct {
     int         nextLand;           // blood landing on him starts a run no more often than this
     int         blastTime;          // the last blast that hurt him, how far he was from it, how hard it hit (0 to 1)
     float       blastDist, blastPower;
+    qboolean    blastDirect;        // the rocket itself hit him, and killed him: his trunk goes (Gore_BlowTrunk)
     int         blastLimbs, blastHigh; // the limbs the last blast takes off (bits: bgCuts), and which of them high up
     int         blasts;             // how many have torn him: no more flesh off after BG_MAX_BLASTS
     int         edgeLeft, edgeNext; // blood still to be started from the edges of what a blast tore (BG_Edges)
@@ -769,6 +771,27 @@ static void BG_FreeEnt(bgEnt_t *e)
         Gore_FreeBody(e->body);
     }
     memset(e, 0, sizeof(*e));
+}
+
+// the man who gave up is a stand-in, a new entity in his place (fgame HR_Surrender, "hrpose <stand-in> 2 <him>"):
+// his wounds go with him onto it, the same body carved as it was. (He stood there whole)
+void CG_BrutalGore_Transfer(int from, int to)
+{
+    bgEnt_t *f = BG_Ent(from), *t = BG_Ent(to);
+
+    if (!f || from == to || to <= 0 || to >= MAX_GENTITIES) {
+        return;
+    }
+    if (t && t != f) {
+        BG_FreeEnt(t);
+    }
+    f->entityNum = to;
+    f->dead      = qfalse;
+    f->deadAt    = 0;
+    f->lastSeen  = cg.time ? cg.time : 1;
+    if (cg_goreDebug->integer) {
+        cgi.Printf("brutal gore: %d's wounds go onto his stand-in %d\n", from, to);
+    }
 }
 
 // a slot for a body seen now: a free one, else the one longest out of sight
@@ -1499,6 +1522,81 @@ qboolean CG_BrutalGore_XRayFatal(int entityNum, const vec3_t point, const vec3_t
              : qfalse;
 }
 
+/*
+=================
+The big blood vessels a round's path went through (g_hitreact.cpp's blood loss: HR_Vessels). There are no
+vessels in his body to carve, so they are where anatomy puts them beside the bones: the subclavian and
+axillary arteries under each collarbone, out from the root of the neck to the shoulder; the brachial artery
+along the bone of the upper arm; the femoral artery down the upper two thirds of the thigh, and the popliteal
+behind the knee; the smaller ones of the forearm and the calf. A path through the bone's line, or right beside
+it, has gone through or torn the vessel more often than not (BG_VES_REACH: how far from the bone it runs).
+=================
+*/
+#define BG_VES_GREAT   1  // subclavian, axillary, the vessels at the root of the neck
+#define BG_VES_BRACHIAL 2 // the upper arm's artery
+#define BG_VES_FEMORAL 4  // the thigh's, or the popliteal behind the knee
+#define BG_VES_MINOR   8  // the forearm's or the calf's
+#define BG_FRAC_FEMUR  16 // the thigh bone broken: he can't stand on that leg
+#define BG_FRAC_HUMERUS 32 // the upper arm's: that arm is no use to him
+
+static float BG_VesselNear(bgEnt_t *e, bgModel_t *m, const vec3_t a, const vec3_t b, const char *from, const char *to, float f0, float f1)
+{
+    return Gore_FromBone(e->body, e->pose, a, b, (const char *)m->names, from, to, f0, f1);
+}
+
+static int BG_VesselsOn(bgEnt_t *e, bgModel_t *m, const vec3_t a, const vec3_t b)
+{
+    static const char *side[2] = {"L", "R"};
+    int                v = 0;
+
+    for (int i = 0; i < 2; i++) {
+        char ua[32], fa[32], hd[32], th[32], cf[32], ft[32];
+        Com_sprintf(ua, sizeof(ua), "Bip01 %s UpperArm", side[i]);
+        Com_sprintf(fa, sizeof(fa), "Bip01 %s Forearm", side[i]);
+        Com_sprintf(hd, sizeof(hd), "Bip01 %s Hand", side[i]);
+        Com_sprintf(th, sizeof(th), "Bip01 %s Thigh", side[i]);
+        Com_sprintf(cf, sizeof(cf), "Bip01 %s Calf", side[i]);
+        Com_sprintf(ft, sizeof(ft), "Bip01 %s Foot", side[i]);
+        // (each reach scaled by chance: the vessel lies to one side of the bone, a near pass can miss it)
+        if (BG_VesselNear(e, m, a, b, "Bip01 Neck", ua, 0.15f, 1.05f) < 1.5f * (0.6f + 0.4f * random())) {
+            v |= BG_VES_GREAT;
+        }
+        if (BG_VesselNear(e, m, a, b, ua, fa, 0.1f, 0.95f) < 1.1f * (0.6f + 0.4f * random())) {
+            v |= BG_VES_BRACHIAL;
+        }
+        if (BG_VesselNear(e, m, a, b, th, cf, 0.0f, 0.7f) < 1.5f * (0.6f + 0.4f * random())
+            || BG_VesselNear(e, m, a, b, th, cf, 0.85f, 1.05f) < 1.2f * (0.6f + 0.4f * random())) {
+            v |= BG_VES_FEMORAL;
+        }
+        if (BG_VesselNear(e, m, a, b, fa, hd, 0.1f, 0.9f) < 0.9f * (0.6f + 0.4f * random())
+            || BG_VesselNear(e, m, a, b, cf, ft, 0.1f, 0.9f) < 1.0f * (0.6f + 0.4f * random())) {
+            v |= BG_VES_MINOR;
+        }
+    }
+    // the root of the neck, behind the top of the breastbone: the great vessels come up out of the chest there
+    if (BG_VesselNear(e, m, a, b, "Bip01 Spine2", "Bip01 Neck", 0.7f, 1.2f) < 1.8f * (0.6f + 0.4f * random())) {
+        v |= BG_VES_GREAT;
+    }
+    return v;
+}
+
+// the bone the round broke, if it broke one that matters: by the bone it went in through
+static int BG_Fracture(bgModel_t *m, const goreShot_t *r)
+{
+    const char *n;
+    if (!r || r->boneCells < 4 || r->bone < 0 || r->bone >= m->numBones) {
+        return 0;
+    }
+    n = m->names[r->bone];
+    if (Q_stristr(n, "Thigh")) {
+        return BG_FRAC_FEMUR;
+    }
+    if (Q_stristr(n, "UpperArm")) {
+        return BG_FRAC_HUMERUS;
+    }
+    return 0;
+}
+
 // on: the same round where it went on into another part of him (Gore_ShotOn), if it did
 static void BG_Organs(int entityNum, bgEnt_t *e, bgModel_t *m, const goreShot_t *r, const goreShot_t *on, int location)
 {
@@ -1551,8 +1649,24 @@ static void BG_Organs(int entityNum, bgEnt_t *e, bgModel_t *m, const goreShot_t 
             kinds & (BG_ORG_SPLEEN | BG_ORG_GUT) ? "spleen or gut " : "", kinds & BG_ORG_BACK ? "backbone " : "", kinds);
     }
     e->organsHit |= kinds;
-    // (said of every round, flesh alone too: the server waits for it, g_organsOnly)
-    cgi.SendClientCommand(va("hrorgan %d %d", entityNum, kinds));
+    {
+        // and the vessels, the bones it broke, and how much of him it tore through (the server's blood loss)
+        int vessels = BG_VesselsOn(e, m, r->entry, r->exit) | BG_Fracture(m, r);
+        int cells   = r->cells;
+        if (on) {
+            vessels |= BG_VesselsOn(e, m, on->entry, on->exit) | BG_Fracture(m, on);
+            cells += on->cells;
+        }
+        if (cg_goreDebug->integer && vessels) {
+            cgi.Printf("brutal gore: %d's vessels and bones: %s%s%s%s%s%s(%d voxels)\n", entityNum,
+                vessels & BG_VES_GREAT ? "subclavian or root of the neck " : "", vessels & BG_VES_BRACHIAL ? "brachial artery " : "",
+                vessels & BG_VES_FEMORAL ? "femoral artery " : "", vessels & BG_VES_MINOR ? "small artery " : "",
+                vessels & BG_FRAC_FEMUR ? "thigh bone broken " : "", vessels & BG_FRAC_HUMERUS ? "upper arm bone broken " : "", cells);
+        }
+        // (said of every round, flesh alone too: the server waits for it, g_organsOnly)
+        e->lastVessels = vessels;
+        cgi.SendClientCommand(va("hrorgan %d %d %d %d", entityNum, kinds, vessels, cells));
+    }
     if (kinds) {
         CG_Ragdoll_Organ(entityNum, kinds);
     }
@@ -1729,13 +1843,29 @@ static void BG_Shot(int entityNum, const vec3_t where, const vec3_t dir, int dam
     if (!e->dead && !BG_IsPlayer(entityNum) && (BG_ThroughHead(e, m, &r) || (on && BG_ThroughHead(e, m, &r2)))) {
         cgi.SendClientCommand(va("hrhead %d", entityNum));
     }
+    if (e->dead && !BG_IsPlayer(entityNum)) {
+        // a man dying on the ground, still fighting it (cg_ragdollDyingFight): a round through his head or his
+        // heart ends it there and then
+        int k = BG_KindsOnWay(e, r.entry, r.exit) | (on ? BG_KindsOnWay(e, r2.entry, r2.exit) : 0);
+        if (BG_ThroughHead(e, m, &r) || (on && BG_ThroughHead(e, m, &r2))) {
+            k |= BG_ORG_BRAIN;
+        }
+        if (k & (BG_ORG_BRAIN | BG_ORG_HEART)) {
+            if (cg_goreDebug->integer) {
+                cgi.Printf("brutal gore: %d, dying, shot through the %s: still now\n", entityNum, k & BG_ORG_BRAIN ? "head" : "heart");
+            }
+            CG_Ragdoll_Organ(entityNum, k & (BG_ORG_BRAIN | BG_ORG_HEART));
+        }
+    }
+    e->lastVessels = 0;
     if (!e->dead && !BG_IsPlayer(entityNum)) {
         BG_Organs(entityNum, e, m, &r, on ? &r2 : NULL, location);
     }
     {
         // the wound keeps bleeding (a jet out of an artery, or where the round came out)
         qboolean artery = location == HITLOC_NECK || location == HITLOC_HEAD || location == HITLOC_R_LEG_UPPER
-                       || location == HITLOC_L_LEG_UPPER;
+                       || location == HITLOC_L_LEG_UPPER
+                       || (!e->dead && (e->lastVessels & (BG_VES_GREAT | BG_VES_BRACHIAL | BG_VES_FEMORAL)));
         VectorScale(r.restDir, -1, out);
         BG_AddWound(e, r.restEntry, out, artery, 0.6f + 0.7f * random());
         if (r.exited) {
@@ -2231,6 +2361,41 @@ static void BG_BlastDue(void)
             e->blastDue = 0;
             continue;
         }
+        if ((e->blastDue & 1) && e->blastDirect && cg_goreSever->integer) {
+            // the rocket itself: his trunk is gone, his head, arms and legs thrown off it
+            vec3_t         d;
+            const unsigned seed = (unsigned)rand();
+            e->blastDue  = 0;
+            e->blastDirect = qfalse;
+            e->blasts++;
+            VectorSubtract(e->origin, e->blastOrigin, d);
+            d[2] += 30;
+            VectorNormalize(d);
+            VectorScale(d, 3.0f, d);
+            if (Gore_CutBegin(e->body, e->pose, [seed](int body, const float *pose, goreCut_t &c) {
+                    c.cells = Gore_BlowTrunk(body, pose, seed);
+                    if (c.cells) {
+                        c.numPieces = Gore_Sever(body, c.pieces, c.centres, c.bones, 6);
+                    }
+                })) {
+                e->cutKind = BG_CUT_LIMBS;
+                VectorCopy(d, e->cutDir);
+                if (cg_goreDebug->integer) {
+                    cgi.Printf("brutal gore: %d hit by the rocket itself: his trunk blown apart\n", e->entityNum);
+                }
+                if (cg_bloodFX_On()) {
+                    vec3_t at, dir;
+                    VectorCopy(e->origin, at);
+                    at[2] += 40;
+                    for (k = 0; k < 10; k++) {
+                        VectorSet(dir, crandom(), crandom(), 0.3f + random());
+                        VectorNormalize(dir);
+                        CG_BB_Impact(at, dir, e->entityNum, 80);
+                    }
+                }
+            }
+            return;
+        }
         if (e->blastDue & 1) {
             bgWhole_t whole(e);
             e->blastDue &= ~1;
@@ -2241,7 +2406,8 @@ static void BG_BlastDue(void)
             e->blasts++;
             {
                 // (only one that kills him, and from close by: further off his ribs hold)
-                const float    power = e->blastPower, depth = 0.010f + 0.045f * power;
+                // (one who lives through it loses less: half his flesh torn off, and him fighting on, was a lie)
+                const float    power = e->blastPower, depth = e->dead || (e->blastDue & 2) ? 0.010f + 0.045f * power : 0.006f + 0.022f * power;
                 const bool     ribs  = cg_goreBlastRibs->integer && (e->blastDue & 2) && power > 0.6f;
                 const unsigned seed = (unsigned)rand(), seed2 = (unsigned)rand();
                 const float    at0 = from[0], at1 = from[1], at2 = from[2];
@@ -2347,6 +2513,9 @@ void CG_BrutalGore_ParseBlast(void)
                 flags & BG_BLAST_DIRECT ? Distance(start, origin) : 0);
         }
     }
+    if (flags & BG_BLAST_DIRECT) {
+        killed |= 4; // (BG_Blast: the rocket itself hit this one)
+    }
     if (CG_XRay_RocketFlies() && bgNumHeldBlasts < BG_MAX_HELD_BLASTS) {
         bgHeldBlasts[bgNumHeldBlasts].entityNum = entityNum;
         bgHeldBlasts[bgNumHeldBlasts].damage    = damage;
@@ -2391,7 +2560,12 @@ static void BG_Blast(int entityNum, const vec3_t origin, float radius, int damag
                 }
                 return;
             }
-            BG_Blasted(e, origin, killed ? 0.45f + damage / 200.0f : damage / 250.0f, killed ? qtrue : qfalse);
+            {
+                qboolean direct = (killed & 4) && (killed & 3) == 1;
+                killed &= 3;
+                BG_Blasted(e, origin, killed ? 0.45f + damage / 200.0f : damage / 250.0f, killed ? qtrue : qfalse);
+                e->blastDirect = direct;
+            }
         }
         return;
     }
@@ -3763,6 +3937,10 @@ static void BG_CutsDone(void)
                 e->edgeNext = cg.time;
             }
         } else if (kind == BG_CUT_BLAST) {
+            if (!e->dead && !BG_IsPlayer(e->entityNum) && cut.cells > 0) {
+                // he lives through it: what it tore off him bleeds (the server's blood loss)
+                cgi.SendClientCommand(va("hrblastwound %d %d", e->entityNum, cut.cells));
+            }
             e->edgeLeft = 3;
             e->edgeNext = cg.time + 60;
             BG_PickLimbs(e, cut.at);
