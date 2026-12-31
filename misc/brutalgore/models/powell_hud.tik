@@ -19,10 +19,10 @@ animations
 {
 $path models/human/animation
 idle			weapon_rifle/idles/idle_nervous.skc
-pose1			weapon_rifle/rifle_aim_down60.skc
-pose2			weapon_rifle/idles/idle_nervous.skc
-pose3			weapon_rifle/idles/idle_nervous02.skc
-pose4			weapon_rifle/curious/rifle_stand_identify.skc
-pose5			weapon_rifle/curious/rifle_stand_curious.skc
-pose6			weapon_rifle/rifle_hipaim_down.skc
+pose1			weapon_rifle/idles/idle_nervous.skc
+pose2			weapon_rifle/idles/idle_nervous02.skc
+pose3			idle/rifle_idle_normal01(loop).skc
+pose4			idle/rifle_idle_normal02(weight_shift).skc
+pose5			weapon_rifle/curious/rifle_stand_curious_twitch.skc
+pose6			weapon_rifle/idles/idle_nervous03.skc
 }

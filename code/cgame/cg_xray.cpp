@@ -130,6 +130,20 @@ static void     XB_Stop(void);
 static qboolean XB_Watches(int entityNum);
 static void     XB_Direct(int entityNum, const vec3_t origin, float dist);
 static void     XB_Reset(void);
+
+#define XP_MAX 8
+
+static struct {
+    qboolean on;
+    int      ent;
+    int      n;
+    vec3_t   muzzle, point[XP_MAX], dir[XP_MAX];
+    float    len[XP_MAX], leave[XP_MAX];
+    int      calibre[XP_MAX];
+    qboolean struck[XP_MAX];
+    float    t, speed, done;
+    int      lastMs, heldButtons;
+} xp;
 static void     XR_Impact(void);
 
 static struct {
@@ -337,6 +351,7 @@ void CG_XRay_Init(void)
 
 void CG_XRay_Stop(void)
 {
+    xp.on = qfalse;
     XB_Stop();
     if (xr.phase == XR_OFF) {
         return;
@@ -373,7 +388,7 @@ qboolean CG_XRay_GlowModel(int modelindex)
 
 qboolean CG_XRay_Active(void)
 {
-    return xr.phase != XR_OFF || XB_Active() ? qtrue : qfalse;
+    return xr.phase != XR_OFF || XB_Active() || xp.on ? qtrue : qfalse;
 }
 
 // the clock is stopped, the bullet on its way: what the game shows where it hit him waits
@@ -638,6 +653,9 @@ qboolean CG_XRay_Begin(int entityNum, const vec3_t point, const vec3_t dir, int 
     vec3_t d;
 
     if (xr.phase != XR_OFF && xr.rocket) {
+        return qfalse;
+    }
+    if (xp.on) {
         return qfalse;
     }
     if (xr.phase != XR_OFF) {
@@ -1077,6 +1095,19 @@ static struct {
 static const float xbSeconds[] = {0, 1.25f, 2.4f, 1.5f};
 static const float xbGunSeconds[] = {0, 0, 2.3f, 1.0f};
 
+/*
+The gun kill cam, as Max Payne has it (XP_*): before he is seen falling (XB_MAN), the player's last rounds
+into him are shown on their way from the muzzle, the clock stopped, the camera after the first of them,
+the others behind it, each striking him where it did. Their wounds are cut already: the blood comes as
+each gets there.
+*/
+
+static void XB_StartGun(int entityNum, int scene);
+static void XR_AddBullet(void);
+static float xrScale = 1; // the round's size, as drawn
+static void XR_MoveChip(xrChip_t *c, float dt);
+static void XR_MovePuff(xrPuff_t *p, float dt);
+
 // the men a mission has in a scene of their own: what is said of them (g_hitreact.cpp HR_SCENE_*, in its order)
 static const struct {
     const char *says, *sound;
@@ -1247,6 +1278,170 @@ so many of them, or one with a scene of his own): from close by him as he falls,
 player's aim stays where it was, and he can go on shooting.
 =================
 */
+static qboolean XP_Start(int entityNum)
+{
+    int    i, cal[XP_MAX];
+    vec3_t pts[XP_MAX], dirs[XP_MAX];
+
+    memset(&xp, 0, sizeof(xp));
+    // (his rounds of the last second and a half, the killing one last)
+    xp.n = CG_BrutalGore_RecentHits(entityNum, cg.time - 1500, pts, dirs, cal, XP_MAX);
+    if (xp.n <= 0) {
+        return qfalse;
+    }
+    if (!CG_PlayerBody_Muzzle(xp.muzzle)) {
+        VectorCopy(cg.refdef.vieworg, xp.muzzle);
+    }
+    for (i = 0; i < xp.n; i++) {
+        VectorCopy(pts[i], xp.point[i]);
+        VectorSubtract(pts[i], xp.muzzle, xp.dir[i]);
+        xp.len[i] = VectorNormalize(xp.dir[i]);
+        if (xp.len[i] < 1) {
+            VectorCopy(dirs[i], xp.dir[i]);
+            xp.len[i] = 1;
+        }
+        xp.calibre[i] = cal[i];
+        xp.leave[i]   = i * 0.17f;
+    }
+    // (the first of them takes a second or so to get to him, near or far)
+    xp.speed = xp.len[0] / Q_min(Q_max(xp.len[0] / 420.0f, 0.65f), 1.4f);
+    // (seen from a little way out of the barrel: not from inside his hand)
+    xp.t = Q_min(60.0f, xp.len[0] * 0.25f) / xp.speed;
+    xp.on    = qtrue;
+    xp.ent   = entityNum;
+    xp.lastMs      = cgi.Milliseconds();
+    xp.heldButtons = XR_Buttons();
+    XR_LoadBullet();
+    XR_Sound("sound/brutalgore/xray_fly.wav", 0.7f, 1.3f);
+    return qtrue;
+}
+
+static void XP_Stop(qboolean fall)
+{
+    int ent = xp.ent;
+
+    xp.on = qfalse;
+    memset(xrChips, 0, sizeof(xrChips));
+    memset(xrPuffs, 0, sizeof(xrPuffs));
+    cgi.Cvar_Set("com_killCam", "0");
+    if (fall && CG_BrutalGore_Where(ent, xb.focus)) {
+        XB_StartGun(ent, 0);
+    }
+}
+
+static void XP_Frame(void)
+{
+    vec3_t eye, look, at, side, up = {0, 0, 1};
+    float  dt, fov, along;
+    int    now = cgi.Milliseconds(), buttons, i, k, left = 0;
+
+    dt        = (now - xp.lastMs) * 0.001f;
+    xp.lastMs = now;
+    dt        = dt < 0 ? 0 : dt > 0.05f ? 0.05f : dt;
+    if (cgi.Cvar_Get("paused", "0", 0)->integer) {
+        dt = 0;
+    }
+    dt *= cg_xraySpeed->value < 0.25f ? 0.25f : cg_xraySpeed->value > 4 ? 4 : cg_xraySpeed->value;
+    buttons = XR_Buttons();
+    if (cg.snap->ps.stats[STAT_HEALTH] <= 0 || (cg.snap->ps.pm_flags & (PMF_CAMERA_VIEW | PMF_INTERMISSION))
+        || (xp.t > 0.25f && (buttons & ~xp.heldButtons))) {
+        XP_Stop(qfalse);
+        return;
+    }
+    xp.heldButtons &= buttons;
+    xp.t += dt;
+    xr.spin += dt * 14;
+
+    // each one there yet: the blood, the bits of him
+    for (i = 0; i < xp.n; i++) {
+        along = (xp.t - xp.leave[i]) * xp.speed;
+        if (!xp.struck[i] && along >= xp.len[i]) {
+            xp.struck[i] = qtrue;
+            if (cgi.Cvar_Get("cg_bloodFX", "1", CVAR_ARCHIVE)->integer) {
+                CG_BB_Impact(xp.point[i], xp.dir[i], xp.ent, 40);
+            }
+            VectorCopy(xp.dir[i], xr.dir);
+            for (k = 0; k < 14; k++) {
+                XR_Chip(xp.point[i], CHIP_MEAT);
+            }
+            XR_Puff(xp.point[i], 120, 9, 7, 0.45f, 0.8f, 6, 0.9f);
+            XR_Sound(va("sound/brutalgore/bone_break%d.wav", 1 + rand() % XR_BREAKS), 0.5f, 1.4f);
+        }
+        if (!xp.struck[i]) {
+            left++;
+        }
+    }
+    if (!left && !xp.done) {
+        xp.done = xp.t;
+    }
+    if (xp.done && xp.t - xp.done > 0.7f) {
+        XP_Stop(qtrue);
+        return;
+    }
+
+    // after the first of them, from behind it; once it's in him, from his side as the rest come
+    along = Q_min(xp.t * xp.speed, xp.len[0]);
+    CrossProduct(xp.dir[0], up, side);
+    VectorNormalize(side);
+    if (!xp.struck[0]) {
+        VectorMA(xp.muzzle, along, xp.dir[0], at);
+        VectorMA(at, -16, xp.dir[0], eye);
+        VectorMA(eye, 5, side, eye);
+        eye[2] += 3;
+        VectorMA(at, 26, xp.dir[0], look);
+        fov = 62 - 12 * Q_min(along / xp.len[0], 1.0f);
+    } else {
+        float f = Q_min((xp.t - xp.len[0] / xp.speed) / 0.6f, 1.0f);
+        f       = f * f * (3 - 2 * f);
+        VectorCopy(xp.point[0], look);
+        VectorMA(look, -16 - 44 * f, xp.dir[0], eye);
+        VectorMA(eye, 5 + 40 * f, side, eye);
+        eye[2] += 3 + 8 * f;
+        fov = 50;
+    }
+    {
+        // not through a wall
+        trace_t tr;
+        vec3_t  mins = {-2.5f, -2.5f, -2.5f}, maxs = {2.5f, 2.5f, 2.5f};
+        CG_Trace(&tr, look, mins, maxs, eye, xp.ent, MASK_SOLID, qfalse, qfalse, "gun kill cam");
+        if (!tr.startsolid && tr.fraction < 1) {
+            VectorCopy(tr.endpos, eye);
+        }
+    }
+    XR_View(eye, look, 0, fov);
+    cgi.Cvar_Set("com_killCam", va("0.0001 %d", cg.clientFrame));
+    for (k = 0; k < XR_CHIPS; k++) {
+        XR_MoveChip(&xrChips[k], dt);
+    }
+    for (k = 0; k < XR_PUFFS; k++) {
+        XR_MovePuff(&xrPuffs[k], dt);
+    }
+}
+
+static void XP_Add(void)
+{
+    vec3_t dir;
+    float  spin = xr.spin;
+    int    i;
+
+    VectorCopy(xr.dir, dir);
+    for (i = 0; i < xp.n; i++) {
+        float along = (xp.t - xp.leave[i]) * xp.speed;
+        if (along < 0 || xp.struck[i]) {
+            continue;
+        }
+        VectorMA(xp.muzzle, along, xp.dir[i], xr.bullet);
+        VectorCopy(xp.dir[i], xr.dir);
+        XR_Axes();
+        xr.spin = spin + i * 1.3f;
+        xrScale = xp.calibre[i] == BG_CALIBRE_PISTOL ? 0.8f : xp.calibre[i] == BG_CALIBRE_PELLET ? 0.55f : 1.0f;
+        XR_AddBullet();
+    }
+    xrScale = 1;
+    xr.spin = spin;
+    VectorCopy(dir, xr.dir);
+}
+
 void CG_XRay_Kill(int entityNum, int scene)
 {
     vec3_t at;
@@ -1270,9 +1465,18 @@ void CG_XRay_Kill(int entityNum, int scene)
         }
         return;
     }
-    if (xb.phase != XB_OFF || (!scene && cg.time < xb.nextTime && xb.nextTime - cg.time < 10000) || !CG_BrutalGore_Where(entityNum, at)) {
+    if (xp.on || xb.phase != XB_OFF || (!scene && cg.time < xb.nextTime && xb.nextTime - cg.time < 10000)
+        || !CG_BrutalGore_Where(entityNum, at)) {
         return;
     }
+    if (!scene && XP_Start(entityNum)) {
+        return; // (he is seen falling once its rounds have got there)
+    }
+    XB_StartGun(entityNum, scene);
+}
+
+static void XB_StartGun(int entityNum, int scene)
+{
     memset(&xb, 0, sizeof(xb));
     xb.phase   = XB_MAN;
     xb.gun     = qtrue;
@@ -1461,6 +1665,10 @@ void CG_XRay_Frame(void)
     float   dt, f, e, fov, roll = 0, side;
     int     now, buttons, k;
 
+    if (xp.on) {
+        XP_Frame();
+        return;
+    }
     if (XB_Active()) {
         XB_Frame();
         return;
@@ -1618,24 +1826,10 @@ void CG_XRay_Frame(void)
     cgi.Cvar_Set("com_killCam", va("%s %d", xr.phase == XR_AFTER ? va("%.3f", XR_SLOW) : "0.0001", cg.clientFrame));
 
     for (k = 0; k < XR_CHIPS; k++) {
-        xrChip_t *c = &xrChips[k];
-        if (c->life > 0) {
-            float drag = 1 - 1.3f * dt;
-            c->life -= dt;
-            VectorMA(c->pos, dt, c->vel, c->pos);
-            VectorScale(c->vel, drag < 0 ? 0 : drag, c->vel);
-            c->vel[2] -= 9 * dt;
-        }
+        XR_MoveChip(&xrChips[k], dt);
     }
     for (k = 0; k < XR_PUFFS; k++) {
-        xrPuff_t *p = &xrPuffs[k];
-        if (p->life > 0) {
-            float drag = 1 - p->drag * dt;
-            p->life -= dt;
-            p->size += p->grow * dt * (0.3f + 0.7f * Q_max(p->life, 0.0f) / p->life0);
-            VectorMA(p->pos, dt, p->vel, p->pos);
-            VectorScale(p->vel, drag < 0 ? 0 : drag, p->vel);
-        }
+        XR_MovePuff(&xrPuffs[k], dt);
     }
 }
 
@@ -1680,6 +1874,28 @@ The bullet, the air it leaves behind it, the bits of bone, the smoke and the blo
 =================
 */
 // how thick the bullet is this far from its tip (z: 0 there, less behind it)
+static void XR_MoveChip(xrChip_t *c, float dt)
+{
+    if (c->life > 0) {
+        float drag = 1 - 1.3f * dt;
+        c->life -= dt;
+        VectorMA(c->pos, dt, c->vel, c->pos);
+        VectorScale(c->vel, drag < 0 ? 0 : drag, c->vel);
+        c->vel[2] -= 9 * dt;
+    }
+}
+
+static void XR_MovePuff(xrPuff_t *p, float dt)
+{
+    if (p->life > 0) {
+        float drag = 1 - p->drag * dt;
+        p->life -= dt;
+        p->size += p->grow * dt * (0.3f + 0.7f * Q_max(p->life, 0.0f) / p->life0);
+        VectorMA(p->pos, dt, p->vel, p->pos);
+        VectorScale(p->vel, drag < 0 ? 0 : drag, p->vel);
+    }
+}
+
 static float XR_Thick(float z)
 {
     int i;
@@ -1720,6 +1936,12 @@ static void XR_AddBullet(void)
         z[i]    = back * (1 - f) * (1 - 0.35f * f);
         r[i]    = i == 1 ? xrBullet.r[1] : XR_Thick(z[i]);
     }
+    // (a pistol's round is smaller: the gun kill cam's, XP_*)
+    for (i = 0; i < XR_ALONG; i++) {
+        z[i] *= xrScale;
+        r[i] *= xrScale;
+    }
+    back *= xrScale;
     for (i = 0; i < XR_ALONG; i++) {
         // which way its side leans: the rings before and after it
         int   lo = i > 1 ? i - 1 : 1, hi = i < XR_ALONG - 1 ? i + 1 : i;
@@ -1947,10 +2169,11 @@ void CG_XRay_Add(void)
 {
     int i;
 
-    if (xr.phase == XR_OFF) {
+    if (xp.on) {
+        XP_Add();
+    } else if (xr.phase == XR_OFF) {
         return;
-    }
-    if (xr.fired && xr.rocket) {
+    } else if (xr.fired && xr.rocket) {
         XR_AddRocket();
     } else if (xr.fired && xr.phase != XR_AFTER) {
         XR_AddTrail();

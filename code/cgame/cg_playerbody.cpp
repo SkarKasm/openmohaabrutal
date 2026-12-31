@@ -512,6 +512,32 @@ qboolean CG_PlayerBody_TagInWorld(const refEntity_t *body, int tag, vec3_t origi
     return qfalse;
 }
 
+// how high the top and how low the bottom of this posed body's bones are, in the world
+qboolean CG_PlayerBody_Height(const refEntity_t *body, float *top, float *bottom)
+{
+    static int   parents[PB_MAX_BONES];
+    static char  names[PB_MAX_BONES * 32];
+    static float bones[PB_MAX_BONES * 12], pose[PB_MAX_BONES * 12];
+    vec3_t       at;
+    int          n, i;
+
+    if (!body->tiki) {
+        return qfalse;
+    }
+    n = cgi.TIKI_GetSkeleton(body->tiki, ENTITYNUM_NONE, body->scale, PB_MAX_BONES, parents, names, 32, bones);
+    if (n <= 0 || n > PB_MAX_BONES || cgi.Gore_GetPose((refEntity_t *)body, pose, PB_MAX_BONES) != n) {
+        return qfalse;
+    }
+    *top    = -1e9f;
+    *bottom = 1e9f;
+    for (i = 0; i < n; i++) {
+        PB_BoneInWorld(body, pose + i * 12, at, NULL);
+        *top    = Q_max(*top, at[2]);
+        *bottom = Q_min(*bottom, at[2]);
+    }
+    return qtrue;
+}
+
 qboolean CG_PlayerBody_Figure(refEntity_t *body)
 {
     if (!pbWorld.tiki || cg.clientFrame - pbWorldFrame > 5) {

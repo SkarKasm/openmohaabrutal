@@ -20,13 +20,12 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 ===========================================================================
 */
 
-// cg_hudbody.cpp -- MoH Brutal Assault: the health bar's place taken by the player's own silhouette
+// cg_hudbody.cpp -- MoH Brutal Assault: the health bar's place taken by the player's own silhouette (no words)
 //
 // The stock American soldier (the player's third person model, models/brutalgore/powell_hud.tik) as
 // the Rangers stand in the Higgins boat on the way to Omaha, rifle held up, seen from in front, drawn
 // flat in the bottom left corner. Each part of him (head, neck, chest, belly, arms, legs) is coloured by
-// what the rounds that hit him did to it, green to red, and beside it the values: his health, each hurt
-// part's condition and the organs and bones it went through. The hits are the ones his own voxel body
+// what the rounds that hit him did to it, green to red, and the whole of him by his health. The hits are the ones his own voxel body
 // takes (cg_brutalgore.cpp BG_Shot); healing takes them back as his health comes back.
 // cg_hudBody 0: the stock health bar (the client draws it, cl_ui.cpp, when this is off).
 
@@ -35,10 +34,9 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #define HB_PARTS 8
 
-static cvar_t   *cg_hudBody, *cg_hudBodyPose;
+static cvar_t   *cg_hudBody, *cg_hudBodyPose, *cg_hudBodyYaw;
 static qhandle_t hbModel, hbRifle, hbFlat, hbSpot;
 
-static const char *hbNames[HB_PARTS] = {"Head", "Neck", "Chest", "Belly", "Left arm", "Right arm", "Left leg", "Right leg"};
 // (what each part takes before it is at nothing: a rifle round is some 50)
 static const float hbTakes[HB_PARTS] = {30, 25, 60, 55, 40, 40, 45, 45};
 
@@ -48,30 +46,12 @@ static struct {
     int   lastHealth;
 } hb;
 
-static const struct {
-    int         bit;
-    const char *name;
-} hbOrgans[] = {
-    {1,       "brain"       },
-    {2,       "heart"       },
-    {4,       "left lung"   },
-    {8,       "right lung"  },
-    {16,      "liver"       },
-    {32,      "neck vessels"},
-    {64,      "spine"       },
-    {128,     "left kidney" },
-    {256,     "right kidney"},
-    {512,     "spleen"      },
-    {1024,    "gut"         },
-    {2048,    "groin"       },
-    {4096,    "backbone"    },
-    {1 << 16, "bone broken" },
-};
 
 void CG_HudBody_Init(void)
 {
     cg_hudBody     = cgi.Cvar_Get("cg_hudBody", "1", CVAR_ARCHIVE);
-    cg_hudBodyPose = cgi.Cvar_Get("cg_hudBodyPose", "2", CVAR_ARCHIVE);
+    cg_hudBodyPose = cgi.Cvar_Get("cg_hudBodyStance", "1", 0);
+    cg_hudBodyYaw  = cgi.Cvar_Get("cg_hudBodyYaw", "30", 0);
     hbModel = hbRifle = hbFlat = hbSpot = 0;
     memset(&hb, 0, sizeof(hb));
 }
@@ -177,17 +157,6 @@ static void HB_Colour(float left, byte *rgb)
     rgb[2]  = 40;
 }
 
-static void HB_Text(float x, float y, const char *s, const float *rgba, float scale)
-{
-    vec2_t sc = {scale, scale};
-    float  shadow[4] = {0, 0, 0, rgba[3] * 0.8f};
-
-    // (R_DrawString's place is in its own scaled units)
-    cgi.R_SetColor(shadow);
-    cgi.R_DrawString(cgs.media.objectiveFont, s, x / scale + 1, y / scale + 1, -1, sc);
-    cgi.R_SetColor(rgba);
-    cgi.R_DrawString(cgs.media.objectiveFont, s, x / scale, y / scale, -1, sc);
-}
 
 // his rifle in his hands (tag_weapon_right, as the game hangs a held gun there)
 static void HB_AddRifle(const refEntity_t *bodyp)
@@ -239,7 +208,7 @@ void CG_HudBody_Draw(void)
     refdef_t           rd;
     vec3_t             spot[HB_PARTS];
     qboolean           got[HB_PARTS];
-    float              W, H, k, fx, fy, fw, fh, tx, ty, lh, scale;
+    float              H, k, fx, fy, fw, fh;
     int                health, full, i, pose;
 
     if (!CG_HudBody_On() || !cg.snap || cg.snap->ps.stats[STAT_HEALTH] <= 0
@@ -252,7 +221,6 @@ void CG_HudBody_Draw(void)
     HB_Heals();
     health = cg.snap->ps.stats[STAT_HEALTH];
     full   = cg.snap->ps.stats[STAT_MAXHEALTH] > 0 ? cg.snap->ps.stats[STAT_MAXHEALTH] : 100;
-    W      = cgs.glconfig.vidWidth;
     H      = cgs.glconfig.vidHeight;
     k      = H / 720.0f;
     if (k < 0.75f) {
@@ -264,46 +232,6 @@ void CG_HudBody_Draw(void)
     fw = 96 * k;
     fx = 14 * k;
     fy = H - fh - 10 * k;
-
-    // the values beside him: a little larger than the HUD's own lettering
-    scale = 1.15f * k;
-    lh    = 15 * scale;
-    tx    = fx + fw + 6 * k;
-    {
-        int   lines = 1, n = 0;
-        float white[4] = {1, 1, 1, 0.95f};
-        for (i = 0; i < HB_PARTS; i++) {
-            lines += hb.damage[i] > 0 ? 1 : 0;
-        }
-        ty = fy + fh - lines * lh;
-        {
-            // (a faint backing, so they read against snow and sand)
-            float back[4] = {0, 0, 0, 0.35f};
-            cgi.R_SetColor(back);
-            cgi.R_DrawBox(tx - 4 * k, ty - 3 * k, 250 * scale, lines * lh + 6 * k);
-        }
-        HB_Text(tx, ty, va("HEALTH %d", health), white, scale);
-        ty += lh;
-        for (i = 0; i < HB_PARTS; i++) {
-            char  line[160], what[96] = "";
-            byte  rgb[3];
-            float c[4];
-            if (hb.damage[i] <= 0) {
-                continue;
-            }
-            for (int o = 0; o < (int)ARRAY_LEN(hbOrgans); o++) {
-                if (hb.organs[i] & hbOrgans[o].bit) {
-                    Q_strcat(what, sizeof(what), va("%s%s", what[0] ? ", " : "  ", hbOrgans[o].name));
-                }
-            }
-            Com_sprintf(line, sizeof(line), "%s %d%%%s", hbNames[i], (int)(HB_Left(i) * 100 + 0.5f), what);
-            HB_Colour(HB_Left(i), rgb);
-            c[0] = rgb[0] / 255.0f, c[1] = rgb[1] / 255.0f, c[2] = rgb[2] / 255.0f, c[3] = 0.95f;
-            HB_Text(tx, ty, line, c, scale);
-            ty += lh;
-            n++;
-        }
-    }
 
     // him, flat, from in front, in the boat
     memset(&body, 0, sizeof(body));
@@ -323,7 +251,11 @@ void CG_HudBody_Draw(void)
     body.frameInfo[0].time   = 0;
     body.frameInfo[0].weight = 1;
     body.actionWeight        = 1;
-    AxisClear(body.axis);
+    {
+        // (turned to face us square: in this pose his chest is turned 30 degrees from his feet)
+        vec3_t ang = {0, cg_hudBodyYaw->value, 0};
+        AnglesToAxis(ang, body.axis);
+    }
     body.customShader = hbFlat;
     body.renderfx     = RF_FULLBRIGHT;
     {
@@ -351,11 +283,15 @@ void CG_HudBody_Draw(void)
     CG_PlayerBody_FigureSpots(&body, spot, got);
     {
         // in front of him, far enough off to take in all of him, his middle at the window's
-        // (his height as the model stands: the head bone's place isn't the top of his helmet in every pose)
+        // all of him, helmet and boots, with room to spare
         float  top = 84, low = -2, mid, dist;
+        if (CG_PlayerBody_Height(&body, &top, &low)) {
+            top += 11; // (the helmet over the head bone)
+            low -= 5;  // (the boots under the foot bones)
+        }
         vec3_t at;
         mid  = (top + low) * 0.5f;
-        dist = (top - low) * 0.5f / tanf(DEG2RAD(rd.fov_y * 0.5f)) * 1.06f;
+        dist = (top - low) * 0.5f / tanf(DEG2RAD(rd.fov_y * 0.5f)) * 1.1f;
         VectorSet(at, 0, 0, mid);
         VectorSet(rd.vieworg, dist, 0, mid);
         VectorSet(rd.viewaxis[0], -1, 0, 0);

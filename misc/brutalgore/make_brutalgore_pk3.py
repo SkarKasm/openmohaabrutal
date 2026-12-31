@@ -280,7 +280,7 @@ def main():
         for y in range(64):
             for x in range(64):
                 d = math.hypot((x + 0.5) / 32 - 1, (y + 0.5) / 32 - 1)
-                a = max(0.0, min(1.0, (0.92 - d) / 0.25))
+                a = max(0.0, min(1.0, (0.95 - d) / 0.55))
                 spot.append((255, 255, 255, int(255 * a)))
         z.writestr('textures/brutalgore/hudspot.tga', tga(64, 64, spot))
         with open(os.path.join(HERE, 'models', 'powell_hud.tik'), 'rb') as f:

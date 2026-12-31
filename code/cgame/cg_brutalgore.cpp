@@ -160,6 +160,11 @@ typedef struct {
     vec3_t      blastOrigin;
     bgWound_t   wounds[BG_MAX_WOUNDS];
     float       pose[BG_MAX_BONES * 12];
+    struct {
+        int   time, bone, calibre;
+        float rest[3], dir[3];  // where it went in, in the rest pose by bone, and its way (the world's)
+    } recent[8];                // the player's last rounds into him (the gun kill cam's, CG_BrutalGore_RecentHits)
+    int         numRecent;
     float       realEnergy;         // the kill cam's round into him, as a real one (BG_RealRoundOn), and where it hit
     vec3_t      realAt;
 } bgEnt_t;
@@ -1876,6 +1881,22 @@ static void BG_Shot(int entityNum, const vec3_t where, const vec3_t dir, int dam
             r.exited ? "out the back" : "stayed in"
         );
     }
+    if (!BG_IsPlayer(entityNum) && cg.snap) {
+        // the player's own round (its line runs back to his eyes): kept for the gun kill cam
+        vec3_t back;
+        VectorSubtract(where, cg.refdef.vieworg, back);
+        if (VectorNormalize(back) > 1 && DotProduct(back, dir) > 0.99f && r.bone >= 0) {
+            int slot = e->numRecent < 8 ? e->numRecent++ : 7;
+            if (slot == 7 && e->numRecent == 8) {
+                memmove(&e->recent[0], &e->recent[1], sizeof(e->recent[0]) * 7);
+            }
+            e->recent[slot].time    = cg.time;
+            e->recent[slot].bone    = r.bone;
+            e->recent[slot].calibre = calibre & 7;
+            VectorCopy(r.restEntry, e->recent[slot].rest);
+            VectorNormalize2(dir, e->recent[slot].dir);
+        }
+    }
     if (BG_IsPlayer(entityNum)) {
         // the medical menu's: where it went in him, and where it stopped or came out (cg_cure.cpp)
         int kinds = BG_KindsOnWay(e, r.entry, r.exit) | (on ? BG_KindsOnWay(e, r2.entry, r2.exit) : 0);
@@ -2680,6 +2701,30 @@ void CG_BrutalGore_TestMe_f(void)
 }
 
 static void BG_AddCopy(const refEntity_t *body, int parent, qhandle_t shader, int mode);
+
+// the player's rounds into him since then (ms of the game's clock), where they went in as he lies now,
+// oldest first: the gun kill cam's train of them (cg_xray.cpp XP_*)
+int CG_BrutalGore_RecentHits(int entityNum, int since, vec3_t points[], vec3_t dirs[], int calibres[], int max)
+{
+    bgEnt_t *e = BG_Ent(entityNum);
+    int      n = 0;
+    float    p[3];
+
+    if (!e || !e->body || !BG_Pose(e)) {
+        return 0;
+    }
+    for (int i = 0; i < e->numRecent && n < max; i++) {
+        if (e->recent[i].time < since || e->recent[i].bone < 0 || e->recent[i].bone >= e->numBones) {
+            continue;
+        }
+        Gore_RestToPose(e->body, e->pose, e->recent[i].bone, e->recent[i].rest, p);
+        BG_ToWorld(e->origin, e->axis, e->scale, p, points[n], qfalse);
+        VectorCopy(e->recent[i].dir, dirs[n]);
+        calibres[n] = e->recent[i].calibre;
+        n++;
+    }
+    return n;
+}
 
 // the medical menu's figure of him seen through: his skin as glass, his bones and organs inside it, as the kill
 // cam shows an enemy's (BG_XRay), with no round going through. The copies go into the scene; qfalse: no body yet
