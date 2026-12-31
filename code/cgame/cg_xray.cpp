@@ -76,6 +76,9 @@ typedef struct {
     float    gap;           // from where it hit the one before
     char     caption[80];
     qboolean stops;         // the round stays in him (CG_BrutalGore_XRayReach): no one after him
+    xrStruct_t structs[12]; // what it meets in him, in order (cg_xrayInspect)
+    int        numStructs, structsShown;
+    int        vessels;     // the arteries it tears (BG_VES_*: 1 great, 2 brachial, 4 femoral, 8 small)
     float    stopAlong;     // how far past where it hit him it stops
     int      bones;         // bones it broke on its way
 } xrMan_t;
@@ -109,6 +112,7 @@ static struct {
     int      smokePhase;
     vec3_t   smokeAt;
     float    bored;     // how far past the start of the X-ray the bullet had got last frame
+    float    slowFor;   // the inspection: real seconds left at the organ or bone it has just met
     int      flash;
     qboolean shown;     // one worth a kill cam (cg_xrayBest): known when all he hit have been told of
 } xr;
@@ -124,6 +128,7 @@ static struct {
 } xrMute;
 
 static cvar_t *cg_xrayKill, *cg_xrayChance, *cg_xrayMinDist, *cg_xraySpeed, *cg_blastCam, *cg_xrayBest, *cg_xrayRest;
+static cvar_t *cg_xrayInspect; // the anatomy inspection: slows at each organ and bone the round meets, and names it
 
 static qboolean XB_Active(void);
 static void     XB_Stop(void);
@@ -332,6 +337,7 @@ void CG_XRay_Init(void)
     cg_xrayBest    = cgi.Cvar_Get("cg_xrayBest", "1", CVAR_ARCHIVE);       // 1: the good kills (XR_Good), and some of the rest; 0: all alike
     cg_xrayRest    = cgi.Cvar_Get("cg_xrayRest", "0.25", CVAR_ARCHIVE);    // how many of the rest (0 to 1)
     cg_xrayMinDist = cgi.Cvar_Get("cg_xrayMinDist", "250", CVAR_ARCHIVE);  // none nearer than this
+    cg_xrayInspect = cgi.Cvar_Get("cg_xrayInspect", "1", CVAR_ARCHIVE);
     cg_xraySpeed   = cgi.Cvar_Get("cg_xraySpeed", "1", CVAR_ARCHIVE);      // 2: it goes twice as fast
     cg_blastCam    = cgi.Cvar_Get("cg_blastCam", "1", CVAR_ARCHIVE);       // kills by drums and rockets: 0 none, 2 grenades too
     XB_Reset();
@@ -578,9 +584,20 @@ static void XR_AddMan(int entityNum, const vec3_t point, const vec3_t dir, int d
     Com_sprintf(m->caption, sizeof(m->caption), "%s%s   %d m", m->lives ? "" : kills[killed], what,
         (int)((VectorLength(d) + 30) * 0.0254f * 0.75f + 0.5f));
     // the round as a real one goes: through him, or stopped in him by the bones it broke
-    if (!xr.rocket && CG_BrutalGore_XRayReach(entityNum, point, dir, damage, location, m->calibre, &m->stopAlong, &m->bones)) {
+    if (!xr.rocket) {
+        // what it meets in him, from where he is first seen through (CG_XRay_Body), for the inspection
+        vec3_t from, d;
+        VectorNormalize2(dir, d);
+        VectorMA(point, -XR_BEFORE, d, from);
+        m->numStructs = CG_BrutalGore_XRayStructures(entityNum, from, d, XR_BEFORE + XR_BEHIND, m->structs, ARRAY_LEN(m->structs));
+    }
+    if (!xr.rocket && CG_BrutalGore_XRayReach(entityNum, point, dir, damage, location, m->calibre, &m->stopAlong, &m->bones, &m->vessels)) {
         m->stops     = qtrue;
         m->stopAlong = Q_max(m->stopAlong, 1.0f);
+        // (nothing past where it stops)
+        while (m->numStructs && m->structs[m->numStructs - 1].along > m->stopAlong + XR_BEFORE + 1) {
+            m->numStructs--;
+        }
         Q_strcat(m->caption, sizeof(m->caption), m->bones > 1 ? va("   STOPPED BY %d BONES", m->bones)
                                                  : m->bones ? "   STOPPED BY BONE" : "   ROUND STAYED IN");
     }
@@ -1280,14 +1297,52 @@ player's aim stays where it was, and he can go on shooting.
 */
 static qboolean XP_Start(int entityNum)
 {
-    int    i, cal[XP_MAX];
+    int    i, k, n, cal[XP_MAX], times[XP_MAX], pick[XP_MAX];
     vec3_t pts[XP_MAX], dirs[XP_MAX];
 
     memset(&xp, 0, sizeof(xp));
-    // (his rounds of the last second and a half, the killing one last)
-    xp.n = CG_BrutalGore_RecentHits(entityNum, cg.time - 1500, pts, dirs, cal, XP_MAX);
-    if (xp.n <= 0) {
+    // (his rounds of the last second and a half, oldest first: the killing one is the last)
+    n = CG_BrutalGore_RecentHits(entityNum, cg.time - 1500, pts, dirs, cal, times, XP_MAX);
+    if (n <= 0) {
         return qfalse;
+    }
+    // The camera rides the round that killed him. Behind it come only the rest of the same burst: rounds that
+    // hit him no more than 160 ms apart, an automatic's rate (Thompson, MP40, StG 44, BAR, the Brens, the PPSh),
+    // or the other pellets of the same shell. A man killed by the fifth of five aimed shots gets the fifth alone.
+    pick[0] = n - 1;
+    xp.n    = 1;
+    {
+        static const char *autos[] = {"thompson", "mp40", "bar", "stg", "mp44", "sten", "ppsh", "bren", "mg42", "mg34", "30cal", "breda"};
+        const char        *gun     = cg.snap ? CG_ConfigString(CS_WEAPONS + cg.snap->ps.activeItems[1]) : "";
+        qboolean           burst   = qfalse;
+        for (i = 0; i < (int)ARRAY_LEN(autos) && gun; i++) {
+            burst |= Q_stristr(gun, autos[i]) != NULL;
+        }
+        for (k = n - 2; k >= 0 && xp.n < XP_MAX; k--) {
+            // (the same shell's pellets, or the round before in the same burst: one miss between is still the burst)
+            int gap = times[pick[xp.n - 1]] - times[k];
+            if (gap > 20 && (!burst || gap > 200)) {
+                break;
+            }
+            pick[xp.n++] = k;
+        }
+    }
+    {
+        // (in the order the camera shows them: the killing round first, then the burst trailing it)
+        vec3_t p2[XP_MAX], d2[XP_MAX];
+        int    c2[XP_MAX], t2[XP_MAX];
+        for (i = 0; i < xp.n; i++) {
+            VectorCopy(pts[pick[i]], p2[i]);
+            VectorCopy(dirs[pick[i]], d2[i]);
+            c2[i] = cal[pick[i]];
+            t2[i] = times[pick[i]];
+        }
+        for (i = 0; i < xp.n; i++) {
+            VectorCopy(p2[i], pts[i]);
+            VectorCopy(d2[i], dirs[i]);
+            cal[i]   = c2[i];
+            times[i] = t2[i];
+        }
     }
     if (!CG_PlayerBody_Muzzle(xp.muzzle)) {
         VectorCopy(cg.refdef.vieworg, xp.muzzle);
@@ -1301,12 +1356,16 @@ static qboolean XP_Start(int entityNum)
             xp.len[i] = 1;
         }
         xp.calibre[i] = cal[i];
-        xp.leave[i]   = i * 0.17f;
+        // (spaced as they were fired, slowed as the rest of it; at least a little apart)
+        xp.leave[i]   = i ? Q_max(xp.leave[i - 1] + 0.1f, (times[0] - times[i]) * 0.0012f) : 0;
     }
     // (the first of them takes a second or so to get to him, near or far)
     xp.speed = xp.len[0] / Q_min(Q_max(xp.len[0] / 420.0f, 0.65f), 1.4f);
     // (seen from a little way out of the barrel: not from inside his hand)
     xp.t = Q_min(60.0f, xp.len[0] * 0.25f) / xp.speed;
+    if (cgi.Cvar_Get("developer", "0", 0)->integer) {
+        Com_Printf("gun kill cam: following the round that killed him, %d of his last %d hits behind it\n", xp.n - 1, n - 1);
+    }
     xp.on    = qtrue;
     xp.ent   = entityNum;
     xp.lastMs      = cgi.Milliseconds();
@@ -1660,6 +1719,7 @@ to wherever it is seen from.
 */
 void CG_XRay_Frame(void)
 {
+    BgPerfTimer perf(BG_PERF_KILLCAM);
     vec3_t  eye, look, from, mins = {-2.5f, -2.5f, -2.5f}, maxs = {2.5f, 2.5f, 2.5f};
     trace_t tr;
     float   dt, f, e, fov, roll = 0, side;
@@ -1706,6 +1766,25 @@ void CG_XRay_Frame(void)
         return;
     }
     xr.heldButtons &= buttons;
+    if (xr.phase == XR_BODY && !xr.rocket && cg_xrayInspect->integer) {
+        // the inspection: at each organ or bone the round gets to, it all but stops for a moment
+        xrMan_t *m     = &xr.men[xr.man];
+        vec3_t   from, d;
+        float    along;
+        VectorMA(xr.hit, -XR_BEFORE, xr.dir, from);
+        VectorSubtract(xr.bullet, from, d);
+        along = DotProduct(d, xr.dir);
+        for (int i = 0; i < m->numStructs; i++) {
+            if (!(m->structsShown & (1 << i)) && along >= m->structs[i].along) {
+                m->structsShown |= 1 << i;
+                xr.slowFor = 0.55f + 0.25f * m->structs[i].grave;
+            }
+        }
+        if (xr.slowFor > 0) {
+            xr.slowFor -= dt;
+            dt *= 0.12f;
+        }
+    }
     xr.t += dt;
     xr.total += dt;
     xr.spin += dt * 14;
@@ -2167,6 +2246,7 @@ static void XR_AddRocket(void)
 
 void CG_XRay_Add(void)
 {
+    BgPerfTimer perf(BG_PERF_KILLCAM_DRAW);
     int i;
 
     if (xp.on) {
@@ -2220,6 +2300,57 @@ qboolean CG_XRay_Draw2D(void)
     cgi.R_SetColor(black);
     cgi.R_DrawBox(0, 0, w, bar);
     cgi.R_DrawBox(0, h - bar, w, bar);
+    if (cgs.media.objectiveFont && cg_xrayInspect->integer && !XB_Active() && !xr.rocket && xr.phase >= XR_BODY) {
+        // the inspection's findings so far: what it went through, what that did, how grave it is
+        const xrMan_t *m        = &xr.men[xr.man];
+        float          scale[2] = {cgs.uiHiResScale[0] * 1.25f, cgs.uiHiResScale[1] * 1.25f}, x = w * 0.04f, y = bar + h * 0.06f;
+        float          lh       = 15 * scale[1] * 1.3f;
+        static const char *graves[] = {"MINOR", "SERIOUS", "LIFE-THREATENING", "FATAL"};
+        int                shown    = 0;
+        for (int i = 0; i < m->numStructs; i++) {
+            shown += (m->structsShown & (1 << i)) || xr.phase > XR_BODY;
+        }
+        shown += m->vessels && (xr.phase > XR_BODY || m->structsShown);
+        if (shown) {
+            // (a dark panel under the list, so it reads over bone and blood)
+            float panel[4] = {0, 0, 0, 0.55f};
+            cgi.R_SetColor(panel);
+            cgi.R_DrawBox(x - 8 * scale[0], y - 4 * scale[1], w * 0.5f, lh * (shown + 1) + 4 * scale[1]);
+            float head[4] = {0.8f, 0.85f, 0.9f, 0.95f};
+            cgi.R_SetColor(head);
+            cgi.R_DrawString(cgs.media.objectiveFont, "WOUND PATH", x / scale[0], y / scale[1], -1, scale);
+            y += lh;
+        }
+        for (int i = 0; i < m->numStructs; i++) {
+            const xrStruct_t *s = &m->structs[i];
+            char              line[96];
+            float             c[4];
+            if (!(m->structsShown & (1 << i)) && xr.phase == XR_BODY) {
+                continue;
+            }
+            if (s->organ) {
+                // (gone on past it, or stopped in it)
+                qboolean through = !m->stops || i + 1 < m->numStructs;
+                Com_sprintf(line, sizeof(line), "%s   %s   %s", s->name, through ? "PERFORATED" : "ROUND LODGED", graves[s->grave & 3]);
+            } else {
+                Com_sprintf(line, sizeof(line), "%s   %s   %s", s->name, s->grave >= 2 ? "SHATTERED" : "BROKEN", graves[s->grave & 3]);
+            }
+            c[0] = 1, c[1] = s->grave >= 3 ? 0.35f : s->grave == 2 ? 0.55f : 0.85f, c[2] = s->grave >= 2 ? 0.35f : 0.6f, c[3] = 0.95f;
+            cgi.R_SetColor(c);
+            cgi.R_DrawString(cgs.media.objectiveFont, line, x / scale[0], y / scale[1], -1, scale);
+            y += lh;
+        }
+        if (m->vessels && (xr.phase > XR_BODY || m->structsShown)) {
+            float c[4] = {1, 0.3f, 0.3f, 0.95f};
+            cgi.R_SetColor(c);
+            cgi.R_DrawString(cgs.media.objectiveFont,
+                             m->vessels & 1   ? "GREAT VESSELS AT THE ROOT OF THE NECK TORN   LIFE-THREATENING BLEED"
+                             : m->vessels & 4 ? "FEMORAL ARTERY TORN   LIFE-THREATENING BLEED"
+                             : m->vessels & 2 ? "BRACHIAL ARTERY TORN   SERIOUS BLEED"
+                                              : "SMALL ARTERY TORN   BLEEDING",
+                             x / scale[0], y / scale[1], -1, scale);
+        }
+    }
     if (cgs.media.objectiveFont && says) {
         float c[4] = {0.92f, 0.94f, 0.97f, 0}, x, y, scale[2] = {cgs.uiHiResScale[0] * 1.9f, cgs.uiHiResScale[1] * 1.9f};
         c[3] = shown;

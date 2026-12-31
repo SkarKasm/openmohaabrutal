@@ -253,7 +253,7 @@ static void Cure_Load(void)
         cure.supplies[S_SULFA_P] = 1;
         cure.supplies[S_SULFA_T] = 1;
         cure.supplies[S_IODINE]  = 1;
-        cure.supplies[S_WATER]   = 6;
+
         return;
     }
     str s = v->stringValue();
@@ -493,30 +493,23 @@ static void Cure_Uses(const cureWound_t *w, int step, int *a, int *b)
         *a = S_SUTURE;
         break;
     case CT_DRESS:
-        if (w->part == CP_HEAD && cure.supplies[S_EYE] > 0) {
-            *a = S_EYE;
-        } else if (!(w->flags & CF_DEEP) && cure.supplies[S_PLASTER] > 0) {
-            *a = S_PLASTER;
-        } else if (cure.supplies[S_DRESS_S] > 0 && !(w->flags & CF_ARTERY)) {
+        if (cure.supplies[S_DRESS_S] > 0 && !(w->flags & CF_ARTERY)) {
             *a = S_DRESS_S;
         } else {
             *a = S_DRESS_L;
         }
         break;
     case CT_SPLINT:
-        *a = S_SPLINT;
-        *b = S_TRIANG;
+        *a = S_SPLINT; // (the splint set: the wire splint and the bandage it's tied on with)
         break;
     case CT_BURN:
-        *a = S_BURN;
-        *b = S_GAUZE;
+        *a = S_BURN; // (its own gauze in the set)
         break;
     case CT_MORPHINE:
         *a = S_MORPHINE;
         break;
     case CT_TABLETS:
-        *a = S_SULFA_T;
-        *b = S_WATER;
+        *a = S_SULFA_T; // (taken with a swallow from his canteen)
         break;
     case CT_PLASMA:
         *a = S_PLASMA;
@@ -788,9 +781,12 @@ qboolean G_Cure_ClientCommand(gentity_t *ent, const char *cmd)
 
 void G_Cure_Pickup(Player *p, int amount)
 {
-    static const int canteen[S_COUNT] = {0, 0, 0, 0, 0, 0, 2, 0, 0, 4, 0, 0, 0, 0, 0, 0, 1, 0};
-    static const int firstaid[S_COUNT] = {2, 1, 1, 1, 1, 1, 0, 1, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0};
-    static const int surgeon[S_COUNT] = {3, 2, 2, 2, 2, 1, 2, 2, 1, 2, 2, 1, 1, 1, 2, 1, 0, 1};
+    // (only what treats something: the gauze, triangular bandage, plaster, water, eye dressing, halazone and tags of
+    //  the real kit are left out, or are part of the sets that use them)
+    //                                    Ds Dl Ga Tr Pl To Io SP ST Wa Mo Bu Ey Sp Su Pl Ha Em
+    static const int canteen[S_COUNT]  = {0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    static const int firstaid[S_COUNT] = {2, 1, 0, 0, 0, 1, 0, 1, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0};
+    static const int surgeon[S_COUNT]  = {3, 2, 0, 0, 0, 1, 2, 2, 1, 0, 2, 1, 0, 1, 2, 1, 0, 0};
     const int       *add;
 
     if (!G_Cure_On() || !p) {

@@ -1723,6 +1723,7 @@ static qboolean   bgDryOn, bgDryHit;
 
 static void BG_Shot(int entityNum, const vec3_t where, const vec3_t dir, int damage, int location, int calibre)
 {
+    BgPerfTimer perf(BG_PERF_BALLISTICS);
     vec3_t     point;
     bgEnt_t   *e;
     bgModel_t *m;
@@ -1887,7 +1888,8 @@ static void BG_Shot(int entityNum, const vec3_t where, const vec3_t dir, int dam
         VectorSubtract(where, cg.refdef.vieworg, back);
         if (VectorNormalize(back) > 1 && DotProduct(back, dir) > 0.99f && r.bone >= 0) {
             int slot = e->numRecent < 8 ? e->numRecent++ : 7;
-            if (slot == 7 && e->numRecent == 8) {
+            if (slot == 7 && e->numRecent == 8 && e->recent[7].time) {
+                // (full: the oldest goes)
                 memmove(&e->recent[0], &e->recent[1], sizeof(e->recent[0]) * 7);
             }
             e->recent[slot].time    = cg.time;
@@ -2702,9 +2704,119 @@ void CG_BrutalGore_TestMe_f(void)
 
 static void BG_AddCopy(const refEntity_t *body, int parent, qhandle_t shader, int mode);
 
+// the plain words for an organ or a bone, and how grave a round through it is
+static const char *BG_PlainOrgan(const char *nm, int *grave)
+{
+    static const struct {
+        const char *name, *says;
+        int         grave;
+    } organs[] = {
+        {"brain", "BRAIN", 3}, {"heart", "HEART", 3}, {"lung_l", "LEFT LUNG", 2}, {"lung_r", "RIGHT LUNG", 2},
+        {"liver", "LIVER", 2}, {"spleen", "SPLEEN", 2}, {"kidney_l", "LEFT KIDNEY", 2}, {"kidney_r", "RIGHT KIDNEY", 2},
+        {"stomach", "STOMACH", 1}, {"bladder", "BLADDER", 1}, {"testicles", "TESTICLES", 1},
+    };
+    for (int i = 0; i < (int)ARRAY_LEN(organs); i++) {
+        if (!Q_stricmp(nm, organs[i].name)) {
+            *grave = organs[i].grave;
+            return organs[i].says;
+        }
+    }
+    if (Q_stristr(nm, "intestine")) {
+        *grave = 1;
+        return Q_stristr(nm, "large") ? "LARGE INTESTINE" : "SMALL INTESTINE";
+    }
+    if (!Q_stricmpn(nm, "eye", 3)) {
+        *grave = 3;
+        return "EYE";
+    }
+    *grave = 1;
+    return nm;
+}
+
+static const char *BG_PlainBone(const char *nm, int *grave)
+{
+    static const struct {
+        const char *part, *says;
+        int         grave;
+    } bones[] = {
+        {"Head", "SKULL", 3},          {"Neck", "NECK VERTEBRAE", 3}, {"Spine2", "RIBS", 1},
+        {"Spine1", "RIBS", 1},         {"Spine", "SPINE", 2},         {"Pelvis", "PELVIS", 2},
+        {"Clavicle", "COLLARBONE", 1}, {"UpperArm", "UPPER ARM BONE", 1}, {"Forearm", "FOREARM BONES", 1},
+        {"Hand", "HAND BONES", 0},     {"Finger", "FINGER", 0},       {"Thigh", "THIGH BONE", 2},
+        {"Calf", "SHIN BONES", 1},     {"Foot", "FOOT BONES", 0},
+    };
+    for (int i = 0; i < (int)ARRAY_LEN(bones); i++) {
+        if (Q_stristr(nm, bones[i].part)) {
+            *grave = bones[i].grave;
+            return bones[i].says;
+        }
+    }
+    *grave = 1;
+    return "BONE";
+}
+
+/*
+=================
+CG_BrutalGore_XRayStructures
+
+What a round from there, going dir, meets in him for len (units), as he is posed: the organs and the bones,
+nearest first, each once, with how grave a round through it is. The kill cam's anatomy inspection: it slows
+at each one and names it. Taken from his own voxel body and its organs, the same the wound is cut into.
+=================
+*/
+int CG_BrutalGore_XRayStructures(int entityNum, const vec3_t from, const vec3_t dir, float len, xrStruct_t *out, int max)
+{
+    bgEnt_t            *e = BG_Ent(entityNum);
+    const vrGoreDraw_t *glass;
+    goreXHit_t          hits[24];
+    vec3_t              f, d, light = {0, 0, 1}, eye, p;
+    bgModel_t          *m;
+    int                 n = 0, num = 0, grave;
+
+    if (!e || !e->body || e->model < 0 || !BG_Pose(e)) {
+        return 0;
+    }
+    m = &bgModels[e->model];
+    BG_ToModel(e->origin, e->axis, e->scale, from, f, qfalse);
+    BG_ToModel(e->origin, e->axis, e->scale, dir, d, qtrue);
+    VectorCopy(f, eye);
+    if (!Gore_XRay(e->body, e->pose, f, d, len / e->scale, light, eye, hits, ARRAY_LEN(hits), &n, &glass)) {
+        return 0;
+    }
+    for (int i = 0; i < n && num < max; i++) {
+        const char *says;
+        if (hits[i].organ) {
+            const char *nm = Gore_OrganName(hits[i].organ);
+            if (!nm) {
+                continue;
+            }
+            says = BG_PlainOrgan(nm, &grave);
+        } else {
+            int bone;
+            VectorMA(f, hits[i].t, d, p);
+            bone = Gore_NearBone(e->body, e->pose, p);
+            says = BG_PlainBone(bone >= 0 && bone < m->numBones ? m->names[bone] : "", &grave);
+        }
+        // (each once: a rib is met again and again)
+        int seen = 0;
+        for (int k = 0; k < num; k++) {
+            seen |= !Q_stricmp(out[k].name, says);
+        }
+        if (seen) {
+            continue;
+        }
+        out[num].along = hits[i].t * e->scale;
+        Q_strncpyz(out[num].name, says, sizeof(out[num].name));
+        out[num].organ = hits[i].organ;
+        out[num].grave = grave;
+        num++;
+    }
+    return num;
+}
+
 // the player's rounds into him since then (ms of the game's clock), where they went in as he lies now,
 // oldest first: the gun kill cam's train of them (cg_xray.cpp XP_*)
-int CG_BrutalGore_RecentHits(int entityNum, int since, vec3_t points[], vec3_t dirs[], int calibres[], int max)
+int CG_BrutalGore_RecentHits(int entityNum, int since, vec3_t points[], vec3_t dirs[], int calibres[], int times[], int max)
 {
     bgEnt_t *e = BG_Ent(entityNum);
     int      n = 0;
@@ -2721,6 +2833,7 @@ int CG_BrutalGore_RecentHits(int entityNum, int since, vec3_t points[], vec3_t d
         BG_ToWorld(e->origin, e->axis, e->scale, p, points[n], qfalse);
         VectorCopy(e->recent[i].dir, dirs[n]);
         calibres[n] = e->recent[i].calibre;
+        times[n]    = e->recent[i].time;
         n++;
     }
     return n;
@@ -2931,7 +3044,7 @@ and how far past where it hit him (units, along its way). Rifle rounds go as the
 =================
 */
 qboolean CG_BrutalGore_XRayReach(int entityNum, const vec3_t point, const vec3_t dir, int damage, int location, int calibre,
-                                 float *stopAlong, int *bones)
+                                 float *stopAlong, int *bones, int *vessels)
 {
     bgEnt_t *e = BG_Ent(entityNum);
     qboolean dead, stops;
@@ -2939,6 +3052,7 @@ qboolean CG_BrutalGore_XRayReach(int entityNum, const vec3_t point, const vec3_t
 
     *stopAlong = 0;
     *bones     = 0;
+    *vessels   = 0;
     if (!e || !CG_BrutalGore_XRayReady(entityNum)) {
         return qfalse;
     }
@@ -2962,6 +3076,11 @@ qboolean CG_BrutalGore_XRayReach(int entityNum, const vec3_t point, const vec3_t
         VectorSubtract(at, point, at);
         *stopAlong = DotProduct(at, d);
         *bones     = bgDryR.bonesBroken + (bgDryOn ? bgDryR2.bonesBroken : 0);
+        if (e->model >= 0) {
+            *vessels = BG_VesselsOn(e, &bgModels[e->model], bgDryR.entry, bgDryR.exit)
+                     | (bgDryOn ? BG_VesselsOn(e, &bgModels[e->model], bgDryR2.entry, bgDryR2.exit) : 0);
+            *vessels &= BG_VES_GREAT | BG_VES_BRACHIAL | BG_VES_FEMORAL | BG_VES_MINOR;
+        }
     }
     if (cg_goreDebug->integer) {
         cgi.Printf("brutal gore: kill cam round into %d: %s %.1f units in, %d bones broken, energy %.2f, spent %.2f%s\n", entityNum,
@@ -3807,6 +3926,56 @@ void CG_BrutalGore_FrameTime(int done)
     }
 }
 
+// cg_perfLog 1: once a second, the frame time and what the mod's newer parts took of it, into the console
+static double bgPerf[BG_PERF_N];
+static const char *bgPerfNames[BG_PERF_N] = {"killcam", "killcam-draw", "silhouette", "medical", "ballistics"};
+
+void CG_BrutalGore_Perf(int which, double ms)
+{
+    if (which >= 0 && which < BG_PERF_N) {
+        bgPerf[which] += ms;
+    }
+}
+
+double CG_BrutalGore_Now(void)
+{
+    return BG_Now();
+}
+
+static void BG_PerfFrame(double frame)
+{
+    static double sum[BG_PERF_N], frames, total, worst, since;
+    static cvar_t *log;
+    double         now = BG_Now();
+
+    if (!log) {
+        log = cgi.Cvar_Get("cg_perfLog", "0", 0);
+    }
+    if (!log->integer || frame <= 0 || frame > 2000) {
+        memset(bgPerf, 0, sizeof(bgPerf));
+        return;
+    }
+    for (int i = 0; i < BG_PERF_N; i++) {
+        sum[i] += bgPerf[i];
+    }
+    memset(bgPerf, 0, sizeof(bgPerf));
+    frames++;
+    total += frame;
+    worst = Q_max(worst, frame);
+    if (now - since >= 1000 && frames) {
+        char line[512];
+        int  len = Com_sprintf(line, sizeof(line), "PERF %.1fs frames %d avg %.2f ms worst %.1f ms |", cg.time * 0.001f, (int)frames,
+                               total / frames, worst);
+        for (int i = 0; i < BG_PERF_N; i++) {
+            len += Com_sprintf(line + len, sizeof(line) - len, " %s %.3f", bgPerfNames[i], sum[i] / frames);
+        }
+        Com_Printf("%s ms/frame%s\n", line, CG_XRay_Active() ? " [kill cam]" : "");
+        memset(sum, 0, sizeof(sum));
+        frames = total = worst = 0;
+        since  = now;
+    }
+}
+
 static void BG_SlowFrame(void)
 {
     static char   text[32768];
@@ -3818,6 +3987,7 @@ static void BG_SlowFrame(void)
     int           engine[5] = {0};
 
     last = now;
+    BG_PerfFrame(frame);
     cgi.FS_WaitStats(&fileMs, &files, fileName, sizeof(fileName));
     cgi.Com_SlowTimes(engine);
     if (cg_goreSlowLog && cg_goreSlowLog->integer && frame > 25 && frame < 2000 && len < (int)sizeof(text) - 400) {

@@ -968,7 +968,7 @@ extern "C" {
     void     CG_HudBody_Draw(void);
     qboolean CG_BrutalGore_PlayerXRay(refEntity_t *fig, const vec3_t camera);
     qboolean CG_BrutalGore_XRayReach(int entityNum, const vec3_t point, const vec3_t dir, int damage, int location,
-                                     int calibre, float *stopAlong, int *bones);
+                                     int calibre, float *stopAlong, int *bones, int *vessels);
     qboolean CG_BrutalGore_PlayerPoint(int bone, const float *rest, const vec3_t origin, vec3_t axis[3], vec3_t out);
     // the map on M (cg_map.cpp)
     void     CG_Map_Init(void);

@@ -203,6 +203,7 @@ Last of the 2D phase: the silhouette is a scene of its own, and no 2D drawn afte
 */
 void CG_HudBody_Draw(void)
 {
+    BgPerfTimer perf(BG_PERF_SILHOUETTE);
     static const char *poses[] = {"pose1", "pose2", "pose3", "pose4", "pose5", "pose6"};
     refEntity_t        body;
     refdef_t           rd;

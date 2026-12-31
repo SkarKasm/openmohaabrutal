@@ -43,6 +43,7 @@ const BrutalOption brutalOptions[] = {
     {"cg_gorePlayer",        "Rounds cut through your own body",                  1},
     {"cg_xrayKill",          "Sniper kill cam",                                   1},
     {"cg_xrayRealRound",     "Kill cam rounds stopped by bone, as real ones are", 1},
+    {"cg_xrayInspect",       "Kill cam slows at each organ and bone and names the wound", 1},
     {"g_organDamage",        "Organ damage",                                      1},
     {"cg_organVoices",       "Wounded men's voices",                              1},
     {"g_organKillDowned",    "Men down for good count as killed",                 1},

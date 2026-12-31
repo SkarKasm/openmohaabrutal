@@ -61,22 +61,22 @@ static const char *ccTypes[] = {"Gunshot", "Shrapnel", "Burn", "Fracture"};
 static const char *ccSupplyNames[CC_SUPPLIES] = {
     "First-aid dressing, small (Carlisle)",
     "First-aid dressing, large (Carlisle)",
-    "Gauze bandage, compressed, 3 in x 6 yd",
-    "Triangular bandage",
-    "Adhesive plaster and stickbands",
+    NULL, // (gauze bandage: in the burn set)
+    NULL, // (triangular bandage: in the splint set)
+    NULL, // (adhesive plaster: a small dressing does)
     "Field tourniquet",
     "Iodine swabs",
     "Sulfanilamide powder, shaker envelope",
     "Sulfadiazine tablets, 8-tablet dose",
-    "Canteen water, sips",
+    NULL, // (canteen water: his own canteen)
     "Morphine syrette, 1/2 grain",
-    "Burn injury set (sulfadiazine 5% ointment)",
-    "Eye dressing set",
-    "Wire ladder splint",
+    "Burn injury set (ointment, gauze)",
+    NULL, // (eye dressing set: a small dressing does)
+    "Splint set (wire splint, bandage)",
     "Suture set (aid station)",
     "Dried plasma, 250 cc (aid station)",
-    "Halazone tablets",
-    "Emergency medical tags, pencil",
+    NULL, // (halazone tablets)
+    NULL, // (emergency medical tags)
 };
 static const char *ccOrgans[] = {"brain", "heart", "left lung", "right lung", "liver", "neck vessels", "spine", "left kidney",
                                   "right kidney", "spleen", "gut", "groin", "spine"};
@@ -276,6 +276,7 @@ static const float ccSpot[8][3] = {
 
 qboolean CG_Cure_Draw2D(void)
 {
+    BgPerfTimer perf(BG_PERF_MEDICAL);
     float       k, W, H, fx, fy, fw, fh, x, y, lh;
     vec2_t      sc;
     char        line[256];
@@ -284,7 +285,7 @@ qboolean CG_Cure_Draw2D(void)
     vec3_t      fwd = {-1, 0, 0}, left = {0, -1, 0}, up = {0, 0, 1}, cam;
     const float back[4] = {0, 0, 0, 0.72f}, frame[4] = {0.15f, 0.15f, 0.12f, 0.9f};
     float       fovY = 34;
-    int         i;
+    int         i, kn;
     qboolean    figure = qfalse;
 
     if (!ccOpen) {
@@ -549,22 +550,28 @@ qboolean CG_Cure_Draw2D(void)
         cgi.R_DrawString(cgs.media.objectiveFont, "Aidman's kit (US Army, 1944):", x, y, -1, sc);
         y += lh;
     }
-    for (i = 0; i < CC_SUPPLIES; i++) {
+    for (i = 0, kn = 0; i < CC_SUPPLIES; i++) {
         float c[4] = {0.85f, 0.85f, 0.85f, 1};
-        float col  = (i % 2) ? 300 : 0;
+        float col  = (kn % 2) ? 300 : 0;
+        if (!ccSupplyNames[i]) {
+            continue;
+        }
         if (!cc.supplies[i]) {
             c[0] = c[1] = c[2] = 0.45f;
         }
         cgi.R_SetColor(c);
         cgi.R_DrawString(cgs.media.objectiveFont, va("%d  %s", cc.supplies[i], ccSupplyNames[i]), x + col, y, -1, sc);
-        if (i % 2) {
+        if (kn++ % 2) {
             y += lh;
         }
+    }
+    if (kn % 2) {
+        y += lh;
     }
     {
         float c[4] = {0.6f, 0.6f, 0.6f, 1};
         cgi.R_SetColor(c);
-        cgi.R_DrawString(cgs.media.objectiveFont, "always with you: bandage scissors, safety pins, forceps", x, y, -1, sc);
+        cgi.R_DrawString(cgs.media.objectiveFont, "always with you: forceps and bandage scissors", x, y, -1, sc);
         y += lh * 1.4f;
         c[0] = c[1] = c[2] = 0.8f;
         cgi.R_SetColor(c);

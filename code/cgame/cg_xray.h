@@ -51,7 +51,29 @@ void     CG_BrutalGore_BlastsHeld(qboolean forget);
 qboolean CG_BrutalGore_Where(int entityNum, vec3_t at);
 qboolean CG_PlayerBody_Height(const refEntity_t *body, float *top, float *bottom);
 qboolean CG_PlayerBody_TagInWorld(const refEntity_t *body, int tag, vec3_t origin, vec3_t axis[3]);
-int      CG_BrutalGore_RecentHits(int entityNum, int since, vec3_t points[], vec3_t dirs[], int calibres[], int max);
+// cg_perfLog: what the mod's newer parts take of each frame (ms), printed once a second
+enum { BG_PERF_KILLCAM, BG_PERF_KILLCAM_DRAW, BG_PERF_SILHOUETTE, BG_PERF_MEDICAL, BG_PERF_BALLISTICS, BG_PERF_N };
+void     CG_BrutalGore_Perf(int which, double ms);
+double   CG_BrutalGore_Now(void);
+#ifdef __cplusplus
+// (times the block it stands in)
+struct BgPerfTimer {
+    int    which;
+    double from;
+    BgPerfTimer(int w) : which(w), from(CG_BrutalGore_Now()) {}
+    ~BgPerfTimer() { CG_BrutalGore_Perf(which, CG_BrutalGore_Now() - from); }
+};
+#endif
+
+// what a round meets on its way through a man (the kill cam's anatomy inspection, CG_BrutalGore_XRayStructures)
+typedef struct {
+    float along;            // how far past where it was looked from (units)
+    char  name[40];         // "LEFT LUNG", "RIBS"
+    int   organ;            // 0: a bone
+    int   grave;            // 0 hurt, 1 serious, 2 life-threatening, 3 fatal
+} xrStruct_t;
+int      CG_BrutalGore_XRayStructures(int entityNum, const vec3_t from, const vec3_t dir, float len, xrStruct_t *out, int max);
+int      CG_BrutalGore_RecentHits(int entityNum, int since, vec3_t points[], vec3_t dirs[], int calibres[], int times[], int max);
 void     CG_BrutalGore_XRayWound(int entityNum, const vec3_t point, const vec3_t dir, int damage, int location, int calibre);
 void     CG_BrutalGore_XRayCaption(int entityNum, const vec3_t hit, const vec3_t dir, int location, qboolean lives, char *out, int size);
 
