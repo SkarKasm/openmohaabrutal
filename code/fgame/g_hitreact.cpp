@@ -1734,7 +1734,12 @@ void G_HitReact_Think(Actor *self)
     if (!self->edict) {
         return;
     }
-    if (self->IsDead() || (s = HR_Slot(self)) == NULL) {
+    if (self->IsDead()) {
+        // (EF_HR_DOWNED on the dead: laid where his ragdoll's hips are, HR_PlaceBody)
+        self->edict->s.eFlags &= ~EF_HR_STUNNED;
+        return;
+    }
+    if ((s = HR_Slot(self)) == NULL) {
         self->edict->s.eFlags &= ~(EF_HR_STUNNED | EF_HR_DOWNED);
         return;
     }
@@ -1986,6 +1991,9 @@ static void HR_PlaceBody(Actor *a, const Vector& at)
             continue;
         }
         if ((Vector(tr.endpos) - old).length() < 2) {
+            if (a->IsDead() && a->edict) {
+                a->edict->s.eFlags |= EF_HR_DOWNED;
+            }
             return; // (there already)
         }
         if (player && !a->m_bNoPlayerCollision && tr.endpos[0] + a->maxs[0] >= player->absmin[0]
@@ -1998,6 +2006,11 @@ static void HR_PlaceBody(Actor *a, const Vector& at)
             a->SafeSetOrigin(tr.endpos);
         } else {
             a->setOrigin(Vector(tr.endpos));
+        }
+        if (a->IsDead() && a->edict) {
+            // (the client builds him again about this place, not his death animation's: after a
+            // load, or back in sight)
+            a->edict->s.eFlags |= EF_HR_DOWNED;
         }
         if (g_hitreact_debug && g_hitreact_debug->integer) {
             gi.Printf("hitreact: %d carried %.0f units to %.0f %.0f %.0f\n", a->entnum, (a->origin - old).length(),

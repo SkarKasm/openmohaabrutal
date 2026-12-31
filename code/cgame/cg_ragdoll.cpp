@@ -150,6 +150,8 @@ typedef struct {
     unsigned char boneOnNeck[RD_MAX_BONES];
     vec3_t        bone0Axis[RD_MAX_BONES][3]; // world, as he died (columns)
     vec3_t        bone0Pos[RD_MAX_BONES];
+    vec3_t        builtHips;      // (debug) dead a while: where his hips were made, and how far they went
+    int           builtShown;
     vec3_t        boneAxis[RD_MAX_BONES][3];  // world, now
     vec3_t        bonePos[RD_MAX_BONES];
 
@@ -989,6 +991,7 @@ static bool RD_Build(ragdoll_t *rd, centity_t *cent, refEntity_t *model, bool fr
 
     memset(rd, 0, sizeof(*rd));
     rd->numBones = n;
+    rd->builtShown = 1;
 
     for (i = 0; i < n; i++) {
         const float *bm = rdBones + i * 12;
@@ -1024,6 +1027,26 @@ static bool RD_Build(ragdoll_t *rd, centity_t *cent, refEntity_t *model, bool fr
     if (!hasPoint[HR_P_PELVIS] || !hasPoint[HR_P_NECK] || !hasPoint[HR_P_LSHOULDER] || !hasPoint[HR_P_RSHOULDER]) {
         RD_MarkNotHuman(model->tiki); // not a Biped (dogs, vehicles...)
         return false;
+    }
+
+    // dead a while, and his game body was laid where his ragdoll's hips came to rest (HR_PlaceBody,
+    // EF_HR_DOWNED on the dead): his death animation's pose is drawn about that place, not his
+    // hips. Built as it is, he'd lie a stride off from where he fell (on top of the man beside
+    // him, who it then shoved along the ground), and further each time the game was loaded
+    if (!fresh && !living && (cent->currentState.eFlags & (EF_DEAD | EF_HR_DOWNED)) == (EF_DEAD | EF_HR_DOWNED)) {
+        vec3_t d;
+        VectorSubtract(cent->lerpOrigin, rd->bone0Pos[pointBone[HR_P_PELVIS]], d);
+        d[2] = 0;
+        if (VectorLength(d) > RD_In(2.0f) && VectorLength(d) < RD_In(80.0f)) {
+            for (i = 0; i < n; i++) {
+                VectorAdd(rd->bone0Pos[i], d, rd->bone0Pos[i]);
+            }
+            for (k = 0; k < HR_P_COUNT; k++) {
+                if (hasPoint[k]) {
+                    VectorAdd(points[k], d, points[k]);
+                }
+            }
+        }
     }
     if (!hasPoint[HR_P_CHEST]) {
         // between the pelvis and the neck, two thirds up
@@ -1231,6 +1254,12 @@ static bool RD_Build(ragdoll_t *rd, centity_t *cent, refEntity_t *model, bool fr
         // dead a while (back in view, or after a load): he just lies there
         rd->hb.blasted = 1;
         HR_Die(&rd->hb, -1, NULL);
+        // (asleep until something touches him: rebuilt in his death animation's pose, not the one
+        // his ragdoll lay in, he may lie a little into the floor or across the man beside him, and
+        // the push out of it slid them both along the ground)
+        HRP_RagdollSleep(rd->hb.phys);
+        HR_PointToHost(rd->hb.p[HR_P_PELVIS], rd->builtHips);
+        rd->builtShown = cg_ragdollDebug->integer ? 0 : 1;
     } else if (blast) {
         // killed by it: limp, and thrown
         rd->hb.blasted = 1;
@@ -2308,6 +2337,15 @@ void CG_Ragdoll_Think(void)
                 rd->blastShown = 1;
                 cgi.Printf("ragdolls: body %d thrown by a blast: hips up to %.0f units (%.1f m) over where he stood\n", rd->entityNum, rd->blastPeak, rd->blastPeak * 0.01905f);
             }
+        }
+        if (!rd->builtShown && cg.time - rd->startTime > 3000) {
+            vec3_t hips;
+            rd->builtShown = 1;
+            HR_PointToHost(rd->hb.p[HR_P_PELVIS], hips);
+            cgi.Printf("ragdolls: body %d, made again lying there, moved %.1f units in 3 s (hips %.1f from his body)\n",
+                       rd->entityNum, Distance(hips, rd->builtHips),
+                       sqrtf(Square(hips[0] - cg_entities[rd->entityNum].lerpOrigin[0])
+                             + Square(hips[1] - cg_entities[rd->entityNum].lerpOrigin[1])));
         }
         if (rd->living && rd->flinch) {
             centity_t *cent = &cg_entities[rd->entityNum];
