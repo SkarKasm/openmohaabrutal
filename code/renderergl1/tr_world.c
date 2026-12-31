@@ -809,6 +809,9 @@ static void R_MarkLeaves (void) {
 	// current viewcluster
 	leaf = R_PointInLeaf( tr.viewParms.pvsOrigin );
 	cluster = leaf->cluster;
+	if ( tr.viewParms.cutAbove != 0 ) {
+		cluster = -1; // Brutally MoHAA: the map on M sees the whole level
+	}
 
 	// if the cluster is the same and the area visibility matrix
 	// hasn't changed, we don't need to mark everything again

@@ -952,6 +952,12 @@ extern "C" {
     void CG_Ads_Tool_f(void);       // the sight tool on or off
     void CG_Ads_ToolPrint_f(void);  // every gun's fixed sights into the log
     qboolean CG_Ads_ToolKey(int key, qboolean down);
+    // the map on M (cg_map.cpp)
+    void     CG_Map_Init(void);
+    void     CG_Map_f(void);
+    qboolean CG_Map_Open(void);
+    qboolean CG_Map_Render(void);
+    qboolean CG_Map_Draw2D(void);
     void CG_Ads_ToolDraw(void); // G: a grenade thrown, then back to the gun (fgame G_HitReact_QuickGrenade)
     void CG_WarCrime_Add(const char *what);
     void CG_WarCrime_NewLevel(const char *mapname);

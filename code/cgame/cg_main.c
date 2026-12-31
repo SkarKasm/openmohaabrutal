@@ -666,6 +666,7 @@ void CG_GameStateReceived(void)
     CG_WarCrime_NewLevel(cgs.mapname);
     CG_PlayerBody_Init();
     CG_Ads_Init();
+    CG_Map_Init();
     CG_XRay_Init();
 
     CG_RegisterSounds();
@@ -908,8 +909,10 @@ void CG_DrawActive(stereoFrame_t stereoView)
         cg.refdef.rdflags &= ~RDF_NOFLARES;
     }
 
-    // draw 3D view
-    cgi.R_RenderScene(&cg.refdef);
+    // draw 3D view (or the map on M in its place)
+    if (!CG_Map_Render()) {
+        cgi.R_RenderScene(&cg.refdef);
+    }
 
     // restore original viewpoint if running stereo
     if (separation != 0) {

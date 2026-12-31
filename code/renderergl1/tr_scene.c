@@ -584,6 +584,7 @@ void RE_RenderScene( const refdef_t *fd ) {
 	parms.farplane_color[2] = fd->farplane_color[2];
 	parms.farplane_cull = fd->farplane_cull;
 	parms.renderTerrain = fd->renderTerrain;
+	parms.cutAbove = fd->cutAbove;
 
 	tr.refdef.skybox_farplane = fd->skybox_farplane;
 	tr.refdef.render_terrain = parms.renderTerrain;

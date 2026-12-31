@@ -753,6 +753,7 @@ typedef struct {
 	float		farplane_color[3];
     int			farplane_cull;
     qboolean	renderTerrain; // added in 2.0
+    float		cutAbove;      // Brutally MoHAA: nothing above this height (refdef_t)
 } viewParms_t;
 
 

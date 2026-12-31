@@ -1647,6 +1647,9 @@ void CG_Draw2D(void)
     if (CG_XRay_Draw2D()) {
         return; // the kill cam: no scope, no crosshair
     }
+    if (CG_Map_Draw2D()) {
+        return; // the map on M: no HUD over it
+    }
     CG_DrawZoomOverlay();
     CG_DrawLagometer();
     CG_HudDrawElements();

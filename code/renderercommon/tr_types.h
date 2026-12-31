@@ -205,6 +205,10 @@ typedef struct {
     float       sky_alpha;
     vec3_t      sky_origin;
     vec3_t      sky_axis[3];
+
+    // Brutally MoHAA: nothing above this height is drawn (the map on M looks down into the
+    // rooms). 0: none
+    float       cutAbove;
 } refdef_t;
 
 

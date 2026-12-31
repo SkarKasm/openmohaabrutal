@@ -989,6 +989,20 @@ static bool Key_IsBoundTo(const char *key, const char *binding)
     return !Q_stricmp(now ? now : "", binding);
 }
 
+// the map on M, farther out and closer in on [ and ], each only where the key is free
+static void Key_MapKeys(void)
+{
+    if (Key_IsBoundTo("m", "")) {
+        Key_SetBinding(Key_StringToKeynum("m"), "brutalmap");
+    }
+    if (Key_IsBoundTo("[", "")) {
+        Key_SetBinding(Key_StringToKeynum("["), "brutalmap out");
+    }
+    if (Key_IsBoundTo("]", "")) {
+        Key_SetBinding(Key_StringToKeynum("]"), "brutalmap in");
+    }
+}
+
 /*
 ===================
 Key_BrutalKeys_f
@@ -1003,7 +1017,13 @@ static void Key_BrutalKeys_f(void)
     cvar_t    *done  = Cvar_Get("cl_brutalKeys", "0", CVAR_ARCHIVE);
     const bool force = !Q_stricmp(Cmd_Argv(1), "default");
 
-    if (!force && done->integer >= 4) {
+    if (!force && done->integer >= 5) {
+        return;
+    }
+    if (!force && done->integer == 4) {
+        // (5: the map on M, its zoom on [ and ], where they were left free)
+        Key_MapKeys();
+        Cvar_Set("cl_brutalKeys", "5");
         return;
     }
     if (!force && done->integer == 3) {
@@ -1011,7 +1031,8 @@ static void Key_BrutalKeys_f(void)
         if (Key_IsBoundTo("g", "")) {
             Key_SetBinding(Key_StringToKeynum("g"), "quickgrenade");
         }
-        Cvar_Set("cl_brutalKeys", "4");
+        Key_MapKeys();
+        Cvar_Set("cl_brutalKeys", "5");
         return;
     }
 
@@ -1039,9 +1060,10 @@ static void Key_BrutalKeys_f(void)
     if (Key_IsBoundTo("g", "")) {
         Key_SetBinding(Key_StringToKeynum("g"), "quickgrenade");
     }
+    Key_MapKeys();
 
     if (!force) {
-        Cvar_Set("cl_brutalKeys", "4");
+        Cvar_Set("cl_brutalKeys", "5");
     }
 }
 

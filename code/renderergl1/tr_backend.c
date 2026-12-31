@@ -646,6 +646,11 @@ void RB_BeginDrawingView (void) {
 			}
 		}
 	}
+	if ( backEnd.viewParms.cutAbove != 0 ) {
+		// Brutally MoHAA: the map on M, black where there's nothing
+		clearBits |= GL_COLOR_BUFFER_BIT;
+		qglClearColor( 0.04f, 0.04f, 0.05f, 1.0f );
+	}
 	qglClear( clearBits );
 
 	if ( ( backEnd.refdef.rdflags & RDF_HYPERSPACE ) )
@@ -672,6 +677,19 @@ void RB_BeginDrawingView (void) {
 		plane[1] = backEnd.viewParms.portalPlane.normal[1];
 		plane[2] = backEnd.viewParms.portalPlane.normal[2];
 		plane[3] = backEnd.viewParms.portalPlane.dist;
+
+		plane2[0] = DotProduct (backEnd.viewParms.ori.axis[0], plane);
+		plane2[1] = DotProduct (backEnd.viewParms.ori.axis[1], plane);
+		plane2[2] = DotProduct (backEnd.viewParms.ori.axis[2], plane);
+		plane2[3] = DotProduct (plane, backEnd.viewParms.ori.origin) - plane[3];
+
+		qglLoadMatrixf( s_flipMatrix );
+		qglClipPlane (GL_CLIP_PLANE0, plane2);
+		qglEnable (GL_CLIP_PLANE0);
+	} else if ( backEnd.viewParms.cutAbove != 0 ) {
+		// Brutally MoHAA: the map on M, the roofs and ceilings cut away
+		float	plane[4] = { 0, 0, -1, -backEnd.viewParms.cutAbove };
+		double	plane2[4];
 
 		plane2[0] = DotProduct (backEnd.viewParms.ori.axis[0], plane);
 		plane2[1] = DotProduct (backEnd.viewParms.ori.axis[1], plane);

@@ -331,6 +331,13 @@ void bindlistener::NewItem(Event *ev)
         bt->nameMaterial = NULL;
 
         bind->binds.AddObject(bt);
+
+        bt               = new bind_item_t;
+        bt->name         = "Map";
+        bt->command      = "brutalmap";
+        bt->nameMaterial = NULL;
+
+        bind->binds.AddObject(bt);
     }
 }
 
