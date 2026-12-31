@@ -31,6 +31,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "weaputils.h"
 #include "player.h"
 #include "g_phys.h"
+#include "g_cure.h"
 
 Event EV_Health_PostSpawn
 (
@@ -80,6 +81,26 @@ void Health::PickupHealth(Event *ev)
     }
 
     player = (Player *)other;
+
+    if (G_Cure_On()) {
+        // Brutally MoHAA: with the medical menu on, what's in it is taken at full health too
+        if (!ItemPickup(other, qfalse)) {
+            return;
+        }
+        G_Cure_Pickup(player, amount);
+        player->health += amount / 100.0 * player->max_health;
+        if (player->health > player->max_health) {
+            player->health = player->max_health;
+        }
+        gi.SendServerCommand(
+            player->edict - g_entities,
+            "print \"" HUD_MESSAGE_YELLOW "%s\n\"",
+            amount <= 25 ? "Canteen: water, iodine swabs, halazone"
+            : amount <= 50 ? "First-aid box: dressings, bandages, sulfa, tourniquet, suture set"
+                           : "Surgeon's pack: dressings, morphine, splint, plasma and more"
+        );
+        return;
+    }
 
     if (g_healrate->value && other->IsSubclassOfPlayer()) {
         // Added in OPM

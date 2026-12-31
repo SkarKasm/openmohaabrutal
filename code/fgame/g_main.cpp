@@ -42,6 +42,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include "../corepp/tiki.h"
 #include "g_hitreact.h"
+#include "g_cure.h"
 
 #ifdef WIN32
 #    include <intrin.h>
@@ -279,6 +280,7 @@ void G_InitGame(int levelTime, int randomSeed)
 
     G_InitConsoleCommands();
     G_HitReact_Init();
+    G_Cure_NewGame();
 
     Director.Reset();
     Actor::Init();

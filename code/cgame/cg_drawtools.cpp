@@ -1650,6 +1650,9 @@ void CG_Draw2D(void)
     if (CG_Map_Draw2D()) {
         return; // the map on M: no HUD over it
     }
+    if (CG_Cure_Draw2D()) {
+        return; // the medical menu on N
+    }
     CG_DrawZoomOverlay();
     CG_DrawLagometer();
     CG_HudDrawElements();

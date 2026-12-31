@@ -36,6 +36,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "playerbot.h"
 #include "consoleevent.h"
 #include "g_bot.h"
+#include "g_cure.h"
 
 typedef struct {
     const char *command;
@@ -187,6 +188,9 @@ qboolean G_ProcessClientCommand(gentity_t *ent)
     // HitReact's living ragdolls report back (g_hitreact.cpp)
     if (G_HitReact_ClientCommand(ent, cmd)) {
         return qtrue;
+    }
+    if (G_Cure_ClientCommand(ent, cmd)) {
+        return qtrue; // (the medical menu, g_cure.cpp)
     }
 
     for (cmds = G_ConsoleCmds; cmds->command != NULL; cmds++) {

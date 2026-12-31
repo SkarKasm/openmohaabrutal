@@ -338,6 +338,13 @@ void bindlistener::NewItem(Event *ev)
         bt->nameMaterial = NULL;
 
         bind->binds.AddObject(bt);
+
+        bt               = new bind_item_t;
+        bt->name         = "Medical (advanced)";
+        bt->command      = "brutalcure";
+        bt->nameMaterial = NULL;
+
+        bind->binds.AddObject(bt);
     }
 }
 

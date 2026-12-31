@@ -2558,7 +2558,9 @@ static void BG_Blast(int entityNum, const vec3_t origin, float radius, int damag
     if (entityNum != ENTITYNUM_NONE) {
         bgEnt_t *e;
         CG_Ragdoll_Blasted(entityNum, origin, radius, speed);
-        if (BG_On() && cg.snap && (!BG_IsPlayer(entityNum) || BG_PlayerOn()) && (e = BG_Ent(entityNum)) != NULL
+        // (not the player's own body: grenades and shells don't tear him; what's left in him is the
+        // medical menu's, fgame g_cure.cpp)
+        if (BG_On() && cg.snap && !BG_IsPlayer(entityNum) && (e = BG_Ent(entityNum)) != NULL
             && cg.time - e->lastSeen <= 1000) {
             if (killed & 2) {
                 // one of ours, and he lives: kept for if he doesn't (BG_Hold)
@@ -2605,7 +2607,7 @@ static void BG_Blast(int entityNum, const vec3_t origin, float radius, int damag
     for (i = 0; i < BG_MAX_ENTS; i++) {
         bgEnt_t *e = &bgEnts[i];
         float    dist;
-        if (!e->lastSeen || !e->dead || cg.time - e->lastSeen > 300) {
+        if (!e->lastSeen || !e->dead || cg.time - e->lastSeen > 300 || BG_IsPlayer(e->entityNum)) {
             continue;
         }
         dist = Distance(e->ref.lightingOrigin, origin); // (where his ragdoll lies, not where he died)

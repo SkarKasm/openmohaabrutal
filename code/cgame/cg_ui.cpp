@@ -197,6 +197,9 @@ qboolean CG_CheckCaptureKey(int key, qboolean down, unsigned int time)
 {
     char minKey = '1', maxKey = '9';
 
+    if (CG_Cure_Key(key, down)) {
+        return qtrue; // (the medical menu's keys)
+    }
     if (CG_Ads_ToolKey(key, down)) {
         return qtrue; // (the sight tool has the keys)
     }

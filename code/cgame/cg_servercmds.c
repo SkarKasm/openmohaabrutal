@@ -408,6 +408,10 @@ static void CG_ServerCommand(qboolean modelOnly)
         CG_Ragdoll_SetPose(atoi(cgi.Argv(1)), atoi(cgi.Argv(2)));
         return;
     }
+    if (!strcmp(cmd, "curestate")) {
+        CG_Cure_State(); // the medical menu's (fgame g_cure.cpp)
+        return;
+    }
     if (!strcmp(cmd, "hrcam")) {
         CG_XRay_Kill(atoi(cgi.Argv(1)), atoi(cgi.Argv(2)));
         return;

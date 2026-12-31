@@ -486,6 +486,71 @@ qboolean CG_PlayerBody_Muzzle(vec3_t muzzle)
     return VectorLength(d) < 160 ? qtrue : qfalse;
 }
 
+// his own world model as the game drew it a moment ago (his pose now), to be drawn on its own
+qboolean CG_PlayerBody_Figure(refEntity_t *body)
+{
+    if (!pbWorld.tiki || cg.clientFrame - pbWorldFrame > 5) {
+        return qfalse;
+    }
+    *body              = pbWorld;
+    body->reType       = RT_MODEL;
+    body->entityNumber = ENTITYNUM_NONE;
+    body->renderfx &= ~(RF_FIRST_PERSON | RF_THIRD_PERSON | RF_DEPTHHACK);
+    body->goreDraw  = NULL;
+    body->goreMode  = GORE_DRAW_NONE;
+    body->goreBones = NULL;
+    return qtrue;
+}
+
+// where his head, neck, chest, belly, arms and legs are on this body as it's posed (the medical
+// menu's wound marks): false for a part with no such bone
+qboolean CG_PlayerBody_FigureSpots(const refEntity_t *body, vec3_t spots[8], qboolean found[8])
+{
+    static const char *want[8][2] = {
+        {"Bip01 Head", NULL},       {"Bip01 Neck", NULL},       {"Bip01 Spine2", "Bip01 Spine1"}, {"Bip01 Spine", NULL},
+        {"Bip01 L Forearm", NULL},  {"Bip01 R Forearm", NULL},  {"Bip01 L Thigh", NULL},          {"Bip01 R Thigh", NULL},
+    };
+    static int   parents[PB_MAX_BONES];
+    static char  names[PB_MAX_BONES * 32];
+    static float bones[PB_MAX_BONES * 12], pose[PB_MAX_BONES * 12];
+    int          n, i, p, any = 0;
+
+    memset(found, 0, sizeof(qboolean) * 8);
+    if (!body->tiki) {
+        return qfalse;
+    }
+    n = cgi.TIKI_GetSkeleton(body->tiki, ENTITYNUM_NONE, body->scale, PB_MAX_BONES, parents, names, 32, bones);
+    if (n <= 0 || n > PB_MAX_BONES || cgi.Gore_GetPose((refEntity_t *)body, pose, PB_MAX_BONES) != n) {
+        return qfalse;
+    }
+    for (p = 0; p < 8; p++) {
+        for (int w = 0; w < 2 && !found[p] && want[p][w]; w++) {
+            for (i = 0; i < n; i++) {
+                if (!Q_stricmp(names + i * 32, want[p][w])) {
+                    PB_BoneInWorld(body, pose + i * 12, spots[p], NULL);
+                    if (p >= 6) {
+                        // (the thigh bone starts at the hip: halfway down to the knee)
+                        int c;
+                        for (c = 0; c < n; c++) {
+                            if (parents[c] == i) {
+                                vec3_t knee;
+                                PB_BoneInWorld(body, pose + c * 12, knee, NULL);
+                                VectorAdd(spots[p], knee, spots[p]);
+                                VectorScale(spots[p], 0.5f, spots[p]);
+                                break;
+                            }
+                        }
+                    }
+                    found[p] = qtrue;
+                    any++;
+                    break;
+                }
+            }
+        }
+    }
+    return any > 0;
+}
+
 void CG_PlayerBody_RifleSound(const vec3_t origin)
 {
     refEntity_t e;

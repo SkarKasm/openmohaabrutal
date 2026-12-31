@@ -1001,6 +1001,9 @@ static void Key_MapKeys(void)
     if (Key_IsBoundTo("]", "")) {
         Key_SetBinding(Key_StringToKeynum("]"), "brutalmap in");
     }
+    if (Key_IsBoundTo("n", "")) {
+        Key_SetBinding(Key_StringToKeynum("n"), "brutalcure"); // (the medical menu: only with g_cure 1)
+    }
 }
 
 /*
@@ -1017,13 +1020,13 @@ static void Key_BrutalKeys_f(void)
     cvar_t    *done  = Cvar_Get("cl_brutalKeys", "0", CVAR_ARCHIVE);
     const bool force = !Q_stricmp(Cmd_Argv(1), "default");
 
-    if (!force && done->integer >= 5) {
+    if (!force && done->integer >= 6) {
         return;
     }
-    if (!force && done->integer == 4) {
-        // (5: the map on M, its zoom on [ and ], where they were left free)
+    if (!force && (done->integer == 4 || done->integer == 5)) {
+        // (5: the map on M, its zoom on [ and ]; 6: the medical menu on N; each where the key was free)
         Key_MapKeys();
-        Cvar_Set("cl_brutalKeys", "5");
+        Cvar_Set("cl_brutalKeys", "6");
         return;
     }
     if (!force && done->integer == 3) {
@@ -1032,7 +1035,7 @@ static void Key_BrutalKeys_f(void)
             Key_SetBinding(Key_StringToKeynum("g"), "quickgrenade");
         }
         Key_MapKeys();
-        Cvar_Set("cl_brutalKeys", "5");
+        Cvar_Set("cl_brutalKeys", "6");
         return;
     }
 
@@ -1063,7 +1066,7 @@ static void Key_BrutalKeys_f(void)
     Key_MapKeys();
 
     if (!force) {
-        Cvar_Set("cl_brutalKeys", "5");
+        Cvar_Set("cl_brutalKeys", "6");
     }
 }
 

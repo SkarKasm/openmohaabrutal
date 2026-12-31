@@ -1,0 +1,430 @@
+/*
+===========================================================================
+Brutally MoHAA: the advanced medical menu on N (the server's side is fgame/g_cure.cpp)
+
+Only with g_cure 1: the game started by one of the advanced medical launchers (fgame/g_cure.cpp). The
+game goes on while it's open: he can still be shot, and he still walks with W A S D.
+
+Left: his own body, as it stands now (the world model the game draws for him, his pose this
+moment), turning with the left and right arrows, every wound marked on it where it is. Right: his
+wounds (up and down pick one), what each still needs, and everything he carries.
+
+Keys while it's open, the rest go to the game as ever:
+  up / down          pick a wound          left / right   turn him
+  1 to 8             a step on that wound  9 morphine     0 sulfa tablets     P plasma
+  N                  close
+===========================================================================
+*/
+
+#include "cg_local.h"
+#include "cg_xray.h"
+#include "../client/keycodes.h"
+
+#define CC_MAX_WOUNDS 12
+#define CC_SUPPLIES   18
+
+typedef struct {
+    int part, type, flags, bleed, needs, heal;
+} ccWound_t;
+
+static struct {
+    int       supplies[CC_SUPPLIES];
+    int       busyWound, busyStep;
+    float     busyLeft;
+    int       busyAt; // cg.time the server said so
+    int       morphine, pain, bled;
+    int       numWounds;
+    ccWound_t w[CC_MAX_WOUNDS];
+    int       known; // cg.time of the last word from the server
+} cc;
+
+static qboolean ccOpen;
+static int      ccSel;
+static float    ccYaw;
+static cvar_t  *g_cure;
+
+// (as fgame/g_cure.cpp)
+static const char *ccParts[] = {"Head", "Neck", "Chest", "Belly", "Left arm", "Right arm", "Left leg", "Right leg"};
+static const char *ccTypes[] = {"Gunshot", "Shrapnel", "Burn", "Fracture"};
+static const char *ccSupplyNames[CC_SUPPLIES] = {
+    "First-aid dressing, small (Carlisle)",
+    "First-aid dressing, large (Carlisle)",
+    "Gauze bandage, compressed, 3 in x 6 yd",
+    "Triangular bandage",
+    "Adhesive plaster and stickbands",
+    "Field tourniquet",
+    "Iodine swabs",
+    "Sulfanilamide powder, shaker envelope",
+    "Sulfadiazine tablets, 8-tablet dose",
+    "Canteen water, sips",
+    "Morphine syrette, 1/2 grain",
+    "Burn injury set (sulfadiazine 5% ointment)",
+    "Eye dressing set",
+    "Wire ladder splint",
+    "Suture set (aid station)",
+    "Dried plasma, 250 cc (aid station)",
+    "Halazone tablets",
+    "Emergency medical tags, pencil",
+};
+static const char *ccSteps[] = {"", "extract", "iodine", "sulfa powder", "stop bleeding", "suture", "dress", "splint", "burn dressing", "morphine", "sulfa tablets", "plasma"};
+enum {
+    CCF_LODGED   = 1,
+    CCF_INFECTED = 4,
+    CCF_DEEP     = 16,
+    CCF_ARTERY   = 1024
+};
+
+static qboolean CC_On(void)
+{
+    if (!g_cure) {
+        g_cure = cgi.Cvar_Get("g_cure", "0", 0);
+    }
+    return g_cure->integer && cgs.gametype == GT_SINGLE_PLAYER;
+}
+
+void CG_Cure_Init(void)
+{
+    g_cure = cgi.Cvar_Get("g_cure", "0", 0);
+    ccOpen = qfalse;
+    memset(&cc, 0, sizeof(cc));
+    cc.busyWound = -2;
+}
+
+qboolean CG_Cure_Open(void)
+{
+    return ccOpen;
+}
+
+void CG_Cure_f(void)
+{
+    if (!CC_On()) {
+        ccOpen = qfalse;
+        cgi.Printf("The advanced medical system is off: start the game with one of the \"advanced medical\" launchers.\n");
+        return;
+    }
+    if (!ccOpen && (CG_XRay_Active() || !cg.snap)) {
+        return;
+    }
+    ccOpen = !ccOpen;
+    if (ccOpen) {
+        cgi.SendClientCommand("cure"); // (tell me now)
+    }
+}
+
+// the server's word: "curestate <count> <supplies...> <busy wound> <busy step> <busy left> <morphine> <pain> <bled> <n> (<part> <type> <flags> <bleed> <needs> <heal>)..."
+void CG_Cure_State(void)
+{
+    int a = 1, n, count = atoi(cgi.Argv(a++));
+
+    for (int i = 0; i < count; i++) {
+        int v = atoi(cgi.Argv(a++));
+        if (i < CC_SUPPLIES) {
+            cc.supplies[i] = v;
+        }
+    }
+    cc.busyWound = atoi(cgi.Argv(a++));
+    cc.busyStep  = atoi(cgi.Argv(a++));
+    cc.busyLeft  = atof(cgi.Argv(a++));
+    cc.busyAt    = cg.time;
+    cc.morphine  = atoi(cgi.Argv(a++));
+    cc.pain      = atoi(cgi.Argv(a++));
+    cc.bled      = atoi(cgi.Argv(a++));
+    n            = atoi(cgi.Argv(a++));
+    cc.numWounds = 0;
+    for (int i = 0; i < n && i < CC_MAX_WOUNDS && a + 5 < cgi.Argc(); i++) {
+        ccWound_t *w = &cc.w[cc.numWounds++];
+        w->part  = atoi(cgi.Argv(a++));
+        w->type  = atoi(cgi.Argv(a++));
+        w->flags = atoi(cgi.Argv(a++));
+        w->bleed = atoi(cgi.Argv(a++));
+        w->needs = atoi(cgi.Argv(a++));
+        w->heal  = atoi(cgi.Argv(a++));
+    }
+    if (ccSel >= cc.numWounds) {
+        ccSel = cc.numWounds ? cc.numWounds - 1 : 0;
+    }
+    cc.known = cg.time;
+}
+
+qboolean CG_Cure_Key(int key, qboolean down)
+{
+    int step = 0;
+
+    if (!ccOpen) {
+        return qfalse;
+    }
+    if (!CC_On() || CG_XRay_Active()) {
+        ccOpen = qfalse;
+        return qfalse;
+    }
+    switch (key) {
+    case K_UPARROW:
+    case K_DOWNARROW:
+    case K_LEFTARROW:
+    case K_RIGHTARROW:
+    case 'n':
+    case 'N':
+    case 'p':
+    case 'P':
+        break;
+    default:
+        if (key >= '0' && key <= '9') {
+            break;
+        }
+        return qfalse; // (moving, shooting: the game's as ever)
+    }
+    if (!down) {
+        return qtrue;
+    }
+    switch (key) {
+    case K_UPARROW:
+        ccSel = ccSel > 0 ? ccSel - 1 : 0;
+        return qtrue;
+    case K_DOWNARROW:
+        ccSel = ccSel + 1 < cc.numWounds ? ccSel + 1 : ccSel;
+        return qtrue;
+    case K_LEFTARROW:
+        ccYaw -= 30;
+        return qtrue;
+    case K_RIGHTARROW:
+        ccYaw += 30;
+        return qtrue;
+    case 'n':
+    case 'N':
+        ccOpen = qfalse;
+        return qtrue;
+    case 'p':
+    case 'P':
+        step = 11;
+        break;
+    case '0':
+        step = 10;
+        break;
+    default:
+        step = key - '0';
+        break;
+    }
+    cgi.SendClientCommand(va("cure %d %d", ccSel, step));
+    return qtrue;
+}
+
+static void CC_Box(float x, float y, float w, float h, const float *c)
+{
+    cgi.R_SetColor(c);
+    cgi.R_DrawBox(x, y, w, h);
+}
+
+// where on him each part is, as he stands (units, his own axes: forward, left, up)
+static const float ccSpot[8][3] = {
+    {3, 0, 66}, {2, 0, 58}, {4, 0, 49}, {4, 0, 37}, {0, 13, 44}, {0, -13, 44}, {1, 5, 18}, {1, -5, 18},
+};
+
+qboolean CG_Cure_Draw2D(void)
+{
+    float       k, W, H, fx, fy, fw, fh, x, y, lh;
+    vec2_t      sc;
+    char        line[256];
+    refEntity_t body;
+    refdef_t    rd;
+    vec3_t      fwd = {-1, 0, 0}, left = {0, -1, 0}, up = {0, 0, 1}, cam;
+    const float back[4] = {0, 0, 0, 0.72f}, frame[4] = {0.15f, 0.15f, 0.12f, 0.9f};
+    float       fovY = 34;
+    int         i;
+    qboolean    figure = qfalse;
+
+    if (!ccOpen) {
+        return qfalse;
+    }
+    if (!CC_On() || CG_XRay_Active() || !cg.snap) {
+        ccOpen = qfalse;
+        return qfalse;
+    }
+    W = cgs.glconfig.vidWidth;
+    H = cgs.glconfig.vidHeight;
+    k = H / 720.0f;
+    if (k < 1) {
+        k = 1;
+    }
+    sc[0] = sc[1] = k;
+    lh    = 17;
+
+    // his body, in a window of its own, the wounds on it (drawn in its scene: the 2D can't come
+    // after a 3D scene in the 2D phase, it isn't seen)
+    fw = 330 * k;
+    fh = 470 * k;
+    fx = 30 * k;
+    fy = 140 * k;
+    CC_Box(fx - 4 * k, fy - 4 * k, fw + 8 * k, fh + 8 * k, frame);
+    CC_Box(fx, fy, fw, fh, back);
+    VectorSet(cam, 150, 0, 36);
+    if (CG_PlayerBody_Figure(&body)) {
+        vec3_t           yaw = {0, ccYaw, 0};
+        static qhandle_t marker;
+
+        if (!marker) {
+            marker = cgi.R_RegisterShader("brutalgore/marker");
+        }
+        AnglesToAxis(yaw, body.axis);
+        VectorClear(body.origin);
+        VectorClear(body.oldorigin);
+        body.renderfx |= RF_FULLBRIGHT;
+        memset(&rd, 0, sizeof(rd));
+        rd.x       = (int)fx;
+        rd.y       = (int)fy;
+        rd.width   = (int)fw;
+        rd.height  = (int)fh;
+        rd.fov_y   = fovY;
+        rd.fov_x   = RAD2DEG(2.0f * atanf(tanf(DEG2RAD(fovY * 0.5f)) * fw / fh));
+        rd.time    = cg.time;
+        rd.rdflags = RDF_NOWORLDMODEL | RDF_NOFLARES;
+        rd.farplaneColorOverride[0] = rd.farplaneColorOverride[1] = rd.farplaneColorOverride[2] = -1;
+        VectorCopy(cam, rd.vieworg);
+        VectorCopy(fwd, rd.viewaxis[0]);
+        VectorCopy(left, rd.viewaxis[1]);
+        VectorCopy(up, rd.viewaxis[2]);
+        cgi.R_ClearScene();
+        cgi.R_AddRefEntityToScene(&body, ENTITYNUM_NONE);
+        qboolean got[8];
+        vec3_t   spot[8];
+        CG_PlayerBody_FigureSpots(&body, spot, got);
+        for (i = 0; i < cc.numWounds; i++) {
+            const ccWound_t *w  = &cc.w[i];
+            const float     *at = ccSpot[w->part < 8 && w->part >= 0 ? w->part : 2];
+            float            sy = DEG2RAD(ccYaw), cs = cosf(sy), sn = sinf(sy);
+            refEntity_t      m;
+
+            memset(&m, 0, sizeof(m));
+            m.reType = RT_SPRITE;
+            int              part = w->part < 8 && w->part >= 0 ? w->part : 2;
+            if (got[part]) {
+                VectorCopy(spot[part], m.origin);
+            } else {
+                m.origin[0] = at[0] * cs - at[1] * sn;
+                m.origin[1] = at[0] * sn + at[1] * cs;
+                m.origin[2] = at[2];
+            }
+            m.origin[0] += 10; // (towards the eye: in front of him)
+            m.origin[2] += (i % 3) * 1.5f; // (two on one part side by side)
+            VectorCopy(m.origin, m.oldorigin);
+            m.radius       = i == ccSel ? 3.2f : 2.2f;
+            m.customShader = marker;
+            m.renderfx     = RF_DEPTHHACK | RF_FULLBRIGHT;
+            m.scale        = 1;
+            AxisClear(m.axis);
+            if (w->heal >= 0) {
+                m.shaderRGBA[0] = 90, m.shaderRGBA[1] = 230, m.shaderRGBA[2] = 90; // healing
+            } else if (w->bleed >= 35) {
+                m.shaderRGBA[0] = 255, m.shaderRGBA[1] = 25, m.shaderRGBA[2] = 25;
+            } else if (w->bleed > 0) {
+                m.shaderRGBA[0] = 255, m.shaderRGBA[1] = 130, m.shaderRGBA[2] = 25;
+            } else {
+                m.shaderRGBA[0] = 255, m.shaderRGBA[1] = 230, m.shaderRGBA[2] = 80;
+            }
+            m.shaderRGBA[3] = 255;
+            cgi.R_AddRefEntityToScene(&m, ENTITYNUM_NONE);
+        }
+        figure = qtrue;
+    } else {
+        float c[4] = {0.8f, 0.8f, 0.8f, 1};
+        cgi.R_SetColor(c);
+        cgi.R_DrawString(cgs.media.objectiveFont, "(your body isn't drawn: cg_playerBody 1)", fx / k + 10, fy / k + 10, -1, sc);
+    }
+
+    // the wounds, the selected one's steps
+    x = 380;
+    y = 140;
+    CC_Box((x - 10) * k, (y - 10) * k, (W / k - x - 20) * k, 470 * k + 8 * k, back);
+    {
+        float c[4] = {1, 0.85f, 0.4f, 1};
+        cgi.R_SetColor(c);
+        Com_sprintf(line, sizeof(line), "MEDICAL  -  pain %d%s   bled %d   (the game goes on: you can still be shot)", cc.pain,
+                    cc.morphine > 0 ? va(", morphine %d s", cc.morphine) : "", cc.bled);
+        cgi.R_DrawString(cgs.media.objectiveFont, line, x, y, -1, sc);
+    }
+    y += lh * 1.5f;
+    if (!cc.numWounds) {
+        float c[4] = {0.8f, 0.8f, 0.8f, 1};
+        cgi.R_SetColor(c);
+        cgi.R_DrawString(cgs.media.objectiveFont, "No wounds.", x, y, -1, sc);
+        y += lh;
+    }
+    for (i = 0; i < cc.numWounds; i++) {
+        const ccWound_t *w = &cc.w[i];
+        float            c[4] = {0.92f, 0.92f, 0.92f, 1};
+
+        if (i == ccSel) {
+            const float hl[4] = {0.35f, 0.3f, 0.1f, 0.7f};
+            CC_Box((x - 4) * k, (y - 1) * k, (W / k - x - 30) * k, lh * k, hl);
+        }
+        Com_sprintf(line, sizeof(line), "%d  %s, %s%s%s%s%s", i + 1, ccParts[w->part >= 0 && w->part < 8 ? w->part : 2],
+                    ccTypes[w->type >= 0 && w->type < 4 ? w->type : 0], w->flags & CCF_LODGED ? ", still in" : "",
+                    w->flags & CCF_ARTERY ? ", artery" : "", w->flags & CCF_INFECTED ? ", infected" : "",
+                    w->heal >= 0 ? va(", healing (%d s)", w->heal) : w->bleed ? va(", bleeding %.2f/s", w->bleed * 0.01f) : "");
+        cgi.R_SetColor(c);
+        cgi.R_DrawString(cgs.media.objectiveFont, line, x, y, -1, sc);
+        y += lh;
+    }
+    if (ccSel < cc.numWounds) {
+        const ccWound_t *w = &cc.w[ccSel];
+        char             need[256] = "";
+        float            c[4]      = {1, 0.85f, 0.4f, 1};
+        for (int s = 1; s <= 8; s++) {
+            if (w->needs & (1 << s)) {
+                Q_strcat(need, sizeof(need), va("%s%d %s", need[0] ? "   " : "", s, ccSteps[s]));
+            }
+        }
+        y += lh * 0.5f;
+        cgi.R_SetColor(c);
+        cgi.R_DrawString(cgs.media.objectiveFont, va("Wound %d needs:  %s", ccSel + 1, need[0] ? need : "nothing, it's healing"), x, y, -1, sc);
+        y += lh;
+    }
+    if (cc.busyWound != -2 && cc.busyStep > 0) {
+        float left = cc.busyLeft - (cg.time - cc.busyAt) * 0.001f;
+        float c[4] = {0.5f, 1, 0.5f, 1};
+        cgi.R_SetColor(c);
+        cgi.R_DrawString(cgs.media.objectiveFont,
+                         va("Working: %s%s  (%.1f s)", ccSteps[cc.busyStep < 12 ? cc.busyStep : 0],
+                            cc.busyWound >= 0 ? va(" on wound %d", cc.busyWound + 1) : "", left > 0 ? left : 0.0f),
+                         x, y, -1, sc);
+        y += lh;
+    }
+
+    // what he carries
+    y += lh * 0.6f;
+    {
+        float c[4] = {1, 0.85f, 0.4f, 1};
+        cgi.R_SetColor(c);
+        cgi.R_DrawString(cgs.media.objectiveFont, "Aidman's kit (US Army, 1944):", x, y, -1, sc);
+        y += lh;
+    }
+    for (i = 0; i < CC_SUPPLIES; i++) {
+        float c[4] = {0.85f, 0.85f, 0.85f, 1};
+        float col  = (i % 2) ? 300 : 0;
+        if (!cc.supplies[i]) {
+            c[0] = c[1] = c[2] = 0.45f;
+        }
+        cgi.R_SetColor(c);
+        cgi.R_DrawString(cgs.media.objectiveFont, va("%d  %s", cc.supplies[i], ccSupplyNames[i]), x + col, y, -1, sc);
+        if (i % 2) {
+            y += lh;
+        }
+    }
+    {
+        float c[4] = {0.6f, 0.6f, 0.6f, 1};
+        cgi.R_SetColor(c);
+        cgi.R_DrawString(cgs.media.objectiveFont, "always with you: bandage scissors, safety pins, forceps", x, y, -1, sc);
+        y += lh * 1.4f;
+        c[0] = c[1] = c[2] = 0.8f;
+        cgi.R_SetColor(c);
+        cgi.R_DrawString(cgs.media.objectiveFont, "Up/Down: wound   1-8: treat it   9: morphine   0: sulfa tablets   P: plasma", x, y, -1, sc);
+        y += lh;
+        cgi.R_DrawString(cgs.media.objectiveFont, "Left/Right: turn your body   N: close", x, y, -1, sc);
+    }
+    if (figure) {
+        cgi.R_SetColor(NULL);
+        cgi.R_RenderScene(&rd); // (last: nothing 2D after it)
+        return qtrue;
+    }
+    cgi.R_SetColor(NULL);
+    return qtrue;
+}

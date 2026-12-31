@@ -952,6 +952,13 @@ extern "C" {
     void CG_Ads_Tool_f(void);       // the sight tool on or off
     void CG_Ads_ToolPrint_f(void);  // every gun's fixed sights into the log
     qboolean CG_Ads_ToolKey(int key, qboolean down);
+    // the advanced medical menu on N (cg_cure.cpp)
+    void     CG_Cure_Init(void);
+    void     CG_Cure_f(void);
+    void     CG_Cure_State(void);
+    qboolean CG_Cure_Open(void);
+    qboolean CG_Cure_Key(int key, qboolean down);
+    qboolean CG_Cure_Draw2D(void);
     // the map on M (cg_map.cpp)
     void     CG_Map_Init(void);
     void     CG_Map_f(void);

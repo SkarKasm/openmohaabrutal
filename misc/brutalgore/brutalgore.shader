@@ -234,3 +234,16 @@ brutalgore/white2d
 		alphaGen vertex
 	}
 }
+
+// the medical menu's wound marks on his body (cg_cure.cpp): a sprite in the entity's colour
+brutalgore/marker
+{
+	nopicmip
+	nomipmaps
+	{
+		map *white
+		blendFunc blend
+		rgbGen entity
+		alphaGen entity
+	}
+}

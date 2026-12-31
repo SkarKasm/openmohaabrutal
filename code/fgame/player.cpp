@@ -55,6 +55,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "portableturret.h"
 #include "fixedturret.h"
 #include "clientvote.h"
+#include "g_cure.h"
 
 const Vector power_color(0.0, 1.0, 0.0);
 const Vector acolor(1.0, 1.0, 1.0);
@@ -4118,6 +4119,7 @@ void Player::ClientMove(usercmd_t *ucmd)
     if (prone) {
         client->ps.speed = (int)((float)client->ps.speed * G_HitReact_ProneSpeed()); // (a crawl)
     }
+    client->ps.speed = (int)((float)client->ps.speed * G_Cure_SpeedScale(this)); // (a broken leg, pain)
 
     if (g_gametype->integer != GT_SINGLE_PLAYER) {
         client->ps.speed = (int)((float)client->ps.speed * sv_dmspeedmult->value);
@@ -4691,6 +4693,8 @@ void Player::Think(void)
     int     m_iClientWeaponCommand;
     Event  *m_pWeaponCommand = NULL;
     Weapon *pWeap;
+
+    G_Cure_Think(this);
 
     if (whereami->integer && origin != oldorigin) {
         gi.DPrintf("x %8.2f y %8.2f z %8.2f area %2d\n", origin[0], origin[1], origin[2], edict->r.areanum);
@@ -9857,6 +9861,7 @@ void Player::ArmorDamage(Event *ev)
     m_iNumHitsTaken++;
 
     Sentient::ArmorDamage(ev);
+    G_Cure_Damage(this, ev->GetFloat(2), mod, ev->GetInteger(10)); // (the medical menu's wounds)
 
     Event *event = new Event(0, 11);
 
