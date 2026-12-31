@@ -962,6 +962,10 @@ extern "C" {
     void     CG_Cure_PlayerShot(int bone, const float *entry, const float *exit, int bone2, const float *entry2,
                                 const float *exit2, int exited, int inBone, int calibre, int location, int organs);
     void     CG_BrutalGore_TestMe_f(void);
+    void     CG_HudBody_Init(void);
+    qboolean CG_HudBody_On(void);
+    void     CG_HudBody_Hit(int location, int damage, int organs, qboolean inBone);
+    void     CG_HudBody_Draw(void);
     qboolean CG_BrutalGore_PlayerXRay(refEntity_t *fig, const vec3_t camera);
     qboolean CG_BrutalGore_XRayReach(int entityNum, const vec3_t point, const vec3_t dir, int damage, int location,
                                      int calibre, float *stopAlong, int *bones);

@@ -1879,6 +1879,7 @@ static void BG_Shot(int entityNum, const vec3_t where, const vec3_t dir, int dam
     if (BG_IsPlayer(entityNum)) {
         // the medical menu's: where it went in him, and where it stopped or came out (cg_cure.cpp)
         int kinds = BG_KindsOnWay(e, r.entry, r.exit) | (on ? BG_KindsOnWay(e, r2.entry, r2.exit) : 0);
+        CG_HudBody_Hit(location, damage, kinds, (r.boneCells > 0 && !r.exited) || (on && r2.boneCells > 0 && !r2.exited));
         CG_Cure_PlayerShot(r.bone, r.restEntry, r.restExit, on ? r2.bone : -1, r2.restEntry, r2.restExit,
                            on ? r2.exited : r.exited, (r.boneCells > 0 && !r.exited) || (on && r2.boneCells > 0 && !r2.exited),
                            calibre, location, kinds);

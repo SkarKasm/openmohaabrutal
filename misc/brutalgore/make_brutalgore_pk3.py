@@ -275,6 +275,16 @@ def main():
         # the prone animations' skeleton (names the stock files only)
         with open(os.path.join(HERE, 'models', 'prone_donor.tik'), 'rb') as f:
             z.writestr('models/brutalgore/prone_donor.tik', f.read())
+        # the HUD silhouette's spot: white, soft round edge
+        spot = []
+        for y in range(64):
+            for x in range(64):
+                d = math.hypot((x + 0.5) / 32 - 1, (y + 0.5) / 32 - 1)
+                a = max(0.0, min(1.0, (0.92 - d) / 0.25))
+                spot.append((255, 255, 255, int(255 * a)))
+        z.writestr('textures/brutalgore/hudspot.tga', tga(64, 64, spot))
+        with open(os.path.join(HERE, 'models', 'powell_hud.tik'), 'rb') as f:
+            z.writestr('models/brutalgore/powell_hud.tik', f.read())
         # the neck wound's gurgles and the kill cam's bone breaks (CC0, sounds/SOURCES.txt)
         for name in sorted(n for n in os.listdir(os.path.join(HERE, 'sounds')) if n.endswith(('.wav', '.txt'))):
             with open(os.path.join(HERE, 'sounds', name), 'rb') as f:

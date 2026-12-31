@@ -1668,4 +1668,5 @@ void CG_Draw2D(void)
     CG_DrawVote();
     CG_DrawInstantMessageMenu();
     CG_DrawCrosshair();
+    CG_HudBody_Draw(); // (last: a scene of its own)
 }

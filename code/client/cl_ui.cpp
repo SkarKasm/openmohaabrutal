@@ -1836,8 +1836,8 @@ void UI_Update(void)
         view3d->Display(frame, 1.0);
 
         if (ui_hud && !view3d->LetterboxActive() && !(Com_KillCam() > 0)) {
-            // draw the health hud
-            if (hud_health) {
+            // draw the health hud (MoH Brutal Assault: unless the silhouette has its place, cgame cg_hudbody.cpp)
+            if (hud_health && !Cvar_VariableIntegerValue("cg_hudBody")) {
                 hud_health->ForceShow();
                 frame = uWinMan.getFrame();
                 hud_health->GetContainerWidget()->Display(frame, 1.0);
@@ -2320,7 +2320,11 @@ void UI_Update(void)
         }
 
         if (hud_health) {
-            hud_health->ForceShow();
+            if (Cvar_VariableIntegerValue("cg_hudBody")) {
+                hud_health->ForceHide();
+            } else {
+                hud_health->ForceShow();
+            }
         }
 
         //

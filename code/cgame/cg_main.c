@@ -668,6 +668,7 @@ void CG_GameStateReceived(void)
     CG_Ads_Init();
     CG_Map_Init();
     CG_Cure_Init();
+    CG_HudBody_Init();
     CG_XRay_Init();
 
     CG_RegisterSounds();

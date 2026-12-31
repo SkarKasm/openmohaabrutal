@@ -1,0 +1,28 @@
+TIKI
+// Brutal gore: the HUD's silhouette of the player in place of the health bar (cgame cg_hudbody.cpp):
+// the stock American soldier, rifle held at the low ready.
+// It names the stock files; nothing of theirs is in this pk3.
+setup
+{
+	scale 0.52
+	$path models/human/allied_army_soldier
+	skelmodel usarmy.skd
+	$path models/human/heads
+	skelmodel head1.skd
+	$path models/human/hands
+	skelmodel hand.skd
+	path models/equipment/USGear/helmets
+	skelmodel us_helmet.skd
+}
+
+animations
+{
+$path models/human/animation
+idle			weapon_rifle/idles/idle_nervous.skc
+pose1			weapon_rifle/rifle_aim_down60.skc
+pose2			weapon_rifle/idles/idle_nervous.skc
+pose3			weapon_rifle/idles/idle_nervous02.skc
+pose4			weapon_rifle/curious/rifle_stand_identify.skc
+pose5			weapon_rifle/curious/rifle_stand_curious.skc
+pose6			weapon_rifle/rifle_hipaim_down.skc
+}

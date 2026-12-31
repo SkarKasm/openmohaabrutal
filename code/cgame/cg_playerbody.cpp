@@ -487,6 +487,31 @@ qboolean CG_PlayerBody_Muzzle(vec3_t muzzle)
 }
 
 // his own world model as the game drew it a moment ago (his pose now), to be drawn on its own
+// where a tag (a bone) of this body is, as it is posed, in the world (the HUD silhouette's rifle)
+qboolean CG_PlayerBody_TagInWorld(const refEntity_t *body, int tag, vec3_t origin, vec3_t axis[3])
+{
+    static int   parents[PB_MAX_BONES];
+    static char  names[PB_MAX_BONES * 32];
+    static float bones[PB_MAX_BONES * 12], pose[PB_MAX_BONES * 12];
+    const char  *want;
+    int          n, i;
+
+    if (!body->tiki || tag < 0 || !(want = cgi.Tag_NameForNum(body->tiki, tag))) {
+        return qfalse;
+    }
+    n = cgi.TIKI_GetSkeleton(body->tiki, ENTITYNUM_NONE, body->scale, PB_MAX_BONES, parents, names, 32, bones);
+    if (n <= 0 || n > PB_MAX_BONES || cgi.Gore_GetPose((refEntity_t *)body, pose, PB_MAX_BONES) != n) {
+        return qfalse;
+    }
+    for (i = 0; i < n; i++) {
+        if (!Q_stricmp(names + i * 32, want)) {
+            PB_BoneInWorld(body, pose + i * 12, origin, axis);
+            return qtrue;
+        }
+    }
+    return qfalse;
+}
+
 qboolean CG_PlayerBody_Figure(refEntity_t *body)
 {
     if (!pbWorld.tiki || cg.clientFrame - pbWorldFrame > 5) {

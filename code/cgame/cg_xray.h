@@ -49,6 +49,7 @@ qboolean CG_BrutalGore_XRayFatal(int entityNum, const vec3_t point, const vec3_t
 qboolean CG_BrutalGore_Head(int entityNum, vec3_t at, vec3_t fwd);
 void     CG_BrutalGore_BlastsHeld(qboolean forget);
 qboolean CG_BrutalGore_Where(int entityNum, vec3_t at);
+qboolean CG_PlayerBody_TagInWorld(const refEntity_t *body, int tag, vec3_t origin, vec3_t axis[3]);
 void     CG_BrutalGore_XRayWound(int entityNum, const vec3_t point, const vec3_t dir, int damage, int location, int calibre);
 void     CG_BrutalGore_XRayCaption(int entityNum, const vec3_t hit, const vec3_t dir, int location, qboolean lives, char *out, int size);
 

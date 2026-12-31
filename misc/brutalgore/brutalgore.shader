@@ -247,3 +247,30 @@ brutalgore/marker
 		alphaGen entity
 	}
 }
+
+// the HUD's silhouette of the player (cg_hudbody.cpp): flat, the colour the entity gives it
+brutalgore/silhouette
+{
+	nopicmip
+	cull none
+	{
+		map *white
+		rgbGen entity
+		alphaGen entity
+		blendFunc blend
+	}
+}
+
+// a soft round spot of colour over the silhouette's hurt part
+brutalgore/hudspot
+{
+	nopicmip
+	nomipmaps
+	cull none
+	{
+		map textures/brutalgore/hudspot.tga
+		rgbGen entity
+		alphaGen entity
+		blendFunc blend
+	}
+}

@@ -39,6 +39,7 @@ const BrutalOption brutalOptions[] = {
     {"cg_ragdollLiving",     "Active ragdolls on the living",                     1},
     {"cg_ragdollDyingFight", "Dying soldiers fight on",                           1},
     {"cg_playerBody",        "Your body in first person",                         1},
+    {"cg_hudBody",           "Your silhouette with wounds in place of the health bar", 1},
     {"cg_gorePlayer",        "Rounds cut through your own body",                  1},
     {"cg_xrayKill",          "Sniper kill cam",                                   1},
     {"cg_xrayRealRound",     "Kill cam rounds stopped by bone, as real ones are", 1},
