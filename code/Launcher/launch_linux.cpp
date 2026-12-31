@@ -78,3 +78,13 @@ void LaunchProgram(const std::filesystem::path& path, const std::vector<std::str
 
     waitpid(pid, NULL, 0);
 }
+
+// (no window here: the mod's own defaults, or what brutal_launcher.cfg beside it says)
+bool ChooseOptions(const std::filesystem::path& location, std::vector<int>& values)
+{
+    values.clear();
+    for (int i = 0; i < brutalNumOptions; i++) {
+        values.push_back(brutalOptions[i].def);
+    }
+    return true;
+}

@@ -85,3 +85,164 @@ void LaunchProgram(const std::filesystem::path& path, const std::vector<std::str
     CloseHandle(processInfo.hProcess);
     CloseHandle(processInfo.hThread);
 }
+
+/*
+The mod's options window: a box for each of them, kept in brutal_launcher.cfg beside the launcher from one
+start to the next. Play (or Enter) starts the game with them; closing it starts nothing.
+*/
+#include <fstream>
+#include <sstream>
+
+#define ID_PLAY     1001
+#define ID_DEFAULTS 1002
+#define ID_FIRST    1100
+
+static std::vector<int>  optValues;
+static std::vector<HWND> optBoxes;
+static bool              optPlay;
+
+static std::filesystem::path OptFile(const std::filesystem::path& location)
+{
+    return location / "brutal_launcher.cfg";
+}
+
+static void OptLoad(const std::filesystem::path& location)
+{
+    std::ifstream f(OptFile(location));
+    std::string   line;
+
+    optValues.clear();
+    for (int i = 0; i < brutalNumOptions; i++) {
+        optValues.push_back(brutalOptions[i].def);
+    }
+    while (std::getline(f, line)) {
+        size_t eq = line.find('=');
+        if (eq == std::string::npos) {
+            continue;
+        }
+        std::string name = line.substr(0, eq), value = line.substr(eq + 1);
+        for (int i = 0; i < brutalNumOptions; i++) {
+            if (name == brutalOptions[i].cvar) {
+                optValues[i] = atoi(value.c_str()) ? 1 : 0;
+            }
+        }
+    }
+}
+
+static void OptSave(const std::filesystem::path& location)
+{
+    std::ofstream f(OptFile(location));
+
+    f << "# MoH Brutal Assault launcher options (1 on, 0 off)\n";
+    for (int i = 0; i < brutalNumOptions; i++) {
+        f << brutalOptions[i].cvar << "=" << optValues[i] << "\n";
+    }
+}
+
+static LRESULT CALLBACK OptProc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
+{
+    switch (msg) {
+    case WM_COMMAND:
+        if (LOWORD(wp) == ID_PLAY || LOWORD(wp) == IDOK) {
+            for (int i = 0; i < brutalNumOptions; i++) {
+                optValues[i] = SendMessageW(optBoxes[i], BM_GETCHECK, 0, 0) == BST_CHECKED ? 1 : 0;
+            }
+            optPlay = true;
+            DestroyWindow(w);
+            return 0;
+        }
+        if (LOWORD(wp) == ID_DEFAULTS) {
+            for (int i = 0; i < brutalNumOptions; i++) {
+                SendMessageW(optBoxes[i], BM_SETCHECK, brutalOptions[i].def ? BST_CHECKED : BST_UNCHECKED, 0);
+            }
+            return 0;
+        }
+        if (LOWORD(wp) == IDCANCEL) {
+            DestroyWindow(w);
+            return 0;
+        }
+        break;
+    case WM_CLOSE:
+        DestroyWindow(w);
+        return 0;
+    case WM_DESTROY:
+        PostQuitMessage(0);
+        return 0;
+    }
+    return DefWindowProcW(w, msg, wp, lp);
+}
+
+bool ChooseOptions(const std::filesystem::path& location, std::vector<int>& values)
+{
+    HINSTANCE  inst = GetModuleHandleW(NULL);
+    WNDCLASSW  wc;
+    HWND       w;
+    MSG        m;
+    HFONT      font = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+    const int  rowH = 22, width = 420;
+    int        y, height;
+    RECT       r;
+
+    OptLoad(location);
+    values = optValues;
+    // (started with -nooptions, or from a script: as last time, no window)
+    if (strstr(GetCommandLineA(), "-nooptions")) {
+        return true;
+    }
+    FreeConsole();
+
+    memset(&wc, 0, sizeof(wc));
+    wc.lpfnWndProc   = OptProc;
+    wc.hInstance     = inst;
+    wc.hCursor       = LoadCursor(NULL, IDC_ARROW);
+    wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
+    wc.lpszClassName = L"BrutalLauncherOptions";
+    wc.hIcon         = LoadIcon(inst, MAKEINTRESOURCE(1));
+    RegisterClassW(&wc);
+
+    height = 50 + rowH * brutalNumOptions + 60;
+    r      = {0, 0, width, height};
+    AdjustWindowRect(&r, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, FALSE);
+    w = CreateWindowExW(0, wc.lpszClassName, L"MoH Brutal Assault - options", WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU,
+                        CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, NULL, NULL, inst, NULL);
+    if (!w) {
+        return true;
+    }
+    HWND t = CreateWindowExW(0, L"STATIC", L"Choose what to play with. Your choices are kept for next time.",
+                             WS_CHILD | WS_VISIBLE, 14, 12, width - 28, 20, w, NULL, inst, NULL);
+    SendMessageW(t, WM_SETFONT, (WPARAM)font, TRUE);
+    optBoxes.clear();
+    y = 40;
+    for (int i = 0; i < brutalNumOptions; i++) {
+        std::wstring label(brutalOptions[i].label, brutalOptions[i].label + strlen(brutalOptions[i].label));
+        HWND b = CreateWindowExW(0, L"BUTTON", label.c_str(), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX, 18, y,
+                                 width - 36, rowH - 2, w, (HMENU)(INT_PTR)(ID_FIRST + i), inst, NULL);
+        SendMessageW(b, WM_SETFONT, (WPARAM)font, TRUE);
+        SendMessageW(b, BM_SETCHECK, optValues[i] ? BST_CHECKED : BST_UNCHECKED, 0);
+        optBoxes.push_back(b);
+        y += rowH;
+    }
+    y += 12;
+    HWND d = CreateWindowExW(0, L"BUTTON", L"Defaults", WS_CHILD | WS_VISIBLE | WS_TABSTOP, 18, y, 100, 30, w,
+                             (HMENU)ID_DEFAULTS, inst, NULL);
+    HWND p = CreateWindowExW(0, L"BUTTON", L"Play", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON, width - 138, y,
+                             120, 30, w, (HMENU)ID_PLAY, inst, NULL);
+    SendMessageW(d, WM_SETFONT, (WPARAM)font, TRUE);
+    SendMessageW(p, WM_SETFONT, (WPARAM)font, TRUE);
+    ShowWindow(w, SW_SHOW);
+    SetForegroundWindow(w);
+    SetFocus(p);
+    optPlay = false;
+    while (GetMessageW(&m, NULL, 0, 0) > 0) {
+        if (!IsDialogMessageW(w, &m)) {
+            TranslateMessage(&m);
+            DispatchMessageW(&m);
+        }
+    }
+    if (!optPlay) {
+        return false;
+    }
+    OptSave(location);
+    values = optValues;
+    return true;
+}

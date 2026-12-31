@@ -74,7 +74,10 @@ typedef struct {
     qboolean wounded;
     qboolean lives;         // it only cost him an arm or a leg
     float    gap;           // from where it hit the one before
-    char     caption[64];
+    char     caption[80];
+    qboolean stops;         // the round stays in him (CG_BrutalGore_XRayReach): no one after him
+    float    stopAlong;     // how far past where it hit him it stops
+    int      bones;         // bones it broke on its way
 } xrMan_t;
 
 static struct {
@@ -559,6 +562,13 @@ static void XR_AddMan(int entityNum, const vec3_t point, const vec3_t dir, int d
     }
     Com_sprintf(m->caption, sizeof(m->caption), "%s%s   %d m", m->lives ? "" : kills[killed], what,
         (int)((VectorLength(d) + 30) * 0.0254f * 0.75f + 0.5f));
+    // the round as a real one goes: through him, or stopped in him by the bones it broke
+    if (!xr.rocket && CG_BrutalGore_XRayReach(entityNum, point, dir, damage, location, m->calibre, &m->stopAlong, &m->bones)) {
+        m->stops     = qtrue;
+        m->stopAlong = Q_max(m->stopAlong, 1.0f);
+        Q_strcat(m->caption, sizeof(m->caption), m->bones > 1 ? va("   STOPPED BY %d BONES", m->bones)
+                                                 : m->bones ? "   STOPPED BY BONE" : "   ROUND STAYED IN");
+    }
     xr.numMen++;
 }
 
@@ -570,7 +580,7 @@ static qboolean XR_Another(int entityNum, const vec3_t point, const vec3_t dir, 
 
     // (all it hit is told of at once, before a frame of the kill cam has been shown)
     if (xr.phase == XR_OFF || xr.total > 0 || xr.numMen >= XR_MEN || CG_XRay_IsTarget(entityNum)
-        || !CG_BrutalGore_XRayReady(entityNum)) {
+        || !CG_BrutalGore_XRayReady(entityNum) || (xr.numMen && xr.men[xr.numMen - 1].stops)) {
         return qfalse;
     }
     VectorSubtract(point, xr.men[xr.numMen - 1].point, d);
@@ -933,7 +943,7 @@ static void XR_Next(void)
         XR_Impact();
         return;
     }
-    if (xr.phase == XR_BODY && next < xr.numMen) {
+    if (xr.phase == XR_BODY && next < xr.numMen && !xr.men[xr.man].stops) {
         // out of him, and on into the one behind
         if (xr.entered && !xr.left) {
             XR_Out();
@@ -1561,7 +1571,17 @@ void CG_XRay_Frame(void)
             } else if (xr.phase == XR_BODY) {
                 // slowest in the middle of him
                 e = 0.5f + 0.5f * (0.45f * (2 * f - 1) + 0.55f * (2 * f - 1) * (2 * f - 1) * (2 * f - 1));
-                VectorMA(xr.hit, -xr.before + e * (xr.before + xr.behind), xr.dir, xr.bullet);
+                {
+                    float along = -xr.before + e * (xr.before + xr.behind);
+                    if (xr.men[xr.man].stops) {
+                        // (slowing hard as it goes, and still at the end of its way in him)
+                        const float stop = xr.men[xr.man].stopAlong, sf = XR_Smooth(f * 1.25f);
+                        along            = -xr.before + (stop + xr.before) * (1 - (1 - sf) * (1 - sf));
+                    }
+                    VectorMA(xr.hit, along, xr.dir, xr.bullet);
+                }
+            } else if (xr.men[xr.man].stops) {
+                VectorMA(xr.hit, xr.men[xr.man].stopAlong, xr.dir, xr.bullet);
             } else {
                 VectorMA(xr.hit, xr.behind + (xr.phase == XR_LINGER ? 260 * xr.t * xr.t : 1000), xr.dir, xr.bullet);
             }
@@ -1576,7 +1596,7 @@ void CG_XRay_Frame(void)
         xr.entered = qtrue;
         XR_Burst(-0.5f, qfalse);
     }
-    if (xr.entered && !xr.left
+    if (xr.entered && !xr.left && !xr.men[xr.man].stops
         && (xr.phase != XR_BODY || DotProduct(xr.bullet, xr.dir) > DotProduct(xr.hit, xr.dir) + Q_max(xr.lastHit, 5.0f) + 3)) {
         XR_Out();
     }

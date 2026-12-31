@@ -37,7 +37,20 @@ struct Body {                       // input: bind-pose skin
 // and the skin mask know where wounds are).
 enum : uint8_t { EMPTY = 0, SOLID = 1, BONE = 2, CARVED = 3 };
 
+// A rifle round as the real one goes (the kill cam's, Gore_RealRound): point first for the first
+// yawAfter metres of flesh, then turned side on, costing yawCost times as much; each bone it breaks
+// into costs it boneToll (m of flesh) besides; once it has broken deformAfter of them it is bent out
+// of shape and flesh costs it deformCost times more. Off: as before.
+struct RealRound {
+    bool on = false;
+    float yawAfter = 0.12f, yawCost = 1.8f, boneToll = 0.12f, deformCost = 1.5f;
+    int deformAfter = 2;
+};
+extern RealRound realRound;
+
 struct Wound {
+    float spent = 0;                // how much of its energy it used (m of flesh)
+    int bonesBroken = 0;            // bones it went into
     V3 entry, dir; float rIn, rOut, length; bool exited;
     float start;                    // how far from entry the body began (length is from there)
     int cellsRemoved, boneCellsHit;
@@ -82,7 +95,8 @@ public:
     // radius grows from rIn at entry to rOut at exit.
     // small: a pistol's round. The first bone it meets stops it (chipped, not holed), and it
     // stays in him: it never comes out the far side.
-    Wound carve(V3 entry, V3 dir, float rIn, float rOut, float energy, bool small = false);
+    // dry: only where it would go and stop, nothing carved
+    Wound carve(V3 entry, V3 dir, float rIn, float rOut, float energy, bool small = false, bool dry = false);
     bool noBone = false;            // the bone is a model of its own: remesh gives only the flesh
     // the cells inside an organ, which is a model of its own too: no wall where it lies bare, only
     // where a round has gone into it (null: none)

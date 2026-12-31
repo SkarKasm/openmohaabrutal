@@ -3757,10 +3757,32 @@ static void Took( Body &b, const Model &m ) {
 
 static int Shoot( int body, const float *pose, const float point[3], const float dir[3],
 				  float radiusIn, float radiusOut, float energy, bool small, goreShot_t *out, const int *into = nullptr );
+static bool shootDry;     // Gore_ShotDry: where it would go, nothing carved
 
 int Gore_Shot( int body, const float *pose, const float point[3], const float dir[3],
 			   float radiusIn, float radiusOut, float energy, goreShot_t *out ) {
 	return Shoot( body, pose, point, dir, radiusIn, radiusOut, energy, false, out );
+}
+
+// where it would go and stop, and not carved (the kill cam's, before the bullet gets there)
+int Gore_ShotDry( int body, const float *pose, const float point[3], const float dir[3],
+				  float radiusIn, float radiusOut, float energy, int small, goreShot_t *out ) {
+	shootDry = true;
+	const int k = Shoot( body, pose, point, dir, radiusIn, radiusOut, energy, small != 0, out );
+	shootDry = false;
+	return k;
+}
+
+int Gore_ShotOnDry( int body, const float *pose, const goreShot_t *r, const float dir[3], float reach,
+					float radiusIn, float radiusOut, float energy, int small, goreShot_t *out ) {
+	shootDry = true;
+	const int k = Gore_ShotOn( body, pose, r, dir, reach, radiusIn, radiusOut, energy, small, out );
+	shootDry = false;
+	return k;
+}
+
+void Gore_RealRound( int on ) {
+	gore::realRound.on = on != 0;
 }
 
 int Gore_ShotSmall( int body, const float *pose, const float point[3], const float dir[3],
@@ -3823,8 +3845,8 @@ static int Shoot( int body, const float *pose, const float point[3], const float
 	}
 	V3 entry = pr - dr * back;
 	b->vb.removed.clear();
-	gore::Wound w = b->vb.carve( entry, dr, radiusIn, radiusOut, energy, small );
-	if ( !w.cellsRemoved ) {
+	gore::Wound w = b->vb.carve( entry, dr, radiusIn, radiusOut, energy, small, shootDry );
+	if ( shootDry ? w.length <= 0 : !w.cellsRemoved ) {
 		// it missed the drawn body (hit boxes are bigger): aimed at the bone it passed, if close
 		V3 a = ToV3( m->rest[bone].t ) * METRES, c = ToV3( m->rest[child].t ) * METRES;
 		if ( m->numBones == 1 ) {       // a head: aimed at its middle
@@ -3840,10 +3862,29 @@ static int Shoot( int body, const float *pose, const float point[3], const float
 			return 0;
 		}
 		entry = entry + off;
-		w = b->vb.carve( entry, dr, radiusIn, radiusOut, energy, small );
-		if ( !w.cellsRemoved ) {
+		w = b->vb.carve( entry, dr, radiusIn, radiusOut, energy, small, shootDry );
+		if ( shootDry ? w.length <= 0 : !w.cellsRemoved ) {
 			return 0;
 		}
+	}
+	if ( shootDry ) {
+		V3 r0 = ( entry + dr * w.start ) * ( 1.0f / METRES ), r1 = ( entry + dr * ( w.start + w.length ) ) * ( 1.0f / METRES );
+		V3 e0 = Point( toPose, r0 ), e1 = Point( toPose, r1 );
+		res.cells = 1;
+		res.exited = w.exited;
+		res.length = w.length / METRES;
+		res.bone = bone;
+		res.spent = w.spent;
+		res.bonesBroken = w.bonesBroken;
+		memcpy( res.entry, &e0, sizeof( res.entry ) );
+		memcpy( res.exit, &e1, sizeof( res.exit ) );
+		memcpy( res.restEntry, &r0, sizeof( res.restEntry ) );
+		memcpy( res.restExit, &r1, sizeof( res.restExit ) );
+		memcpy( res.restDir, &dr, sizeof( res.restDir ) );
+		if ( out ) {
+			*out = res;
+		}
+		return 1;
 	}
 	b->dirty = true;
 	{
@@ -3887,6 +3928,8 @@ static int Shoot( int body, const float *pose, const float point[3], const float
 
 	res.cells = w.cellsRemoved;
 	res.boneCells = w.boneCellsHit;
+	res.spent = w.spent;
+	res.bonesBroken = w.bonesBroken;
 	res.exited = w.exited;
 	res.length = w.length / METRES;
 	// where the skin was met: the first voxel along the path that isn't outside the body

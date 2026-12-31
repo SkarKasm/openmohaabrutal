@@ -30,3 +30,14 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 std::filesystem::path GetProgramLocation();
 void                  LaunchProgram(const std::filesystem::path& path, const std::vector<std::string>& argumentList);
+
+// MoH Brutal Assault: the mod's options, chosen before the game starts (a window on Windows), added to the
+// game's command line as +set. False: the player closed it, don't start.
+struct BrutalOption {
+    const char *cvar;
+    const char *label;
+    int         def;
+};
+extern const BrutalOption brutalOptions[];
+extern const int          brutalNumOptions;
+bool                      ChooseOptions(const std::filesystem::path& location, std::vector<int>& values);

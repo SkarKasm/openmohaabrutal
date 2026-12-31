@@ -37,6 +37,8 @@ typedef struct {
 	float   entry[3], exit[3];      // where it went in and stopped / came out (the pose it was shot in)
 	int     bone;                   // the bone it was taken in through
 	float   restEntry[3], restExit[3], restDir[3];     // the same in the rest pose (Gore_RestToPose)
+	float   spent;                  // how much of its energy it used (m of flesh)
+	int     bonesBroken;            // bones it broke into (Gore_RealRound)
 } goreShot_t;
 
 #define GORE_DETAILS    4
@@ -222,6 +224,12 @@ int         Gore_Slice( int body, const float *pose, const float point[3], const
 						float limbRadius, float reach, float roll, goreShot_t *out, int *through );
 
 // where a point of the rest pose is in pose (the bone it moves with)
+int         Gore_ShotDry( int body, const float *pose, const float point[3], const float dir[3],
+						  float radiusIn, float radiusOut, float energy, int small, goreShot_t *out );
+int         Gore_ShotOnDry( int body, const float *pose, const goreShot_t *r, const float dir[3], float reach,
+							float radiusIn, float radiusOut, float energy, int small, goreShot_t *out );
+// rifle rounds as the real ones go: they turn side on, break bones and bend (gorecore RealRound)
+void        Gore_RealRound( int on );
 void        Gore_RestToPose( int body, const float *pose, int bone, const float in[3], float out[3] );
 
 // the bone a point of the rest pose moves with (the limb it's nearest)

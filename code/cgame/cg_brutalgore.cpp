@@ -160,6 +160,8 @@ typedef struct {
     vec3_t      blastOrigin;
     bgWound_t   wounds[BG_MAX_WOUNDS];
     float       pose[BG_MAX_BONES * 12];
+    float       realEnergy;         // the kill cam's round into him, as a real one (BG_RealRoundOn), and where it hit
+    vec3_t      realAt;
 } bgEnt_t;
 
 typedef struct {
@@ -1706,6 +1708,14 @@ static void BG_ShotLater(int entityNum, const vec3_t point, const vec3_t dir, in
     bgQueueCount++;
 }
 
+// the kill cam's rifle round, as the real one goes (Gore_RealRound): its energy, in metres of flesh, set
+// once for the shot so the kill cam's look ahead and the wound agree; 0 when it isn't one
+static float bgRealEnergy;
+// a look ahead only (CG_BrutalGore_XRayReach): where it would stop, nothing cut, shown or told
+static qboolean   bgDry;
+static goreShot_t bgDryR, bgDryR2;
+static qboolean   bgDryOn, bgDryHit;
+
 static void BG_Shot(int entityNum, const vec3_t where, const vec3_t dir, int damage, int location, int calibre)
 {
     vec3_t     point;
@@ -1738,7 +1748,7 @@ static void BG_Shot(int entityNum, const vec3_t where, const vec3_t dir, int dam
         return; // not drawn lately: nothing to take the shot into
     }
     mi = BG_Model(e->tiki, e->ref.hModel, 1);
-    if (mi >= 0 && !bgModels[mi].gore && (!bgShotSince || (cg.time >= bgShotSince && cg.time - bgShotSince < 2000))) {
+    if (!bgDry && mi >= 0 && !bgModels[mi].gore && (!bgShotSince || (cg.time >= bgShotSince && cg.time - bgShotSince < 2000))) {
         // (being made: a landing's worth of new men shot at once stopped the game for up to a third of a second)
         BG_ShotLater(entityNum, where, dir, damage, location, calibre);
         return;
@@ -1766,7 +1776,12 @@ static void BG_Shot(int entityNum, const vec3_t where, const vec3_t dir, int dam
     }
     bgWhole_t whole(e);
     BG_Round(calibre, damage, &energy, &rIn, &rOut, &small);
-    if (cg_bloodFX_On()) {
+    if (bgRealEnergy > 0 && !small) {
+        energy = bgRealEnergy;
+    }
+    if (bgDry) {
+        // (no blood yet: it isn't there)
+    } else if (cg_bloodFX_On()) {
         CG_BB_Impact(point, dir, entityNum, damage);
         // the neck, the head or a thigh: an artery, a spurt out of the exit
         // (not his own: it would be in his eyes)
@@ -1796,7 +1811,8 @@ static void BG_Shot(int entityNum, const vec3_t where, const vec3_t dir, int dam
             rOut   = 0.011f;
         }
     }
-    k = small ? Gore_ShotSmall(e->body, e->pose, p, d, rIn, energy, &r)
+    k = bgDry ? Gore_ShotDry(e->body, e->pose, p, d, rIn, rOut, energy, small, &r)
+        : small ? Gore_ShotSmall(e->body, e->pose, p, d, rIn, energy, &r)
               : Gore_Shot(e->body, e->pose, p, d, rIn, rOut, energy, &r);
     if (!k) {
         // (the server's point lies on his skin as it had him; a little before it, the round still finds him
@@ -1805,29 +1821,45 @@ static void BG_Shot(int entityNum, const vec3_t where, const vec3_t dir, int dam
         VectorNormalize2(dir, back);
         VectorMA(point, -8.0f, back, back);
         BG_ToModel(e->origin, e->axis, e->scale, back, p, qfalse);
-        k = small ? Gore_ShotSmall(e->body, e->pose, p, d, rIn, energy, &r)
+        k = bgDry ? Gore_ShotDry(e->body, e->pose, p, d, rIn, rOut, energy, small, &r)
+            : small ? Gore_ShotSmall(e->body, e->pose, p, d, rIn, energy, &r)
                   : Gore_Shot(e->body, e->pose, p, d, rIn, rOut, energy, &r);
     }
     if (!k && BG_AimAt(e, point, dir, point)) {
         // (the body drawn stands otherwise than the one the server shot at, his own, or a man far off or
         // running: into the nearest of it, so no round that hit him goes uncarved)
         BG_ToModel(e->origin, e->axis, e->scale, point, p, qfalse);
-        k = small ? Gore_ShotSmall(e->body, e->pose, p, d, rIn, energy, &r)
+        k = bgDry ? Gore_ShotDry(e->body, e->pose, p, d, rIn, rOut, energy, small, &r)
+            : small ? Gore_ShotSmall(e->body, e->pose, p, d, rIn, energy, &r)
                   : Gore_Shot(e->body, e->pose, p, d, rIn, rOut, energy, &r);
     }
     if (!k) {
         if (cg_goreDebug->integer) {
             cgi.Printf("brutal gore: shot at %d missed its body\n", entityNum);
         }
-        BG_NotCarved(entityNum);
+        if (!bgDry) {
+            BG_NotCarved(entityNum);
+        }
         return;
     }
     // through an arm or a leg and on into the rest of him, as far as such a round gets
     // (the bones of an arm are hardly in a pistol round's way, but its flesh is: it has most of its force left)
-    on = Gore_ShotOn(e->body, e->pose, &r, d,
-             (calibre == BG_CALIBRE_PISTOL ? 40.0f : calibre == BG_CALIBRE_PELLET ? 24.0f : calibre == BG_CALIBRE_HEAVY ? 100.0f : 75.0f),
-             rIn, rOut, energy * (small ? 1.25f : 0.8f), small, &r2)
-           ? qtrue : qfalse;
+    {
+        float reach = calibre == BG_CALIBRE_PISTOL ? 40.0f : calibre == BG_CALIBRE_PELLET ? 24.0f : calibre == BG_CALIBRE_HEAVY ? 100.0f : 75.0f;
+        // (the real round: what it has left once out of the arm, and only if it did get out of it)
+        float left = bgRealEnergy > 0 && !small ? (r.exited ? energy - r.spent : 0) : energy * (small ? 1.25f : 0.8f);
+        on = left > 0.01f
+               && (bgDry ? Gore_ShotOnDry(e->body, e->pose, &r, d, reach, rIn, rOut, left, small, &r2)
+                         : Gore_ShotOn(e->body, e->pose, &r, d, reach, rIn, rOut, left, small, &r2))
+               ? qtrue : qfalse;
+    }
+    if (bgDry) {
+        bgDryR   = r;
+        bgDryR2  = r2;
+        bgDryOn  = on;
+        bgDryHit = qtrue;
+        return;
+    }
     if (on && cg_goreDebug->integer) {
         cgi.Printf("brutal gore: %d: and on into bone %s, %d voxels, %.1f units deep\n", entityNum,
             r2.bone >= 0 && r2.bone < m->numBones ? m->names[r2.bone] : "?", r2.cells, r2.length);
@@ -2785,6 +2817,47 @@ qboolean CG_BrutalGore_Where(int entityNum, vec3_t at)
     return qtrue;
 }
 
+// A scoped rifle's round, as the real one goes: a 7.92 mm ball round (12.8 g at 760 m/s, about 3,700 J at the
+// muzzle) goes through some 0.8 m of flesh before it stops (ballistic gelatin), less as it slows over the
+// range; each shot differs a little (how it meets him, how it turns). Set once for the shot, so the kill
+// cam's look ahead and the wound it cuts agree.
+static cvar_t *cg_xrayRealRound;
+
+static void BG_RealRoundOn(bgEnt_t *e, const vec3_t point, int calibre)
+{
+    vec3_t d;
+    float  metres;
+
+    if (!cg_xrayRealRound) {
+        cg_xrayRealRound = cgi.Cvar_Get("cg_xrayRealRound", "1", CVAR_ARCHIVE);
+    }
+    if (!cg_xrayRealRound->integer) {
+        return;
+    }
+    if ((calibre & 7) != BG_CALIBRE_RIFLE && (calibre & 7) != BG_CALIBRE_HEAVY) {
+        return;
+    }
+    VectorSubtract(point, e->realAt, d);
+    if (!e->realEnergy || VectorLength(d) > 0.5f) {
+        VectorSubtract(point, cg.refdef.vieworg, d);
+        metres = VectorLength(d) * 0.0254f * 0.75f;
+        // (a mounted gun's heavier round goes further)
+        e->realEnergy = ((calibre & 7) == BG_CALIBRE_HEAVY ? 1.15f : 0.80f) * (1.0f - Q_min(metres * 0.0003f, 0.25f))
+                      * (0.9f + 0.2f * random());
+        VectorCopy(point, e->realAt);
+    }
+    bgRealEnergy = e->realEnergy;
+    Gore_RealRound(1);
+}
+
+static void BG_RealRoundOff(void)
+{
+    if (bgRealEnergy > 0) {
+        bgRealEnergy = 0;
+        Gore_RealRound(0);
+    }
+}
+
 void CG_BrutalGore_XRayWound(int entityNum, const vec3_t point, const vec3_t dir, int damage, int location, int calibre)
 {
     bgEnt_t *e = BG_Ent(entityNum);
@@ -2796,8 +2869,60 @@ void CG_BrutalGore_XRayWound(int entityNum, const vec3_t point, const vec3_t dir
     // (the clock stood still since it killed him: he was alive when it hit)
     dead    = e->dead;
     e->dead = qfalse;
+    BG_RealRoundOn(e, point, calibre);
     BG_Shot(entityNum, point, dir, damage, location, calibre);
+    BG_RealRoundOff();
     e->dead = dead;
+}
+
+/*
+=================
+CG_BrutalGore_XRayReach
+
+The kill cam's look ahead at the round it follows into him, before it gets there: does it stop in him,
+and how far past where it hit him (units, along its way). Rifle rounds go as the real ones do
+(BG_RealRoundOn): through flesh, but every bone it breaks into costs it, and it turns side on.
+=================
+*/
+qboolean CG_BrutalGore_XRayReach(int entityNum, const vec3_t point, const vec3_t dir, int damage, int location, int calibre,
+                                 float *stopAlong, int *bones)
+{
+    bgEnt_t *e = BG_Ent(entityNum);
+    qboolean dead, stops;
+    vec3_t   at, d;
+
+    *stopAlong = 0;
+    *bones     = 0;
+    if (!e || !CG_BrutalGore_XRayReady(entityNum)) {
+        return qfalse;
+    }
+    dead     = e->dead;
+    e->dead  = qfalse;
+    bgDryHit = bgDryOn = qfalse;
+    bgDry    = qtrue;
+    BG_RealRoundOn(e, point, calibre);
+    BG_Shot(entityNum, point, dir, damage, location, calibre);
+    BG_RealRoundOff();
+    bgDry   = qfalse;
+    e->dead = dead;
+    if (!bgDryHit) {
+        return qfalse;
+    }
+    {
+        const goreShot_t *last = bgDryOn ? &bgDryR2 : &bgDryR;
+        stops                  = last->exited ? qfalse : qtrue;
+        BG_ToWorld(e->origin, e->axis, e->scale, last->exit, at, qfalse);
+        VectorNormalize2(dir, d);
+        VectorSubtract(at, point, at);
+        *stopAlong = DotProduct(at, d);
+        *bones     = bgDryR.bonesBroken + (bgDryOn ? bgDryR2.bonesBroken : 0);
+    }
+    if (cg_goreDebug->integer) {
+        cgi.Printf("brutal gore: kill cam round into %d: %s %.1f units in, %d bones broken, energy %.2f, spent %.2f%s\n", entityNum,
+                   stops ? "stops" : "goes through,", *stopAlong, *bones, e->realEnergy, bgDryR.spent + (bgDryOn ? bgDryR2.spent : 0),
+                   bgDryOn ? " (two parts)" : "");
+    }
+    return stops;
 }
 
 void CG_BrutalGore_XRayCaption(int entityNum, const vec3_t hit, const vec3_t dir, int location, qboolean lives, char *out, int size)

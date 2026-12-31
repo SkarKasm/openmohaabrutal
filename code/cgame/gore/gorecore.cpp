@@ -149,13 +149,17 @@ void VoxelBody::addBoneRod(V3 a, V3 b, float r, uint8_t boneId) {
 }
 
 // ------------------------------------------------------------------ carving
-Wound VoxelBody::carve(V3 entry, V3 dir, float rIn, float rOut, float energy, bool small) {
+RealRound realRound;
+
+Wound VoxelBody::carve(V3 entry, V3 dir, float rIn, float rOut, float energy, bool small, bool dry) {
     Wound w{}; w.entry = entry; w.dir = norm(dir); w.rIn = rIn; w.rOut = rOut;
     const float step = cell * 0.5f, maxL = 1.2f;
     const float boneCost = 6.0f;                    // a metre of bone = 6 m of flesh
     // pass 1: where does the ray enter, how far does its energy carry it,
     // and is there body left beyond that point (=no exit)?
-    float t0 = -1, tEnd = -1, spent = 0, lastFilled = -1, over = 0;
+    float t0 = -1, tEnd = -1, spent = 0, lastFilled = -1, over = 0, flesh = 0;
+    bool inBone = false;
+    const bool real = realRound.on && !small;
     for (float t = -0.05f; t < maxL; t += step) {
         V3 p = entry + w.dir * t;
         int x = (int)floorf((p.x - origin.x) / cell), y = (int)floorf((p.y - origin.y) / cell), z = (int)floorf((p.z - origin.z) / cell);
@@ -163,8 +167,23 @@ Wound VoxelBody::carve(V3 entry, V3 dir, float rIn, float rOut, float energy, bo
         uint8_t s = state[id(x, y, z)];
         if (s == SOLID || s == BONE || s == CARVED) {
             if (t0 < 0) t0 = t;
-            if (s == SOLID) spent += step;
-            if (s == BONE) spent += step * boneCost;
+            if (s == SOLID) {
+                float c = 1.0f;
+                if (real) {
+                    c = (flesh > realRound.yawAfter ? realRound.yawCost : 1.0f)
+                      * (w.bonesBroken >= realRound.deformAfter ? realRound.deformCost : 1.0f);
+                    flesh += step;
+                }
+                spent += step * c;
+            }
+            if (s == BONE) {
+                spent += step * boneCost;
+                if (real && !inBone && tEnd < 0) {
+                    spent += realRound.boneToll;
+                    w.bonesBroken++;
+                }
+            }
+            inBone = s == BONE;
             if (s != CARVED) lastFilled = t;
             // spent: but not half way into a bone, that it goes through (up to four centimetres more)
             if (spent > energy && tEnd < 0 && (s != BONE || over > 0.04f)) tEnd = t;
@@ -180,6 +199,8 @@ Wound VoxelBody::carve(V3 entry, V3 dir, float rIn, float rOut, float energy, bo
     if (tEnd < 0) tEnd = lastFilled + cell;       // through-and-through
     w.length = tEnd - t0;
     w.start = t0;
+    w.spent = w.exited ? spent : energy;
+    if (dry) return w;
     // pass 2: carve a tube from the entry to tEnd, radius rIn -> rOut
     for (float t = t0 - cell; t <= tEnd; t += step) {
         float f = w.length > 1e-4f ? std::max(0.0f, std::min(1.0f, (t - t0) / w.length)) : 0;
