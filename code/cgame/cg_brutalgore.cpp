@@ -1844,6 +1844,13 @@ static void BG_Shot(int entityNum, const vec3_t where, const vec3_t dir, int dam
             r.exited ? "out the back" : "stayed in"
         );
     }
+    if (BG_IsPlayer(entityNum)) {
+        // the medical menu's: where it went in him, and where it stopped or came out (cg_cure.cpp)
+        int kinds = BG_KindsOnWay(e, r.entry, r.exit) | (on ? BG_KindsOnWay(e, r2.entry, r2.exit) : 0);
+        CG_Cure_PlayerShot(r.bone, r.restEntry, r.restExit, on ? r2.bone : -1, r2.restEntry, r2.restExit,
+                           on ? r2.exited : r.exited, (r.boneCells > 0 && !r.exited) || (on && r2.boneCells > 0 && !r2.exited),
+                           calibre, location, kinds);
+    }
     // Through his hand or his arm, and on past it into his head: his head's voxels may not be his body's (it can be
     // a model of its own), so it goes by where his skull is, as he is posed, on the round's way past the arm
     bgHeadOn = 0;
@@ -2615,6 +2622,81 @@ static void BG_Blast(int entityNum, const vec3_t origin, float radius, int damag
             BG_Blasted(e, origin, 1.1f - dist / (radius * 0.45f), dist < 150 ? qtrue : qfalse);
         }
     }
+}
+
+// a test: a round into himself from in front, as an enemy's would come ("goretestme <location> <calibre> <damage>";
+// cheats only)
+void CG_BrutalGore_TestMe_f(void)
+{
+    vec3_t fwd, point, dir;
+    int    loc = atoi(cgi.Argv(1)), cal = atoi(cgi.Argv(2)), dmg = atoi(cgi.Argv(3));
+    float  z;
+
+    if (!cg.snap || !cg_cheats || !cg_cheats->integer) {
+        cgi.Printf("goretestme needs cheats\n");
+        return;
+    }
+    vec3_t ang = {0, cg.snap->ps.viewangles[1], 0};
+    AngleVectors(ang, fwd, NULL, NULL);
+    z = loc == HITLOC_HEAD || loc == HITLOC_HELMET ? 62 : loc == HITLOC_NECK ? 56 : loc == HITLOC_TORSO_UPPER ? 48
+      : loc == HITLOC_TORSO_MID ? 40 : loc == HITLOC_TORSO_LOWER || loc == HITLOC_PELVIS ? 34 : loc >= HITLOC_R_LEG_UPPER ? 22 : 44;
+    VectorMA(cg.snap->ps.origin, 10, fwd, point);
+    point[2] += z;
+    VectorScale(fwd, -1, dir);
+    BG_Shot(cg.snap->ps.clientNum, point, dir, dmg ? dmg : 30, loc, cal ? cal : BG_CALIBRE_RIFLE);
+}
+
+static void BG_AddCopy(const refEntity_t *body, int parent, qhandle_t shader, int mode);
+
+// the medical menu's figure of him seen through: his skin as glass, his bones and organs inside it, as the kill
+// cam shows an enemy's (BG_XRay), with no round going through. The copies go into the scene; qfalse: no body yet
+qboolean CG_BrutalGore_PlayerXRay(refEntity_t *fig, const vec3_t camera)
+{
+    bgEnt_t            *e = cg.snap ? BG_Ent(cg.snap->ps.clientNum) : NULL;
+    const vrGoreDraw_t *d, *glass = NULL;
+    goreXHit_t          hits[4];
+    vec3_t              from, dir, light, eye, l = {0.5f, 0.3f, 0.8f};
+    int                 n = 0;
+
+    if (!e || !e->body || !bgXRayShader || !BG_Pose(e)) {
+        return qfalse;
+    }
+    BG_ToModel(fig->origin, fig->axis, e->scale, camera, eye, qfalse);
+    VectorCopy(eye, from);
+    VectorNormalize2(eye, dir);
+    VectorScale(dir, -1, dir);
+    VectorNormalize2(l, light);
+    d = Gore_XRay(e->body, e->pose, from, dir, 0, light, eye, hits, ARRAY_LEN(hits), &n, &glass);
+    if (!d) {
+        return qfalse;
+    }
+    fig->goreDraw = d;
+    fig->renderfx &= ~(RF_CUSTOMSHADERPASS | RF_SHADOW | RF_SHADOW_PRECISE);
+    BG_AddCopy(fig, ENTITYNUM_NONE, bgXRayBackShader, GORE_DRAW_SKIN);
+    BG_AddCopy(fig, ENTITYNUM_NONE, bgXRayBoneShader, GORE_DRAW_FLESH);
+    if (glass && glass->numFleshIndexes) {
+        fig->goreDraw = glass;
+        BG_AddCopy(fig, ENTITYNUM_NONE, bgXRayBackShader, GORE_DRAW_FLESH);
+        BG_AddCopy(fig, ENTITYNUM_NONE, bgXRayShader, GORE_DRAW_FLESH);
+        fig->goreDraw = d;
+    }
+    BG_AddCopy(fig, ENTITYNUM_NONE, bgXRayShader, GORE_DRAW_SKIN);
+    return qtrue;
+}
+
+// a point in the player's body, as it was shot (rest pose, by bone), where it is on a body drawn at
+// origin and axis in his pose now (the medical menu's figure)
+qboolean CG_BrutalGore_PlayerPoint(int bone, const float *rest, const vec3_t origin, vec3_t axis[3], vec3_t out)
+{
+    bgEnt_t *e = cg.snap ? BG_Ent(cg.snap->ps.clientNum) : NULL;
+    float    p[3];
+
+    if (!e || !e->body || bone < 0 || bone >= e->numBones) {
+        return qfalse;
+    }
+    Gore_RestToPose(e->body, e->pose, bone, rest, p);
+    BG_ToWorld(origin, axis, e->scale, p, out, qfalse);
+    return qtrue;
 }
 
 static void BG_WarCrime(bgEnt_t *e, const vec3_t start);

@@ -959,6 +959,11 @@ extern "C" {
     qboolean CG_Cure_Open(void);
     qboolean CG_Cure_Key(int key, qboolean down);
     qboolean CG_Cure_Draw2D(void);
+    void     CG_Cure_PlayerShot(int bone, const float *entry, const float *exit, int bone2, const float *entry2,
+                                const float *exit2, int exited, int inBone, int calibre, int location, int organs);
+    void     CG_BrutalGore_TestMe_f(void);
+    qboolean CG_BrutalGore_PlayerXRay(refEntity_t *fig, const vec3_t camera);
+    qboolean CG_BrutalGore_PlayerPoint(int bone, const float *rest, const vec3_t origin, vec3_t axis[3], vec3_t out);
     // the map on M (cg_map.cpp)
     void     CG_Map_Init(void);
     void     CG_Map_f(void);

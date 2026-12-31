@@ -95,7 +95,8 @@ enum {
     CF_STOPPED  = 512,  // the heavy bleed stopped (tourniquet, pressure)
     CF_ARTERY   = 1024,
     CF_CLEANED  = 2048, // iodine round it
-    CF_ROLLED   = 4096  // (infection decided)
+    CF_ROLLED   = 4096, // (infection decided)
+    CF_INBONE   = 8192  // the round stopped in a bone: longer to get out
 };
 
 // what he carries (the client's list is in the same order: cg_cure.cpp)
@@ -144,6 +145,7 @@ typedef struct {
     float made;
     float dressedAt;
     float healAt; // every step done: off the list then
+    int   organs; // what it went through (the client's BG_ORG_* bits)
 } cureWound_t;
 
 typedef struct {
@@ -694,17 +696,65 @@ static void Cure_Send(Player *p)
             cure.numWounds);
     for (int i = 0; i < cure.numWounds; i++) {
         const cureWound_t *w = &cure.w[i];
-        s += va(" %d %d %d %d %d %d", w->part, w->type, w->flags, (int)(w->bleed * 100 + 0.5f), Cure_Needs(w),
-                w->healAt ? (int)(w->healAt - level.time + 0.99f) : -1);
+        s += va(" %d %d %d %d %d %d %d", w->part, w->type, w->flags, (int)(w->bleed * 100 + 0.5f), Cure_Needs(w),
+                w->healAt ? (int)(w->healAt - level.time + 0.99f) : -1, w->organs & 0x1fff);
     }
     gi.SendServerCommand(p->edict - g_entities, "%s", s.c_str());
     cure.lastSent = level.time;
+}
+
+// the client found where the round went in him (its voxel body, cgame BG_Shot): the newest gunshot on
+// that part is made to match. "curehit <location> <stayed> <in bone> <organs> <calibre>"
+static void Cure_Hit(void)
+{
+    int part = Cure_Part(atoi(gi.Argv(1))), stayed = atoi(gi.Argv(2)), inBone = atoi(gi.Argv(3));
+    int organs = atoi(gi.Argv(4));
+
+    for (int i = cure.numWounds - 1; i >= 0; i--) {
+        cureWound_t *w = &cure.w[i];
+        if (w->type != CW_GUNSHOT || w->part != part || level.time - w->made > 1.5f || w->organs) {
+            continue;
+        }
+        w->flags &= ~(CF_LODGED | CF_INBONE);
+        if (stayed) {
+            w->flags |= CF_LODGED | (inBone ? CF_INBONE : 0);
+        }
+        w->organs = organs ? organs : 1 << 30; // (told)
+        // (1 brain, 2 heart, 4 8 lungs, 16 liver, 32 neck vessels, 512 spleen: a heavy bleed)
+        if (organs & (2 | 4 | 8 | 16 | 32 | 512)) {
+            w->flags |= CF_HEAVY;
+            w->flags &= ~CF_STOPPED;
+            if (w->bleed < 0.5f) {
+                w->bleed = 0.5f;
+            }
+        }
+        if (inBone && stayed && Cure_Limb(part)) {
+            bool broken = false;
+            for (int j = 0; j < cure.numWounds; j++) {
+                broken |= cure.w[j].part == part && cure.w[j].type == CW_FRACTURE && !cure.w[j].healAt;
+            }
+            if (!broken) {
+                Cure_AddWound(part, CW_FRACTURE, 30, MOD_BULLET);
+            }
+        }
+        cure.changed = true;
+        return;
+    }
 }
 
 qboolean G_Cure_ClientCommand(gentity_t *ent, const char *cmd)
 {
     Player *p;
 
+    if (!Q_stricmp(cmd, "curehit")) {
+        if (G_Cure_On() && gi.Argc() >= 6) {
+            if (!cure.loaded) {
+                Cure_Load();
+            }
+            Cure_Hit();
+        }
+        return qtrue;
+    }
     if (Q_stricmp(cmd, "cure")) {
         return qfalse;
     }
@@ -725,7 +775,8 @@ qboolean G_Cure_ClientCommand(gentity_t *ent, const char *cmd)
                 cure.busy      = true;
                 cure.busyWound = step >= CT_MORPHINE ? -1 : wi;
                 cure.busyStep  = step;
-                cure.busyUntil = level.time + cureTreat[step].secs;
+                cure.busyUntil = level.time + cureTreat[step].secs
+                               * (step == CT_EXTRACT && wi >= 0 && (cure.w[wi].flags & CF_INBONE) ? 2.0f : 1.0f);
             } else {
                 gi.SendServerCommand(ent - g_entities, "print \"" HUD_MESSAGE_YELLOW "%s: %s\n\"", cureTreat[step].name, why);
             }
