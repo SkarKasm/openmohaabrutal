@@ -179,7 +179,7 @@ bool ChooseOptions(const std::filesystem::path& location, std::vector<int>& valu
     HWND       w;
     MSG        m;
     HFONT      font = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
-    const int  rowH = 22, width = 420;
+    const int  rowH = 24, width = 800, colW = 390, rows = (brutalNumOptions + 1) / 2;
     int        y, height;
     RECT       r;
 
@@ -200,7 +200,7 @@ bool ChooseOptions(const std::filesystem::path& location, std::vector<int>& valu
     wc.hIcon         = LoadIcon(inst, MAKEINTRESOURCE(1));
     RegisterClassW(&wc);
 
-    height = 50 + rowH * brutalNumOptions + 60;
+    height = 50 + rowH * rows + 60; // (two columns: short enough for a small screen)
     r      = {0, 0, width, height};
     AdjustWindowRect(&r, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, FALSE);
     w = CreateWindowExW(0, wc.lpszClassName, L"MoH Brutal Assault - options", WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU,
@@ -212,17 +212,16 @@ bool ChooseOptions(const std::filesystem::path& location, std::vector<int>& valu
                              WS_CHILD | WS_VISIBLE, 14, 12, width - 28, 20, w, NULL, inst, NULL);
     SendMessageW(t, WM_SETFONT, (WPARAM)font, TRUE);
     optBoxes.clear();
-    y = 40;
     for (int i = 0; i < brutalNumOptions; i++) {
+        y = 40 + (i % rows) * rowH;
         std::wstring label(brutalOptions[i].label, brutalOptions[i].label + strlen(brutalOptions[i].label));
-        HWND b = CreateWindowExW(0, L"BUTTON", label.c_str(), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX, 18, y,
-                                 width - 36, rowH - 2, w, (HMENU)(INT_PTR)(ID_FIRST + i), inst, NULL);
+        HWND b = CreateWindowExW(0, L"BUTTON", label.c_str(), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX, 18 + (i / rows) * colW, y,
+                                 colW - 24, rowH - 2, w, (HMENU)(INT_PTR)(ID_FIRST + i), inst, NULL);
         SendMessageW(b, WM_SETFONT, (WPARAM)font, TRUE);
         SendMessageW(b, BM_SETCHECK, optValues[i] ? BST_CHECKED : BST_UNCHECKED, 0);
         optBoxes.push_back(b);
-        y += rowH;
     }
-    y += 12;
+    y = 40 + rows * rowH + 12;
     HWND d = CreateWindowExW(0, L"BUTTON", L"Defaults", WS_CHILD | WS_VISIBLE | WS_TABSTOP, 18, y, 100, 30, w,
                              (HMENU)ID_DEFAULTS, inst, NULL);
     HWND p = CreateWindowExW(0, L"BUTTON", L"Play", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON, width - 138, y,

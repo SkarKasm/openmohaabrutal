@@ -95,8 +95,8 @@ void Health::PickupHealth(Event *ev)
         gi.SendServerCommand(
             player->edict - g_entities,
             "print \"" HUD_MESSAGE_YELLOW "%s\n\"",
-            amount <= 25 ? "Canteen: water, iodine swabs, halazone"
-            : amount <= 50 ? "First-aid box: dressings, bandages, sulfa, tourniquet, suture set"
+            amount <= 25 ? "Canteen: iodine swabs"
+            : amount <= 50 ? "First-aid box: dressings, tourniquet, sulfa, suture set"
                            : "Surgeon's pack: dressings, morphine, splint, plasma and more"
         );
         return;

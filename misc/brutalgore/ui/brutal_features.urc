@@ -257,6 +257,21 @@ unchecked_shader "textures/menu/checkbox_unchecked"
 }
 
 resource
+CheckBox
+{
+title "Advanced medical (N)"
+name "g_cure"
+rect 330 304 300 24
+fgcolor 1.00 1.00 1.00 1.00
+bgcolor 0.00 0.00 0.00 0.00
+borderstyle "NONE"
+font "facfont-20"
+linkcvar "g_cure"
+checked_shader "textures/menu/checkbox_checked"
+unchecked_shader "textures/menu/checkbox_unchecked"
+}
+
+resource
 PulldownMenuContainer
 {
 title "list"

@@ -36,6 +36,9 @@ static struct {
     int       numWounds;
     ccWound_t w[CC_MAX_WOUNDS];
     int       known; // cg.time of the last word from the server
+    int       patient;   // the man the kit is for: his entity (-1: nobody near)
+    int       life;      // the seconds he has left (-1: not down)
+    int       conscious;
 } cc;
 
 // where each round went in him (cgame cg_brutalgore.cpp BG_Shot, his own body): in the rest pose, by bone
@@ -136,6 +139,12 @@ void CG_Cure_Init(void)
     ccOpen = qfalse;
     memset(&cc, 0, sizeof(cc));
     cc.busyWound = -2;
+    cc.patient   = -1;
+}
+
+void CG_Cure_Healed(int entityNum)
+{
+    CG_BrutalGore_Heal(entityNum);
 }
 
 qboolean CG_Cure_Open(void)
@@ -147,7 +156,7 @@ void CG_Cure_f(void)
 {
     if (!CC_On()) {
         ccOpen = qfalse;
-        cgi.Printf("The advanced medical system is off: start the game with one of the \"advanced medical\" launchers.\n");
+        cgi.Printf("The advanced medical system is off: tick it in the launcher's options or in Options > Mod Features (or: g_cure 1).\n");
         return;
     }
     if (!ccOpen && (CG_XRay_Active() || !cg.snap)) {
@@ -189,6 +198,9 @@ void CG_Cure_State(void)
         w->heal  = atoi(cgi.Argv(a++));
         w->organs = atoi(cgi.Argv(a++));
     }
+    cc.patient   = a + 2 < cgi.Argc() ? atoi(cgi.Argv(a)) : -1;
+    cc.life      = a + 2 < cgi.Argc() ? atoi(cgi.Argv(a + 1)) : -1;
+    cc.conscious = a + 2 < cgi.Argc() ? atoi(cgi.Argv(a + 2)) : 0;
     if (ccSel >= cc.numWounds) {
         ccSel = cc.numWounds ? cc.numWounds - 1 : 0;
     }
@@ -274,6 +286,24 @@ static const float ccSpot[8][3] = {
     {3, 0, 66}, {2, 0, 58}, {4, 0, 49}, {4, 0, 37}, {0, 13, 44}, {0, -13, 44}, {1, 5, 18}, {1, -5, 18},
 };
 
+// near a man who is down, with the menu closed: a line saying so
+void CG_Cure_Hint(void)
+{
+    if (ccOpen || !CC_On() || !cg.snap || cc.patient <= 0 || cc.life < 0 || cg.time - cc.known > 2500 || CG_XRay_Active()) {
+        return;
+    }
+    float  k = cgs.glconfig.vidHeight / 720.0f, c[4] = {1, 0.85f, 0.4f, 0.95f};
+    vec2_t sc;
+    const char *says = va("Man down, %s: N to treat him (about %d s left)", cc.conscious ? "awake" : "out cold", cc.life);
+    k     = k < 1 ? 1 : k;
+    sc[0] = sc[1] = k;
+    cgi.R_SetColor(c);
+    cgi.R_DrawString(cgs.media.objectiveFont, says,
+                     (cgs.glconfig.vidWidth / k - cgi.UI_FontStringWidth(cgs.media.objectiveFont, says, -1)) * 0.5f,
+                     cgs.glconfig.vidHeight / k * 0.62f, -1, sc);
+    cgi.R_SetColor(NULL);
+}
+
 qboolean CG_Cure_Draw2D(void)
 {
     BgPerfTimer perf(BG_PERF_MEDICAL);
@@ -313,7 +343,28 @@ qboolean CG_Cure_Draw2D(void)
     CC_Box(fx - 4 * k, fy - 4 * k, fw + 8 * k, fh + 8 * k, frame);
     CC_Box(fx, fy, fw, fh, back);
     VectorSet(cam, 150, 0, 36);
-    if (CG_PlayerBody_Figure(&body)) {
+    if (cc.patient > 0 && CG_BrutalGore_Figure(cc.patient, &body)) {
+        // him, standing as the menu shows a man (he lies as he fell out there): his model in its first pose,
+        // his wounds marked on it
+        int idle = -1;
+        static const char *stands[] = {"idle", "stand_alert", "rifle_stand_alert", "stand_idle"};
+        for (int s = 0; s < 4 && idle < 0; s++) {
+            idle = cgi.Anim_NumForName(body.tiki, stands[s]);
+        }
+        memset(body.frameInfo, 0, sizeof(body.frameInfo));
+        body.frameInfo[0].index  = idle >= 0 ? idle : 0;
+        body.frameInfo[0].weight = 1;
+        body.frameInfo[0].time   = 0;
+        body.actionWeight        = 0;
+        body.bone_tag            = NULL;
+        body.bone_quat           = NULL;
+        body.goreBones           = NULL;
+        body.goreDraw            = NULL;
+        body.goreMode            = 0; // (GORE_DRAW_NONE)
+        body.renderfx &= ~(RF_FIRST_PERSON | RF_THIRD_PERSON | RF_DEPTHHACK);
+        body.entityNumber = ENTITYNUM_NONE;
+        body.scale        = body.scale > 0 ? body.scale : 1;
+        ccXRay            = qfalse; // (his own body seen through: the kill cam's, not here yet)
         vec3_t           yaw = {0, ccYaw, 0};
         static qhandle_t marker;
 
@@ -473,7 +524,8 @@ qboolean CG_Cure_Draw2D(void)
     } else {
         float c[4] = {0.8f, 0.8f, 0.8f, 1};
         cgi.R_SetColor(c);
-        cgi.R_DrawString(cgs.media.objectiveFont, "(your body isn't drawn: cg_playerBody 1)", fx / k + 10, fy / k + 10, -1, sc);
+        cgi.R_DrawString(cgs.media.objectiveFont, cc.patient > 0 ? "(he isn't in sight)" : "Nobody near you is down.", fx / k + 10, fy / k + 10, -1, sc);
+        cgi.R_DrawString(cgs.media.objectiveFont, cc.patient > 0 ? "" : "Get to a man who is down and press N.", fx / k + 10, fy / k + 30, -1, sc);
     }
 
     // the wounds, the selected one's steps
@@ -483,15 +535,20 @@ qboolean CG_Cure_Draw2D(void)
     {
         float c[4] = {1, 0.85f, 0.4f, 1};
         cgi.R_SetColor(c);
-        Com_sprintf(line, sizeof(line), "MEDICAL  -  pain %d%s   bled %d   (the game goes on: you can still be shot)", cc.pain,
-                    cc.morphine > 0 ? va(", morphine %d s", cc.morphine) : "", cc.bled);
+        if (cc.patient > 0) {
+            Com_sprintf(line, sizeof(line), "MEDIC  -  he is %s%s   pain %d%s   (the game goes on: you can still be shot)",
+                        cc.conscious ? "awake" : "out cold", cc.life >= 0 ? va(", about %d s left", cc.life) : "", cc.pain,
+                        cc.morphine > 0 ? va(", morphine %d s", cc.morphine) : "");
+        } else {
+            Com_sprintf(line, sizeof(line), "MEDIC  -  nobody near you is down");
+        }
         cgi.R_DrawString(cgs.media.objectiveFont, line, x, y, -1, sc);
     }
     y += lh * 1.5f;
     if (!cc.numWounds) {
         float c[4] = {0.8f, 0.8f, 0.8f, 1};
         cgi.R_SetColor(c);
-        cgi.R_DrawString(cgs.media.objectiveFont, "No wounds.", x, y, -1, sc);
+        cgi.R_DrawString(cgs.media.objectiveFont, cc.patient > 0 ? "No wounds." : "", x, y, -1, sc);
         y += lh;
     }
     for (i = 0; i < cc.numWounds; i++) {
@@ -577,7 +634,7 @@ qboolean CG_Cure_Draw2D(void)
         cgi.R_SetColor(c);
         cgi.R_DrawString(cgs.media.objectiveFont, "Up/Down: wound   1-8: treat it   9: morphine   0: sulfa tablets   P: plasma", x, y, -1, sc);
         y += lh;
-        cgi.R_DrawString(cgs.media.objectiveFont, "Left/Right: turn your body   X: see through you (the rounds' ways)   N: close", x, y, -1, sc);
+        cgi.R_DrawString(cgs.media.objectiveFont, "Left/Right: turn him   N: close   Treat every wound and he gets up, all of them gone", x, y, -1, sc);
     }
     if (figure) {
         cgi.R_SetColor(NULL);

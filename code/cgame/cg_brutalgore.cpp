@@ -780,6 +780,28 @@ static void BG_FreeEnt(bgEnt_t *e)
     memset(e, 0, sizeof(*e));
 }
 
+// a man treated by the player's medic (fgame g_cure.cpp, "cureheal"): every wound gone, a clean body again
+void CG_BrutalGore_Heal(int entityNum)
+{
+    bgEnt_t *e = BG_Ent(entityNum);
+
+    if (e) {
+        BG_FreeEnt(e);
+    }
+}
+
+// the medical menu's figure of him: his model as last drawn
+qboolean CG_BrutalGore_Figure(int entityNum, refEntity_t *out)
+{
+    bgEnt_t *e = BG_Ent(entityNum);
+
+    if (!e || !e->tiki || !e->ref.tiki || cg.time - e->lastSeen > 3000) {
+        return qfalse;
+    }
+    *out = e->ref;
+    return qtrue;
+}
+
 // the man who gave up is a stand-in, a new entity in his place (fgame HR_Surrender, "hrpose <stand-in> 2 <him>"):
 // his wounds go with him onto it, the same body carved as it was. (He stood there whole)
 void CG_BrutalGore_Transfer(int from, int to)

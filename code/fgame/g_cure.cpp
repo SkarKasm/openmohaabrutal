@@ -72,6 +72,11 @@ go into saves and on from one level to the next. The client is told in a server 
 #include "g_local.h"
 #include "player.h"
 #include "g_cure.h"
+#include "g_hitreact.h"
+#include "actor.h"
+
+extern Event EV_Actor_AIOff;
+extern Event EV_Actor_AIOn;
 
 #define CURE_MAX_WOUNDS 12
 
@@ -161,7 +166,26 @@ typedef struct {
     float       bleedOwed;
 } cure_t;
 
-static cure_t  cure;
+static cure_t  kit; // the player's: what he carries, the step under way, when it was sent and saved
+
+// the men he can treat: allies down and not dead (G_Cure_SaveAlly), each with his own wounds
+#define CURE_MAX_PATIENTS 16
+typedef struct {
+    bool   used;
+    int    ent, spawnId;
+    bool   down;      // a casualty: down, out of the fight, dying unless treated
+    bool   conscious; // (awake: he groans and moves; out cold: still)
+    float  downAt;
+    float  life;      // down: seconds of blood left at the rate his wounds bleed now
+    float  bleed0;    // how fast he bled when he went down
+    cure_t c;         // his wounds (the kit's fields unused)
+} curePatient_t;
+static curePatient_t curePats[CURE_MAX_PATIENTS];
+static cure_t        cureNone;
+static cure_t       *P = &cureNone;
+#define cure (*P) // (the wounds worked on: the patient's)
+static int           curePatient = -1; // the one the menu shows (index)
+static bool          cureKilling;       // (letting one die: not saved again)
 static cvar_t *g_cure;
 
 static const int cureCap[S_COUNT] = {9, 9, 9, 9, 9, 9, 9, 9, 9, 8, 9, 9, 9, 9, 9, 9, 9, 1};
@@ -169,7 +193,7 @@ static const int cureCap[S_COUNT] = {9, 9, 9, 9, 9, 9, 9, 9, 9, 8, 9, 9, 9, 9, 9
 bool G_Cure_On(void)
 {
     if (!g_cure) {
-        g_cure = gi.Cvar_Get("g_cure", "0", CVAR_SERVERINFO);
+        g_cure = gi.Cvar_Get("g_cure", "0", CVAR_SERVERINFO | CVAR_ARCHIVE);
     }
     return g_cure->integer != 0 && g_gametype->integer == GT_SINGLE_PLAYER;
 }
@@ -221,18 +245,12 @@ static void Cure_Save(void)
     str s = va("2 %d", S_COUNT);
 
     for (int i = 0; i < S_COUNT; i++) {
-        s += va(" %d", cure.supplies[i]);
+        s += va(" %d", kit.supplies[i]);
     }
-    s += va(" %.1f %.1f %d", cure.morphineUntil > level.time ? cure.morphineUntil - level.time : 0.0f,
-            cure.tabletsUntil > level.time ? cure.tabletsUntil - level.time : 0.0f, cure.numWounds);
-    for (int i = 0; i < cure.numWounds; i++) {
-        const cureWound_t *w = &cure.w[i];
-        // (times kept as ages: level time starts again on a new level)
-        s += va(" %d %d %d %.3f %.1f %.1f %.1f", w->part, w->type, w->flags, w->bleed, level.time - w->made,
-                w->dressedAt ? level.time - w->dressedAt : -1.0f, w->healAt ? w->healAt - level.time : -1.0f);
-    }
+    // (the player's own wounds were kept here; he has none now: the kit alone)
+    s += " 0 0 0";
     game.Vars()->SetVariable("brutal_cure", s.c_str());
-    cure.lastSaved = level.time;
+    kit.lastSaved = level.time;
 }
 
 static void Cure_Load(void)
@@ -242,17 +260,17 @@ static void Cure_Load(void)
     int             ver = 0, n = 0, used, count = 0;
     float           morph, tabs;
 
-    memset(&cure, 0, sizeof(cure));
-    cure.loaded    = true;
-    cure.changed   = true;
-    cure.busyWound = -1;
-    cure.lastThink = level.time;
+    memset(&kit, 0, sizeof(kit));
+    kit.loaded    = true;
+    kit.changed   = true;
+    kit.busyWound = -1;
+    kit.lastThink = level.time;
     if (!v) {
         // a GI's first-aid pouch, and a full canteen
-        cure.supplies[S_DRESS_S] = 1;
-        cure.supplies[S_SULFA_P] = 1;
-        cure.supplies[S_SULFA_T] = 1;
-        cure.supplies[S_IODINE]  = 1;
+        kit.supplies[S_DRESS_S] = 1;
+        kit.supplies[S_SULFA_P] = 1;
+        kit.supplies[S_SULFA_T] = 1;
+        kit.supplies[S_IODINE]  = 1;
 
         return;
     }
@@ -269,28 +287,15 @@ static void Cure_Load(void)
         }
         p += used;
         if (i < S_COUNT) {
-            cure.supplies[i] = k;
+            kit.supplies[i] = k;
         }
     }
     if (sscanf(p, "%f %f %d%n", &morph, &tabs, &n, &used) != 3) {
         return;
     }
     p += used;
-    cure.morphineUntil = morph > 0 ? level.time + morph : 0;
-    cure.tabletsUntil  = tabs > 0 ? level.time + tabs : 0;
-    for (int i = 0; i < n && i < CURE_MAX_WOUNDS; i++) {
-        cureWound_t *w = &cure.w[cure.numWounds];
-        float        age, dressed, heal;
-        if (sscanf(p, "%d %d %d %f %f %f %f%n", &w->part, &w->type, &w->flags, &w->bleed, &age, &dressed, &heal, &used)
-            != 7) {
-            break;
-        }
-        p += used;
-        w->made      = level.time - age;
-        w->dressedAt = dressed >= 0 ? level.time - dressed : 0;
-        w->healAt    = heal >= 0 ? level.time + heal : 0;
-        cure.numWounds++;
-    }
+    (void)morph;
+    (void)tabs; // (the player's own wounds, from before: not kept any more)
 }
 
 // --- wounds -------------------------------------------------------------------------------------
@@ -408,17 +413,86 @@ static void Cure_AddWound(int part, int type, float damage, int mod)
     }
     w->flags &= ~CF_DRESSED; // (a new wound under it: off it comes)
     w->dressedAt = 0;
-    cure.changed = true;
+    kit.changed = true;
 }
 
+// the player heals by the game's own health pickups: his wounds go on the HUD's silhouette, not here
 void G_Cure_Damage(Player *p, float damage, int mod, int location)
 {
-    if (!G_Cure_On() || !p || damage <= 0 || p->IsDead()) {
+    (void)p, (void)damage, (void)mod, (void)location;
+}
+
+// --- the men he can treat -----------------------------------------------------------------------
+
+static int Cure_SpawnId(Entity *e)
+{
+    return (int)(e->edict->spawntime * 1000.0f) + 1;
+}
+
+// one of ours (an ally of the player's: his team, in single player), not the player
+static bool Cure_Ally(Entity *e)
+{
+    Player *pl = (Player *)G_GetEntity(0);
+    return e && e->IsSubclassOfActor() && pl && pl->IsSubclassOfPlayer() && ((Sentient *)e)->m_Team == pl->m_Team;
+}
+
+// his record (made if need be); NULL: no room
+static curePatient_t *Cure_Patient(Actor *a, bool make)
+{
+    curePatient_t *free = NULL, *oldest = NULL;
+
+    for (int i = 0; i < CURE_MAX_PATIENTS; i++) {
+        curePatient_t *q = &curePats[i];
+        if (q->used && q->ent == a->entnum && q->spawnId == Cure_SpawnId(a)) {
+            return q;
+        }
+        if (!q->used && !free) {
+            free = q;
+        }
+        if (q->used && !q->down && (!oldest || q->c.lastThink < oldest->c.lastThink)) {
+            oldest = q; // (a man on his feet, longest since he was hit, makes room)
+        }
+    }
+    if (!make) {
+        return NULL;
+    }
+    if (!free) {
+        free = oldest;
+    }
+    if (!free) {
+        return NULL;
+    }
+    memset(free, 0, sizeof(*free));
+    free->used    = true;
+    free->ent     = a->entnum;
+    free->spawnId = Cure_SpawnId(a);
+    return free;
+}
+
+static void Cure_Wound(float damage, int mod, int location);
+
+// an ally hit: his wounds, as the player's were (Sentient::ArmorDamage)
+void G_Cure_ActorDamage(Actor *a, float damage, int mod, int location)
+{
+    curePatient_t *q;
+
+    if (!G_Cure_On() || !a || damage <= 0 || a->IsDead() || !Cure_Ally(a) || !(q = Cure_Patient(a, true))) {
         return;
     }
-    if (!cure.loaded) {
+    if (!kit.loaded) {
         Cure_Load();
     }
+    P = &q->c;
+    Cure_Wound(damage, mod, location);
+    q->c.lastThink = level.time;
+    if (q->down) {
+        q->life -= damage * 0.5f; // (shot again, down: it costs him)
+    }
+    P = &cureNone;
+}
+
+static void Cure_Wound(float damage, int mod, int location)
+{
     switch (mod) {
     case MOD_BULLET:
     case MOD_FAST_BULLET:
@@ -493,7 +567,7 @@ static void Cure_Uses(const cureWound_t *w, int step, int *a, int *b)
         *a = S_SUTURE;
         break;
     case CT_DRESS:
-        if (cure.supplies[S_DRESS_S] > 0 && !(w->flags & CF_ARTERY)) {
+        if (kit.supplies[S_DRESS_S] > 0 && !(w->flags & CF_ARTERY)) {
             *a = S_DRESS_S;
         } else {
             *a = S_DRESS_L;
@@ -526,7 +600,7 @@ static const char *Cure_Refuse(int wi, int step)
         cureWound_t none;
         memset(&none, 0, sizeof(none));
         Cure_Uses(&none, step, &a, &b);
-        if (cure.supplies[a] <= 0 || (b >= 0 && cure.supplies[b] < (b == S_WATER ? 2 : 1))) {
+        if (kit.supplies[a] <= 0 || (b >= 0 && kit.supplies[b] < (b == S_WATER ? 2 : 1))) {
             return "none left";
         }
         if (step == CT_PLASMA && cure.bled < 1) {
@@ -542,7 +616,7 @@ static const char *Cure_Refuse(int wi, int step)
         return "not needed";
     }
     Cure_Uses(w, step, &a, &b);
-    if ((a >= 0 && cure.supplies[a] <= 0) || (b >= 0 && cure.supplies[b] <= 0)) {
+    if ((a >= 0 && kit.supplies[a] <= 0) || (b >= 0 && kit.supplies[b] <= 0)) {
         return "none left";
     }
     if ((step == CT_SUTURE || step == CT_DRESS) && (w->flags & CF_LODGED)) {
@@ -557,7 +631,7 @@ static const char *Cure_Refuse(int wi, int step)
     return NULL;
 }
 
-static void Cure_Finish(Player *p, int wi, int step)
+static void Cure_Finish(Player *p, curePatient_t *q, int wi, int step)
 {
     int a, b;
 
@@ -568,9 +642,9 @@ static void Cure_Finish(Player *p, int wi, int step)
         cureWound_t none;
         memset(&none, 0, sizeof(none));
         Cure_Uses(&none, step, &a, &b);
-        cure.supplies[a]--;
+        kit.supplies[a]--;
         if (b >= 0) {
-            cure.supplies[b] -= b == S_WATER ? 2 : 1;
+            kit.supplies[b] -= b == S_WATER ? 2 : 1;
         }
         if (step == CT_MORPHINE) {
             // too much: a third syrette within five minutes
@@ -584,8 +658,8 @@ static void Cure_Finish(Player *p, int wi, int step)
             cure.morphineAt[0] = level.time;
             cure.morphineUntil = level.time + 240;
             if (recent >= 2) {
-                p->Damage(world, world, 20, p->origin, vec_zero, vec_zero, 0, DAMAGE_NO_ARMOR | DAMAGE_NO_KNOCKBACK, MOD_NONE);
-                gi.SendServerCommand(p->edict - g_entities, "print \"" HUD_MESSAGE_YELLOW "Too much morphine\n\"");
+                q->life -= 30; // (it slows his breathing: it shortens what time he has)
+                gi.SendServerCommand(p->edict - g_entities, "print \"" HUD_MESSAGE_YELLOW "Too much morphine for him\n\"");
             }
         } else if (step == CT_TABLETS) {
             cure.tabletsUntil = level.time + 600;
@@ -593,24 +667,22 @@ static void Cure_Finish(Player *p, int wi, int step)
                 cure.w[i].flags &= ~CF_INFECTED;
             }
         } else {
+            // (the blood he lost, made up: more time to treat him)
             float back = cure.bled < 30 ? cure.bled : 30;
             cure.bled -= back;
-            p->health += back;
-            if (p->health > p->max_health) {
-                p->health = p->max_health;
-            }
+            q->life += 60;
         }
-        cure.changed = true;
+        kit.changed = true;
         return;
     }
 
     cureWound_t *w = &cure.w[wi];
     Cure_Uses(w, step, &a, &b);
     if (a >= 0) {
-        cure.supplies[a]--;
+        kit.supplies[a]--;
     }
     if (b >= 0) {
-        cure.supplies[b]--;
+        kit.supplies[b]--;
     }
     switch (step) {
     case CT_EXTRACT:
@@ -656,7 +728,7 @@ static void Cure_Finish(Player *p, int wi, int step)
         w->healAt = level.time + 30;
         w->bleed  = 0;
     }
-    cure.changed = true;
+    kit.changed = true;
 }
 
 static int Cure_Pain(void)
@@ -678,13 +750,15 @@ static int Cure_Pain(void)
 
 static void Cure_Send(Player *p)
 {
-    str s = va("curestate %d", S_COUNT);
+    curePatient_t *q = curePatient >= 0 ? &curePats[curePatient] : NULL;
+    str            s = va("curestate %d", S_COUNT);
 
+    P = q ? &q->c : &cureNone;
     for (int i = 0; i < S_COUNT; i++) {
-        s += va(" %d", cure.supplies[i]);
+        s += va(" %d", kit.supplies[i]);
     }
-    s += va(" %d %d %.1f %d %d %d %d", cure.busy ? cure.busyWound : -2, cure.busy ? cure.busyStep : 0,
-            cure.busy ? cure.busyUntil - level.time : 0.0f,
+    s += va(" %d %d %.1f %d %d %d %d", kit.busy ? kit.busyWound : -2, kit.busy ? kit.busyStep : 0,
+            kit.busy ? kit.busyUntil - level.time : 0.0f,
             cure.morphineUntil > level.time ? (int)(cure.morphineUntil - level.time) : 0, Cure_Pain(), (int)cure.bled,
             cure.numWounds);
     for (int i = 0; i < cure.numWounds; i++) {
@@ -692,47 +766,32 @@ static void Cure_Send(Player *p)
         s += va(" %d %d %d %d %d %d %d", w->part, w->type, w->flags, (int)(w->bleed * 100 + 0.5f), Cure_Needs(w),
                 w->healAt ? (int)(w->healAt - level.time + 0.99f) : -1, w->organs & 0x1fff);
     }
+    // (who it is: his entity, the seconds he has left, awake or not; -1: nobody near)
+    s += va(" %d %d %d", q ? q->ent : -1, q && q->down ? (int)q->life : -1, q ? (int)q->conscious : 0);
     gi.SendServerCommand(p->edict - g_entities, "%s", s.c_str());
-    cure.lastSent = level.time;
+    kit.lastSent = level.time;
+    P = &cureNone;
 }
 
-// the client found where the round went in him (its voxel body, cgame BG_Shot): the newest gunshot on
-// that part is made to match. "curehit <location> <stayed> <in bone> <organs> <calibre>"
-static void Cure_Hit(void)
+// the nearest man down he can reach to treat (index), -1: none
+static int Cure_Nearest(Player *p)
 {
-    int part = Cure_Part(atoi(gi.Argv(1))), stayed = atoi(gi.Argv(2)), inBone = atoi(gi.Argv(3));
-    int organs = atoi(gi.Argv(4));
+    int   best = -1;
+    float bestD = 170; // (his body may have rolled a way off where he fell)
 
-    for (int i = cure.numWounds - 1; i >= 0; i--) {
-        cureWound_t *w = &cure.w[i];
-        if (w->type != CW_GUNSHOT || w->part != part || level.time - w->made > 1.5f || w->organs) {
+    for (int i = 0; i < CURE_MAX_PATIENTS; i++) {
+        curePatient_t *q = &curePats[i];
+        Entity        *e;
+        if (!q->used || !q->down || !(e = G_GetEntity(q->ent)) || Cure_SpawnId(e) != q->spawnId) {
             continue;
         }
-        w->flags &= ~(CF_LODGED | CF_INBONE);
-        if (stayed) {
-            w->flags |= CF_LODGED | (inBone ? CF_INBONE : 0);
+        float d = (e->origin - p->origin).length();
+        if (d < bestD) {
+            bestD = d;
+            best  = i;
         }
-        w->organs = organs ? organs : 1 << 30; // (told)
-        // (1 brain, 2 heart, 4 8 lungs, 16 liver, 32 neck vessels, 512 spleen: a heavy bleed)
-        if (organs & (2 | 4 | 8 | 16 | 32 | 512)) {
-            w->flags |= CF_HEAVY;
-            w->flags &= ~CF_STOPPED;
-            if (w->bleed < 0.5f) {
-                w->bleed = 0.5f;
-            }
-        }
-        if (inBone && stayed && Cure_Limb(part)) {
-            bool broken = false;
-            for (int j = 0; j < cure.numWounds; j++) {
-                broken |= cure.w[j].part == part && cure.w[j].type == CW_FRACTURE && !cure.w[j].healAt;
-            }
-            if (!broken) {
-                Cure_AddWound(part, CW_FRACTURE, 30, MOD_BULLET);
-            }
-        }
-        cure.changed = true;
-        return;
     }
+    return best;
 }
 
 qboolean G_Cure_ClientCommand(gentity_t *ent, const char *cmd)
@@ -740,11 +799,18 @@ qboolean G_Cure_ClientCommand(gentity_t *ent, const char *cmd)
     Player *p;
 
     if (!Q_stricmp(cmd, "curehit")) {
-        if (G_Cure_On() && gi.Argc() >= 6) {
-            if (!cure.loaded) {
+        return qtrue; // (the player's own wounds: not kept any more)
+    }
+    if (!Q_stricmp(cmd, "curegive")) {
+        // (cheats: a full kit, for testing)
+        if (G_Cure_On() && sv_cheats->integer) {
+            if (!kit.loaded) {
                 Cure_Load();
             }
-            Cure_Hit();
+            for (int i = 0; i < S_COUNT; i++) {
+                kit.supplies[i] = cureCap[i] < 5 ? cureCap[i] : 5;
+            }
+            kit.changed = true;
         }
         return qtrue;
     }
@@ -755,25 +821,30 @@ qboolean G_Cure_ClientCommand(gentity_t *ent, const char *cmd)
         return qtrue;
     }
     p = (Player *)ent->entity;
-    if (!cure.loaded) {
+    if (!kit.loaded) {
         Cure_Load();
     }
-    if (gi.Argc() >= 3 && !p->IsDead() && !cure.busy) {
+    if (!kit.busy) {
+        curePatient = Cure_Nearest(p);
+    }
+    if (gi.Argc() >= 3 && !p->IsDead() && !kit.busy && curePatient >= 0) {
         int         wi = atoi(gi.Argv(1)), step = atoi(gi.Argv(2));
         const char *why;
 
+        P = &curePats[curePatient].c;
         if (step >= CT_EXTRACT && step <= CT_PLASMA) {
             why = Cure_Refuse(wi, step);
             if (!why) {
-                cure.busy      = true;
-                cure.busyWound = step >= CT_MORPHINE ? -1 : wi;
-                cure.busyStep  = step;
-                cure.busyUntil = level.time + cureTreat[step].secs
+                kit.busy      = true;
+                kit.busyWound = step >= CT_MORPHINE ? -1 : wi;
+                kit.busyStep  = step;
+                kit.busyUntil = level.time + cureTreat[step].secs
                                * (step == CT_EXTRACT && wi >= 0 && (cure.w[wi].flags & CF_INBONE) ? 2.0f : 1.0f);
             } else {
                 gi.SendServerCommand(ent - g_entities, "print \"" HUD_MESSAGE_YELLOW "%s: %s\n\"", cureTreat[step].name, why);
             }
         }
+        P = &cureNone;
     }
     Cure_Send(p); // ("cure" alone: just tell me)
     return qtrue;
@@ -792,125 +863,193 @@ void G_Cure_Pickup(Player *p, int amount)
     if (!G_Cure_On() || !p) {
         return;
     }
-    if (!cure.loaded) {
+    if (!kit.loaded) {
         Cure_Load();
     }
     // the canteen gives what's liquid, the first-aid box what isn't, the surgeon's pack some of everything
     add = amount <= 25 ? canteen : amount <= 50 ? firstaid : surgeon;
     for (int i = 0; i < S_COUNT; i++) {
-        cure.supplies[i] += add[i];
-        if (cure.supplies[i] > cureCap[i]) {
-            cure.supplies[i] = cureCap[i];
+        kit.supplies[i] += add[i];
+        if (kit.supplies[i] > cureCap[i]) {
+            kit.supplies[i] = cureCap[i];
         }
     }
-    cure.changed = true;
+    kit.changed = true;
 }
 
 float G_Cure_SpeedScale(Player *p)
 {
-    float k = 1.0f;
+    (void)p;
+    return 1.0f; // (his own wounds slow him no more: the health pickups heal him)
+}
 
-    if (!G_Cure_On() || !cure.loaded) {
-        return 1.0f;
+/*
+=================
+G_Cure_SaveAlly
+
+One of ours would die of this. Unless it's a round through the head, he doesn't: he goes down,
+out of the fight, and bleeds; treated in time (every wound's steps done) he gets up again with
+every wound gone. Left, he dies when his blood runs out. Sentient::ArmorDamage asks, at health 0.
+=================
+*/
+bool G_Cure_SaveAlly(Actor *a, Entity *attacker, int mod, int location)
+{
+    curePatient_t *q;
+    float          bleed = 0;
+
+    (void)attacker;
+    if (cureKilling || !G_Cure_On() || !a || !Cure_Ally(a) || a->IsDead()) {
+        return false;
     }
-    if (Cure_Pain() >= 3 && cure.morphineUntil <= level.time) {
-        k = 0.85f;
+    if (location == HITLOC_HEAD || location == HITLOC_HELMET || mod == MOD_TELEFRAG || mod == MOD_LAVA || mod == MOD_CRUSH) {
+        return false; // (a head shot, or nothing left to save)
     }
-    for (int i = 0; i < cure.numWounds; i++) {
-        const cureWound_t *w = &cure.w[i];
-        if (w->type == CW_FRACTURE && !(w->flags & CF_SPLINTED) && (w->part == CP_LLEG || w->part == CP_RLEG)) {
-            return 0.6f;
+    if (!(q = Cure_Patient(a, true))) {
+        return false;
+    }
+    if (!q->c.numWounds) {
+        // (killed by what made no wound of the medical menu's: a wound where it struck)
+        P = &q->c;
+        Cure_Wound(30, MOD_BULLET, location >= 0 ? location : HITLOC_TORSO_MID);
+        P = &cureNone;
+    }
+    if (!q->down) {
+        for (int i = 0; i < q->c.numWounds; i++) {
+            bleed += q->c.w[i].bleed;
         }
+        q->down      = true;
+        q->downAt    = level.time;
+        q->conscious = bleed < 0.9f && G_Random(1.0f) < 0.65f;
+        // (as long as his blood lasts at this rate: a minute to three)
+        q->life = 180.0f / (1.0f + bleed);
+        if (q->life < 60) {
+            q->life = 60;
+        }
+        q->bleed0 = bleed > 0.1f ? bleed : 0.1f;
+        a->flags |= FL_NOTARGET; // (the hit reactions hold him down, his AI on: they must think to keep him there)
+        G_HitReact_Casualty(a);
+        gi.SendServerCommand(0, "print \"" HUD_MESSAGE_YELLOW "Man down: get to him with the medical kit (N)\n\"");
+        kit.changed = true;
     }
-    return k;
+    a->health = 1;
+    return true;
+}
+
+// every wound treated: up he gets, his wounds gone
+static void Cure_Revive(Actor *a, curePatient_t *q)
+{
+    a->health = a->max_health;
+    a->flags &= ~FL_NOTARGET;
+    G_HitReact_Revive(a);
+    gi.SendServerCommand(0, "cureheal %d", a->entnum); // (the client's wounds on him, gone)
+    gi.SendServerCommand(0, "print \"" HUD_MESSAGE_YELLOW "He's back on his feet\n\"");
+    memset(q, 0, sizeof(*q));
+    kit.changed = true;
 }
 
 void G_Cure_Think(Player *p)
 {
-    float dt, loss = 0;
+    float dt;
 
     if (!G_Cure_On() || !p || !p->edict) {
         return;
     }
-    if (!cure.loaded) {
+    if (!kit.loaded) {
         Cure_Load();
     }
-    dt             = level.time - cure.lastThink;
-    cure.lastThink = level.time;
+    dt            = level.time - kit.lastThink;
+    kit.lastThink = level.time;
     if (dt < 0 || dt > 1) {
         dt = 0; // (a new level, a load)
     }
-    if (p->IsDead()) {
-        if (cure.numWounds || cure.busy) {
-            // (dead: what killed him goes with him; the supplies stay for the retry)
-            cure.numWounds = 0;
-            cure.busy      = false;
-            cure.bled      = 0;
-            cure.changed   = true;
+    // the step under way: done, unless he moved off or the man is gone
+    if (kit.busy) {
+        curePatient_t *q = curePatient >= 0 ? &curePats[curePatient] : NULL;
+        Entity        *e = q && q->used ? G_GetEntity(q->ent) : NULL;
+        if (p->IsDead() || !e || !q->down || (e->origin - p->origin).length() > 200) {
+            kit.busy    = false;
+            kit.changed = true;
+        } else if (level.time >= kit.busyUntil) {
+            kit.busy = false;
+            P        = &q->c;
+            Cure_Finish(p, q, kit.busyWound, kit.busyStep);
+            P           = &cureNone;
+            kit.changed = true;
         }
-    } else {
-        if (cure.busy && level.time >= cure.busyUntil) {
-            cure.busy = false;
-            Cure_Finish(p, cure.busyWound, cure.busyStep);
-            cure.changed = true;
+    }
+    for (int k = 0; k < CURE_MAX_PATIENTS; k++) {
+        curePatient_t *q = &curePats[k];
+        Entity        *e;
+        float          loss = 0;
+        int            open = 0;
+
+        if (!q->used) {
+            continue;
         }
+        e = G_GetEntity(q->ent);
+        if (!e || Cure_SpawnId(e) != q->spawnId || !e->IsSubclassOfActor() || ((Actor *)e)->IsDead()) {
+            memset(q, 0, sizeof(*q)); // (gone, or dead after all)
+            continue;
+        }
+        P = &q->c;
         for (int i = 0; i < cure.numWounds; i++) {
             cureWound_t *w = &cure.w[i];
-
             loss += w->bleed;
             if ((w->flags & CF_DIRTY) && !(w->flags & CF_ROLLED) && level.time - w->made > 120) {
-                // two minutes without sulfa in it: as often as not it's infected
                 w->flags |= CF_ROLLED;
                 if (cure.tabletsUntil <= level.time && G_Random(1.0f) < ((w->flags & CF_CLEANED) ? 0.3f : 0.6f)) {
                     w->flags |= CF_INFECTED;
                 }
-                cure.changed = true;
+                kit.changed = true;
             }
-            if (w->flags & CF_INFECTED) {
-                loss += 0.03f;
-            }
-            if ((w->flags & CF_DRESSED) && (w->flags & CF_DEEP) && !(w->flags & CF_SUTURED)
-                && level.time - w->dressedAt > 60) {
-                // a dressing over an open wound: soaked through
-                w->flags &= ~CF_DRESSED;
-                w->bleed     = w->bleed * 2 + 0.05f;
-                w->healAt    = 0;
-                cure.changed = true;
-            }
-            if (w->healAt && level.time >= w->healAt) {
-                cure.w[i] = cure.w[--cure.numWounds];
-                if (cure.busy && cure.busyWound == cure.numWounds) {
-                    cure.busyWound = i;
-                } else if (cure.busy && cure.busyWound == i) {
-                    cure.busy = false;
-                }
-                i--;
-                cure.changed = true;
+            if (Cure_Needs(w)) {
+                open++;
             }
         }
-        cure.bleedOwed += loss * dt;
-        if (cure.bleedOwed >= 1) {
-            float d = floorf(cure.bleedOwed);
-            cure.bleedOwed -= d;
-            cure.bled += d;
-            if (p->health - d <= 0) {
-                p->Damage(world, world, d + 1, p->origin, vec_zero, vec_zero, 0, DAMAGE_NO_ARMOR | DAMAGE_NO_KNOCKBACK,
-                          MOD_NONE);
-            } else {
-                p->health -= d;
+        cure.bled += loss * dt * 10; // (as the plasma counts it)
+        P = &cureNone;
+        if (!q->down) {
+            // (on his feet: his wounds are the game's health; the record goes when he's been unhurt a while)
+            if (level.time - q->c.lastThink > 120) {
+                memset(q, 0, sizeof(*q));
             }
+            continue;
+        }
+        if (!open) {
+            Cure_Revive((Actor *)e, q);
+            continue;
+        }
+        // down: his time runs out, faster the more he bleeds (held while he's being treated)
+        if (!(kit.busy && curePatient == k)) {
+            q->life -= dt * (0.4f + 0.6f * Q_min(loss / q->bleed0, 1.5f)); // (slower as his bleeding is stopped)
+        }
+        if (q->life <= 0) {
+            Actor *a = (Actor *)e;
+            memset(q, 0, sizeof(*q));
+            a->flags &= ~FL_NOTARGET;
+            cureKilling = true;
+            a->Damage(world, world, a->health + 1, a->origin, vec_zero, vec_zero, 0, DAMAGE_NO_ARMOR | DAMAGE_NO_KNOCKBACK,
+                      MOD_NONE);
+            cureKilling = false;
+            kit.changed = true;
         }
     }
-    if (cure.changed || level.time - cure.lastSent > (cure.busy ? 0.25f : 1.0f)) {
-        if (cure.changed || level.time - cure.lastSaved > 5) {
+    if (!kit.busy) {
+        curePatient = Cure_Nearest(p);
+    }
+    if (kit.changed || level.time - kit.lastSent > (kit.busy ? 0.25f : 1.0f)) {
+        if (kit.changed || level.time - kit.lastSaved > 5) {
             Cure_Save();
         }
-        cure.changed = false;
+        kit.changed = false;
         Cure_Send(p);
     }
 }
 
 void G_Cure_NewGame(void)
 {
-    memset(&cure, 0, sizeof(cure));
+    memset(&kit, 0, sizeof(kit));
+    memset(curePats, 0, sizeof(curePats));
+    memset(&cureNone, 0, sizeof(cureNone));
+    curePatient = -1;
 }

@@ -1542,6 +1542,58 @@ static bool HR_Blast(int mod)
     }
 }
 
+// one of ours saved from dying (g_cure.cpp G_Cure_SaveAlly): down, out of the fight, till he's treated
+void G_HitReact_Casualty(Actor *self)
+{
+    hrState_t *s = HR_Slot(self);
+    int        now = HR_Now();
+
+    if (!s) {
+        return;
+    }
+    s->dieAt  = 0;
+    s->pinAt  = 0;
+    s->pinned = 1;
+    if (!s->downedAt || s->upAt) {
+        s->downedAt = now;
+        s->upAt     = 0;
+    }
+    s->getUpAt   = now + 600000;
+    s->stunUntil = s->staggerUntil = 0;
+    s->getUpYaw  = self->angles[YAW];
+    self->velocity = vec_zero;
+    HR_Debug(self, "down, saved: waits for the medic");
+}
+
+// treated: every wound gone, up he gets
+void G_HitReact_Revive(Actor *self)
+{
+    hrState_t *s = HR_Slot(self);
+    int        now = HR_Now(), id;
+    bool       down;
+
+    if (!s) {
+        return;
+    }
+    if (s->lungAt) {
+        self->mAccuracy = s->baseAccuracy; // (the lung's toll off him)
+        self->m_fRunAnimRate = s->baseRunRate;
+    }
+    if (s->lefty) {
+        gi.SendServerCommand(0, "hrpose %d 0", self->entnum);
+    }
+    down = s->downedAt && !s->upAt;
+    id   = s->spawnId;
+    memset(s, 0, sizeof(*s));
+    s->spawnId = id;
+    if (down) {
+        s->downedAt = now - HR_DOWN_MS;
+        s->getUpAt  = now + 200; // (the client stands him up)
+        s->getUpYaw = self->angles[YAW];
+    }
+    HR_Debug(self, "treated: getting up");
+}
+
 bool G_HitReact_Downed(Actor *self)
 {
     hrState_t *s = HR_Slot(self);

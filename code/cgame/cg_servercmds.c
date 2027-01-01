@@ -408,6 +408,10 @@ static void CG_ServerCommand(qboolean modelOnly)
         CG_Ragdoll_SetPose(atoi(cgi.Argv(1)), atoi(cgi.Argv(2)));
         return;
     }
+    if (!strcmp(cmd, "cureheal")) {
+        CG_Cure_Healed(atoi(cgi.Argv(1))); // a man the medic saved: his wounds gone
+        return;
+    }
     if (!strcmp(cmd, "curestate")) {
         CG_Cure_State(); // the medical menu's (fgame g_cure.cpp)
         return;

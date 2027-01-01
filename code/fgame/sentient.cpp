@@ -42,6 +42,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "object.h"
 #include "../corepp/tiki.h"
 #include "weapturret.h"
+#include "g_cure.h"
 #include "g_hitreact.h"
 
 Event EV_Sentient_ReloadWeapon
@@ -1556,6 +1557,9 @@ void Sentient::ArmorDamage(Event *ev)
     }
 */
 
+    if (this->IsSubclassOfActor() && damage > 0) {
+        G_Cure_ActorDamage((Actor *)this, damage, meansofdeath, location); // (an ally's wounds, for the medic)
+    }
     if (health <= 0) {
         // See if we can kill this actor or not
 
@@ -1564,6 +1568,8 @@ void Sentient::ArmorDamage(Event *ev)
 
             if (act->IsImmortal()) {
                 health = 1;
+            } else if (G_Cure_SaveAlly(act, attacker, meansofdeath, location)) {
+                health = 1; // (Brutally MoHAA: one of ours, down and dying, not dead: the medic can save him)
             }
         }
         if (health <= 0) {

@@ -956,6 +956,8 @@ extern "C" {
     void     CG_Cure_Init(void);
     void     CG_Cure_f(void);
     void     CG_Cure_State(void);
+    void     CG_Cure_Healed(int entityNum);
+    void     CG_Cure_Hint(void);
     qboolean CG_Cure_Open(void);
     qboolean CG_Cure_Key(int key, qboolean down);
     qboolean CG_Cure_Draw2D(void);

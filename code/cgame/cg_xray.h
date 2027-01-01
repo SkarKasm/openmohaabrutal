@@ -51,6 +51,9 @@ void     CG_BrutalGore_BlastsHeld(qboolean forget);
 qboolean CG_BrutalGore_Where(int entityNum, vec3_t at);
 qboolean CG_PlayerBody_Height(const refEntity_t *body, float *top, float *bottom);
 qboolean CG_PlayerBody_TagInWorld(const refEntity_t *body, int tag, vec3_t origin, vec3_t axis[3]);
+void     CG_BrutalGore_Heal(int entityNum);
+qboolean CG_BrutalGore_Figure(int entityNum, refEntity_t *out);
+
 // cg_perfLog: what the mod's newer parts take of each frame (ms), printed once a second
 enum { BG_PERF_KILLCAM, BG_PERF_KILLCAM_DRAW, BG_PERF_SILHOUETTE, BG_PERF_MEDICAL, BG_PERF_BALLISTICS, BG_PERF_N };
 void     CG_BrutalGore_Perf(int which, double ms);

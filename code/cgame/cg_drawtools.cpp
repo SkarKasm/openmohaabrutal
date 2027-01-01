@@ -1658,6 +1658,7 @@ void CG_Draw2D(void)
     CG_HudDrawElements();
     CG_DrawObjectives();
     CG_DrawWarCrime();
+    CG_Cure_Hint(); // (a man down near him: N to treat him)
     CG_Ads_ToolDraw();
     CG_DrawIcons();
     CG_DrawStopwatch();
