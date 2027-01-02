@@ -55,6 +55,25 @@ static qboolean  ccXRay = qtrue;
 
 static qboolean ccOpen;
 static int      ccSel;
+
+// the step under way, as the hands show it (cg_cureanim.cpp): which, on which part, from when, how long
+static struct {
+    int   step, wound, part, start, seed;
+    float secs;
+    int   test;         // cureanimtest: shown on its own, looped (0 none; the step's seconds from test)
+    float testT;        // its t if fixed (below 0: running)
+    int   tour, tourAt, tourShot;   // cureanimtest tour: every step in turn, a picture of each (the cloud's review)
+    int   patient;                  // cureanimtest's man (the server's word doesn't change him)
+} ccAnim;
+// cureanimtest tour: step, part, t of each picture
+static const struct { int step, part; float t; } ccTour[] = {
+    {1, 2, 0.15f}, {1, 2, 0.45f}, {1, 2, 0.8f}, {1, 5, 0.45f}, {2, 7, 0.3f}, {2, 7, 0.7f}, {3, 3, 0.3f}, {3, 3, 0.7f},
+    {4, 4, 0.2f}, {4, 4, 0.6f}, {4, 2, 0.6f}, {5, 6, 0.3f}, {5, 6, 0.6f}, {5, 6, 0.95f}, {6, 5, 0.2f}, {6, 5, 0.6f},
+    {6, 2, 0.7f}, {7, 7, 0.25f}, {7, 7, 0.8f}, {8, 2, 0.3f}, {8, 2, 0.8f}, {9, 7, 0.3f}, {9, 7, 0.6f}, {10, 0, 0.2f},
+    {10, 0, 0.7f}, {11, 4, 0.25f}, {11, 4, 0.7f},
+};
+// (as fgame/g_cure.cpp's cureTreat)
+static const float ccStepSecs[] = {0, 4.0f, 1.5f, 1.5f, 2.0f, 4.0f, 2.0f, 3.0f, 2.0f, 1.0f, 2.0f, 8.0f};
 static float    ccYaw;
 static cvar_t  *g_cure;
 
@@ -198,7 +217,27 @@ void CG_Cure_State(void)
         w->heal  = atoi(cgi.Argv(a++));
         w->organs = atoi(cgi.Argv(a++));
     }
+    // a step begun: its hands (the server says how long is left; from that, when it began)
+    if (cc.busyWound != -2 && cc.busyStep > 0 && cc.busyStep < 12 && !ccAnim.test) {
+        if (ccAnim.step != cc.busyStep || ccAnim.wound != cc.busyWound || cg.time - ccAnim.start > (int)(ccAnim.secs * 1000) + 500) {
+            float secs = ccStepSecs[cc.busyStep];
+            if (cc.busyStep == 1 && cc.busyWound >= 0 && cc.busyWound < cc.numWounds && (cc.w[cc.busyWound].flags & CCF_INBONE)) {
+                secs *= 2; // (out of the bone: twice as long)
+            }
+            ccAnim.step  = cc.busyStep;
+            ccAnim.wound = cc.busyWound;
+            ccAnim.part  = cc.busyWound >= 0 && cc.busyWound < cc.numWounds ? cc.w[cc.busyWound].part : 2;
+            ccAnim.secs  = secs;
+            ccAnim.start = cg.time - (int)(Q_max(0.0f, secs - cc.busyLeft) * 1000);
+            ccAnim.seed  = cc.busyWound * 31 + cc.busyStep * 7 + cc.patient;
+        }
+    } else if (!ccAnim.test) {
+        ccAnim.step = 0;
+    }
     cc.patient   = a + 2 < cgi.Argc() ? atoi(cgi.Argv(a)) : -1;
+    if (ccAnim.test && ccAnim.patient > 0) {
+        cc.patient = ccAnim.patient;
+    }
     cc.life      = a + 2 < cgi.Argc() ? atoi(cgi.Argv(a + 1)) : -1;
     cc.conscious = a + 2 < cgi.Argc() ? atoi(cgi.Argv(a + 2)) : 0;
     if (ccSel >= cc.numWounds) {
@@ -275,6 +314,45 @@ qboolean CG_Cure_Key(int key, qboolean down)
     return qtrue;
 }
 
+/*
+=================
+CG_CureAnimTest_f
+
+cureanimtest <step 1-11> <part 0-7> [t 0-1] [entity]: the medical menu open on that man (or the nearest one
+down, or anyone in sight), showing that step's hands on its own, looped (or held at t). No argument: off.
+=================
+*/
+void CG_CureAnimTest_f(void)
+{
+    if (cgi.Argc() < 3) {
+        ccAnim.test = 0;
+        ccAnim.step = 0;
+        ccOpen      = qfalse;
+        return;
+    }
+    if (!Q_stricmp(cgi.Argv(1), "tour")) {
+        ccAnim.tour     = 1;
+        ccAnim.tourAt   = cg.time;
+        ccAnim.tourShot = 0;
+        ccAnim.test     = 1;
+        ccAnim.seed     = 5;
+        cc.patient = ccAnim.patient = atoi(cgi.Argv(2));
+        ccOpen          = qtrue;
+        return;
+    }
+    ccAnim.step  = atoi(cgi.Argv(1));
+    ccAnim.part  = atoi(cgi.Argv(2));
+    ccAnim.testT = cgi.Argc() > 3 ? atof(cgi.Argv(3)) : -1;
+    ccAnim.secs  = ccAnim.step > 0 && ccAnim.step < 12 ? ccStepSecs[ccAnim.step] : 2;
+    ccAnim.start = cg.time;
+    ccAnim.seed  = 5;
+    ccAnim.test  = 1;
+    if (cgi.Argc() > 4) {
+        cc.patient = ccAnim.patient = atoi(cgi.Argv(4));
+    }
+    ccOpen = qtrue;
+}
+
 static void CC_Box(float x, float y, float w, float h, const float *c)
 {
     cgi.R_SetColor(c);
@@ -343,6 +421,41 @@ qboolean CG_Cure_Draw2D(void)
     CC_Box(fx - 4 * k, fy - 4 * k, fw + 8 * k, fh + 8 * k, frame);
     CC_Box(fx, fy, fw, fh, back);
     VectorSet(cam, 150, 0, 36);
+    // the step under way: how far through it, how close the view has come in on it
+    float animT = -1, zoom = 0;
+    if (ccAnim.tour) {
+        // (each picture held 2.5 s, taken 1.5 s in)
+        int k = (cg.time - ccAnim.tourAt) / 2500;
+        if (k >= (int)ARRAY_LEN(ccTour)) {
+            ccAnim.tour = ccAnim.test = ccAnim.step = 0;
+            ccOpen = qfalse;
+            return qfalse;
+        }
+        ccAnim.step  = ccTour[k].step;
+        ccAnim.part  = ccTour[k].part;
+        ccAnim.testT = ccTour[k].t;
+        ccAnim.secs  = ccStepSecs[ccAnim.step];
+        if (ccAnim.tourShot <= k && cg.time - ccAnim.tourAt - k * 2500 > 1500) {
+            ccAnim.tourShot = k + 1;
+            cgi.SendConsoleCommand(va("screenshotJPEG ca_%02d_s%02d_p%d_t%02d\n", k, ccAnim.step, ccAnim.part, (int)(ccAnim.testT * 100)));
+        }
+    }
+    // (cg_cureAnim 0: no treatment animations, the menu's figure as it was)
+    static cvar_t *cureAnim = cgi.Cvar_Get("cg_cureAnim", "1", CVAR_ARCHIVE);
+    if (ccAnim.step > 0 && (ccAnim.test || cureAnim->integer)) {
+        float sec = (cg.time - ccAnim.start) * 0.001f;
+        if (ccAnim.test && ccAnim.testT >= 0) {
+            sec = ccAnim.testT * ccAnim.secs;
+        } else if (ccAnim.test) {
+            sec = fmodf(sec, ccAnim.secs + 1.0f) - 0.5f; // (looped, a breath at each end)
+            sec = Q_max(0.0f, Q_min(sec, ccAnim.secs));
+        }
+        if (sec <= ccAnim.secs + 0.05f) {
+            animT = sec / ccAnim.secs;
+            zoom  = Q_min(1.0f, Q_min(sec / 0.35f, (ccAnim.secs - sec) / 0.3f + 0.15f));
+            zoom  = ccAnim.test && ccAnim.testT >= 0 ? 1.0f : Q_max(0.0f, zoom);
+        }
+    }
     if (cc.patient > 0 && CG_BrutalGore_Figure(cc.patient, &body)) {
         // him, standing as the menu shows a man (he lies as he fell out there): his model in its first pose,
         // his wounds marked on it
@@ -394,7 +507,16 @@ qboolean CG_Cure_Draw2D(void)
         qboolean got[8];
         vec3_t   spot[8];
         CG_PlayerBody_FigureSpots(&body, spot, got);
-        for (i = 0; i < cc.numWounds; i++) {
+        if (animT >= 0) {
+            // the medic's hands at it, the view in close (cg_cureanim.cpp)
+            vec3_t org, ax[3];
+            CG_CureAnim_Add(&body, ccAnim.part, ccAnim.step, animT, ccAnim.secs, cam, ccAnim.seed);
+            if (CG_CureAnim_View(&body, ccAnim.part, ccAnim.step, cam, zoom, org, ax)) {
+                VectorCopy(org, rd.vieworg);
+                AxisCopy(ax, rd.viewaxis);
+            }
+        }
+        for (i = 0; i < cc.numWounds && zoom < 0.05f; i++) {
             const ccWound_t *w  = &cc.w[i];
             const float     *at = ccSpot[w->part < 8 && w->part >= 0 ? w->part : 2];
             float            sy = DEG2RAD(ccYaw), cs = cosf(sy), sn = sinf(sy);

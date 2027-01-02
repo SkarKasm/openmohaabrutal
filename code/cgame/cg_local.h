@@ -955,6 +955,7 @@ extern "C" {
     // the advanced medical menu on N (cg_cure.cpp)
     void     CG_Cure_Init(void);
     void     CG_Cure_f(void);
+    void     CG_CureAnimTest_f(void);
     void     CG_Cure_State(void);
     void     CG_Cure_Healed(int entityNum);
     void     CG_Cure_Hint(void);

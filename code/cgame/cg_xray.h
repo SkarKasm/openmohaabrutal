@@ -38,6 +38,10 @@ int      CG_PlayerBody_Rifle(void);
 qboolean CG_PlayerBody_Muzzle(vec3_t muzzle);
 qboolean CG_PlayerBody_Figure(refEntity_t *body); // his world model as it stands now, for the medical menu
 qboolean CG_PlayerBody_FigureSpots(const refEntity_t *body, vec3_t spots[8], qboolean found[8]);
+qboolean CG_PlayerBody_FigureBones(const refEntity_t *body, const char *const *want, int num, vec3_t *out, qboolean *found);
+// the medical menu: the medic's hands doing a treatment step at a wound (cg_cureanim.cpp)
+void     CG_CureAnim_Add(const refEntity_t *body, int part, int step, float t, float secs, const vec3_t camera, int seed);
+qboolean CG_CureAnim_View(const refEntity_t *body, int part, int step, const vec3_t camera, float zoom, vec3_t org, vec3_t axis[3]);
 void     CG_PlayerBody_RifleSound(const vec3_t origin);
 
 // cg_commands.cpp

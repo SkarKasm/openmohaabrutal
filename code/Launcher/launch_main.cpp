@@ -54,6 +54,7 @@ const BrutalOption brutalOptions[] = {
     {"g_cure",               "Advanced medical system (N)",                       0},
     {"cg_goreAnatomy",       "Z-Anatomy bones and organs (off: the old ones)",    1},
     {"cg_goreTissue",        "Z-Anatomy muscles and big vessels, torn and named", 1},
+    {"cg_cureAnim",          "Treatment animations at the wound (medical menu)", 1},
 };
 const int brutalNumOptions = sizeof(brutalOptions) / sizeof(brutalOptions[0]);
 

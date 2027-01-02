@@ -602,6 +602,36 @@ qboolean CG_PlayerBody_FigureSpots(const refEntity_t *body, vec3_t spots[8], qbo
     return any > 0;
 }
 
+// where these bones are on this body as it's posed (the medical menu's treatment animations): false where a
+// name isn't one of his bones
+qboolean CG_PlayerBody_FigureBones(const refEntity_t *body, const char *const *want, int num, vec3_t *out, qboolean *found)
+{
+    static int   parents[PB_MAX_BONES];
+    static char  names[PB_MAX_BONES * 32];
+    static float bones[PB_MAX_BONES * 12], pose[PB_MAX_BONES * 12];
+    int          n, any = 0;
+
+    memset(found, 0, sizeof(qboolean) * num);
+    if (!body->tiki) {
+        return qfalse;
+    }
+    n = cgi.TIKI_GetSkeleton(body->tiki, ENTITYNUM_NONE, body->scale, PB_MAX_BONES, parents, names, 32, bones);
+    if (n <= 0 || n > PB_MAX_BONES || cgi.Gore_GetPose((refEntity_t *)body, pose, PB_MAX_BONES) != n) {
+        return qfalse;
+    }
+    for (int w = 0; w < num; w++) {
+        for (int i = 0; i < n && want[w]; i++) {
+            if (!Q_stricmp(names + i * 32, want[w])) {
+                PB_BoneInWorld(body, pose + i * 12, out[w], NULL);
+                found[w] = qtrue;
+                any++;
+                break;
+            }
+        }
+    }
+    return any > 0;
+}
+
 void CG_PlayerBody_RifleSound(const vec3_t origin)
 {
     refEntity_t e;
