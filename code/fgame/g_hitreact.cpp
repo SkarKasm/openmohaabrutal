@@ -1662,6 +1662,13 @@ void G_HitReact_Revive(Actor *self)
     HR_Debug(self, "treated: getting up");
 }
 
+// shot through the heart (his organs as the hit reactions know them)
+bool G_HitReact_HeartShot(Actor *self)
+{
+    hrState_t *s = HR_Slot(self);
+    return s && (s->organs & HR_ORG_HEART);
+}
+
 bool G_HitReact_Downed(Actor *self)
 {
     hrState_t *s = HR_Slot(self);
@@ -2421,6 +2428,7 @@ void G_HitReact_ClientBegin(gentity_t *ent)
     }
     const bool first = len >= 2 && name[len - 1] == '1' && (name[len - 2] == 'l' || name[len - 2] == 'L');
     G_Cure_MissionStart(name, first);
+    G_Squad_LevelStart();
     if (first) {
         v = game.Vars()->GetVariable("brutal_warcrimes_from");
         if (!v || Q_stricmp(v->stringValue().c_str(), name)) {

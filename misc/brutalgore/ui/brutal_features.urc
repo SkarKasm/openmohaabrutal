@@ -289,6 +289,36 @@ unchecked_shader "textures/menu/checkbox_unchecked"
 resource
 CheckBox
 {
+title "Men go with you"
+name "g_squadCarry"
+rect 420 352 210 24
+fgcolor 1.00 1.00 1.00 1.00
+bgcolor 0.00 0.00 0.00 0.00
+borderstyle "NONE"
+font "facfont-20"
+linkcvar "g_squadCarry"
+checked_shader "textures/menu/checkbox_checked"
+unchecked_shader "textures/menu/checkbox_unchecked"
+}
+
+resource
+CheckBox
+{
+title "Hold fire order (B)"
+name "g_squadOrders"
+rect 420 384 210 24
+fgcolor 1.00 1.00 1.00 1.00
+bgcolor 0.00 0.00 0.00 0.00
+borderstyle "NONE"
+font "facfont-20"
+linkcvar "g_squadOrders"
+checked_shader "textures/menu/checkbox_checked"
+unchecked_shader "textures/menu/checkbox_unchecked"
+}
+
+resource
+CheckBox
+{
 title "Treatment animations"
 name "cg_cureAnim"
 rect 116 448 210 24

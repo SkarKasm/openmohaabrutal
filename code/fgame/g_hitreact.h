@@ -77,6 +77,7 @@ bool     G_HitReact_Downed(Actor *self);          // on the floor (or getting up
 void     G_HitReact_Casualty(Actor *self);        // one of ours saved from dying: down till treated (g_cure.cpp)
 void     G_HitReact_Revive(Actor *self);          // treated: up again, every wound gone
 void     G_HitReact_ClientBegin(gentity_t *ent); // the war crime tally back to the client
+bool     G_HitReact_HeartShot(Actor *self);      // shot through the heart
 qboolean G_HitReact_ClientCommand(gentity_t *ent, const char *cmd); // hrfell, hrdownpos, hrstagger, hrgetupyaw, hrhead, hritem
 
 // a round into an enemy's head kills him, whatever health he has left (g_headshotKills)

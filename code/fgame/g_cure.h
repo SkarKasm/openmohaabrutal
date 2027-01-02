@@ -21,6 +21,9 @@ enum {
 bool     G_Cure_On(void);
 void     G_Cure_MissionStart(const char *map, bool first); // a new mission: a full kit
 void     G_Cure_Damage(Player *p, float damage, int mod, int location); // Player::ArmorDamage
+void     G_Squad_LevelStart(void);                                     // G_HitReact_ClientBegin
+void     G_Squad_LevelEnd(const char *next);                           // G_BeginIntermission
+void     G_Squad_Think(Player *p);                                      // Player::Think
 void     G_Cure_Think(Player *p);                                       // Player::Think
 void     G_Cure_Pickup(Player *p, int amount);                          // Health::PickupHealth
 float    G_Cure_SpeedScale(Player *p);                                  // a broken leg, pain

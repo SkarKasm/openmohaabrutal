@@ -3295,6 +3295,9 @@ static int radiusdamage_compare(const void *elem1, const void *elem2)
     }
 }
 
+// Brutally MoHAA: how much of a blast's full damage the one it is hurting now takes (1: at its middle), -1 none
+float g_brutalBlastShare = -1;
+
 void RadiusDamage(
     Vector   origin,
     Entity  *inflictor,
@@ -3430,7 +3433,9 @@ void RadiusDamage(
             if (points > 0) {
                 const float goreHealth = ent->health;
 
+                g_brutalBlastShare = damage > 0 ? points / damage : 0;
                 ent->Damage(inflictor, attacker, points, org, dir, vec_zero, knockback, DAMAGE_RADIUS, mod);
+                g_brutalBlastShare = -1;
 
                 if (goreBlast && ent->IsSubclassOfSentient() && goreHealth > 0 && ent->health < goreHealth) {
                     BrutalGore_Blast(ent->entnum, origin, radius, points, BrutalGore_BlastKilled(ent, goreCam));

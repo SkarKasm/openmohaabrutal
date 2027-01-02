@@ -1897,6 +1897,7 @@ void G_BeginIntermission(const char *map_name, INTTYPE_e transtype, bool no_fade
     if (level.intermissiontime || g_gametype->integer != GT_SINGLE_PLAYER) {
         return;
     }
+    G_Squad_LevelEnd(map_name); // (Brutally MoHAA: your men go with you, g_cure.cpp)
 
     level.intermissiontime = level.time;
     level.intermissiontype = transtype;

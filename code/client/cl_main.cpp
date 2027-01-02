@@ -3559,7 +3559,7 @@ static void CL_BrutalFeatures_Init( void ) {
 	static const char *on[] = {
 		"cg_gore", "cg_bloodFX", "cg_bloodRuns", "cg_ragdolls", "cg_ragdollLiving", "cg_ragdollDyingFight",
 		"cg_playerBody", "cg_xrayKill", "g_organDamage", "cg_organVoices", "g_organKillDowned", "g_handDisarm",
-		"g_surrender", "g_prone", "cg_warCrimes", "cg_warCrimeNotice", "cg_goreTissue", "cg_cureAnim"
+		"g_surrender", "g_prone", "cg_warCrimes", "cg_warCrimeNotice", "cg_goreTissue", "cg_cureAnim", "g_squadCarry", "g_squadOrders"
 	};
 	for (size_t i = 0; i < sizeof(on) / sizeof(on[0]); i++) {
 		Cvar_Get( on[i], "1", CVAR_ARCHIVE );

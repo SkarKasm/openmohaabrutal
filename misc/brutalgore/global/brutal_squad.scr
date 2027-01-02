@@ -1,0 +1,39 @@
+// MoH Brutal Assault: your men from the last level, come with you (g_cure.cpp Squad_Arrive)
+arrive local.model local.head local.skin local.origin local.angles:
+	local.ent = spawn local.model "targetname" "brutal_squad"
+	if (local.ent == NULL || local.ent == NIL)
+		end
+	local.ent.origin = local.origin
+	local.ent.angles = local.angles
+	if (local.head != "")
+		local.ent.headmodel = local.head
+	if (local.skin != "")
+		local.ent.headskin = local.skin
+	local.ent type_idle "idle"
+	local.ent type_attack "cover"
+	local.ent forceactivate
+	local.ent.health = 100
+	local.ent.maxhealth = 100
+	local.ent thread follow
+end
+
+// after you, at a little distance, fighting as they go (their fire held with B)
+follow:
+	self.brutal_near = 180 + randomint 80
+	while (isalive self)
+	{
+		if (vector_length ($player.origin - self.origin) > self.brutal_near)
+		{
+			self runto $player
+			local.t = 0
+			while (isalive self && local.t < 2 && vector_length ($player.origin - self.origin) > (self.brutal_near * 0.6))
+			{
+				wait 0.25
+				local.t = local.t + 0.25
+			}
+			if (isalive self)
+				self runto self.origin
+		}
+		wait (0.5 + randomfloat 0.5)
+	}
+end

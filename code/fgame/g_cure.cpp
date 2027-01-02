@@ -169,7 +169,7 @@ typedef struct {
 static cure_t  kit; // the player's: what he carries, the step under way, when it was sent and saved
 
 // the men he can treat: allies down and not dead (G_Cure_SaveAlly), each with his own wounds
-#define CURE_MAX_PATIENTS 16
+#define CURE_MAX_PATIENTS 48
 typedef struct {
     bool   used;
     int    ent, spawnId;
@@ -189,6 +189,16 @@ static bool          cureKilling;       // (letting one die: not saved again)
 static cvar_t *g_cure;
 
 static const int cureCap[S_COUNT] = {9, 9, 9, 9, 9, 9, 9, 9, 9, 8, 9, 9, 9, 9, 9, 9, 9, 1};
+
+// how much of a blast's full force kills one of ours outright (g_cureBlastDirect: 0.8, the blast right on him)
+static float Cure_BlastDirect(void)
+{
+    static cvar_t *cv;
+    if (!cv) {
+        cv = gi.Cvar_Get("g_cureBlastDirect", "0.8", CVAR_ARCHIVE);
+    }
+    return cv->value;
+}
 
 bool G_Cure_On(void)
 {
@@ -830,8 +840,245 @@ static int Cure_Nearest(Player *p)
     return best;
 }
 
+
+/*
+===============
+Your men (g_squadCarry, g_squadOrders)
+
+Those of ours still on their feet near you when a level ends go with you into the next (the game's variables,
+kept from level to level and in a save, hold them): they join you there once you're on your feet and free to
+move, behind you. A level that takes its own men on (m5l1a to m5l1b) is left to do it. B (brutalorder) has
+all of ours hold their fire, and fire at will again.
+===============
+*/
+#define SQUAD_MAX 6
+struct squadMan_t {
+    str    model, head, skin;
+};
+static squadMan_t squadPending[SQUAD_MAX];
+static int        squadNumPending = -1; // (-1: not read for this level yet)
+static float      squadSteadySince = -1;
+static str        squadOwnCarry;        // (the game's own carried man at the level's start: changed, it took its own)
+static bool       squadHold;
+static int        squadHeld[MAX_GENTITIES]; // (the spawn ids of those we stopped, so we start only those again)
+
+static bool Squad_On(void)
+{
+    static cvar_t *cv;
+    if (!cv) {
+        cv = gi.Cvar_Get("g_squadCarry", "1", CVAR_ARCHIVE);
+    }
+    return cv->integer != 0 && g_gametype->integer == GT_SINGLE_PLAYER;
+}
+
+static bool Squad_OrdersOn(void)
+{
+    static cvar_t *cv;
+    if (!cv) {
+        cv = gi.Cvar_Get("g_squadOrders", "1", CVAR_ARCHIVE);
+    }
+    return cv->integer != 0 && g_gametype->integer == GT_SINGLE_PLAYER;
+}
+
+// a level's name without its folder and .bsp
+static str Squad_Map(const char *name)
+{
+    const char *b = strrchr(name, '/');
+    char        n[MAX_QPATH];
+    Q_strncpyz(n, b ? b + 1 : name, sizeof(n));
+    size_t len = strlen(n);
+    if (len > 4 && !Q_stricmp(n + len - 4, ".bsp")) {
+        n[len - 4] = 0;
+    }
+    return str(n);
+}
+
+static str Squad_OwnCarry(void)
+{
+    ScriptVariable *v = game.Vars()->GetVariable("friendly1model");
+    return v ? v->stringValue() : str("");
+}
+
+// the level's start: who came with you from the last one
+void G_Squad_LevelStart(void)
+{
+    squadNumPending  = 0;
+    squadSteadySince = -1;
+    squadHold        = false;
+    memset(squadHeld, 0, sizeof(squadHeld));
+    squadOwnCarry = Squad_OwnCarry();
+    if (!Squad_On()) {
+        return;
+    }
+    ScriptVariable *to = game.Vars()->GetVariable("brutal_squad_to"), *v = game.Vars()->GetVariable("brutal_squad");
+    ScriptVariable *came = game.Vars()->GetVariable("brutal_squad_arrived");
+    if (!to || !v || (came && came->intValue())) {
+        return; // (none, or they're here already: a save of this level, made after they came)
+    }
+    str map = Squad_Map(level.mapname.c_str());
+    if (Q_stricmp(Squad_Map(to->stringValue().c_str()).c_str(), map.c_str())) {
+        return; // (they were for another level: a save loaded, a level skipped)
+    }
+    str        s = v->stringValue();
+    const char *p = s.c_str();
+    while (*p && squadNumPending < SQUAD_MAX) {
+        char f[3][MAX_QPATH];
+        for (int k = 0; k < 3; k++) {
+            const char *e = strchr(p, '|');
+            if (!e) {
+                e = p + strlen(p);
+            }
+            Q_strncpyz(f[k], p, Q_min((int)(e - p) + 1, (int)sizeof(f[k])));
+            p = *e ? e + 1 : e;
+        }
+        if (f[0][0]) {
+            squadPending[squadNumPending].model = f[0];
+            squadPending[squadNumPending].head  = f[1];
+            squadPending[squadNumPending].skin  = f[2];
+            squadNumPending++;
+        }
+    }
+    gi.Printf("squad: %d of your men came with you to %s\n", squadNumPending, map.c_str());
+}
+
+// the level's end (G_BeginIntermission): who goes with you to the next
+void G_Squad_LevelEnd(const char *next)
+{
+    Player *pl = (Player *)G_GetEntity(0);
+    str     s;
+    int     n = 0;
+
+    if (!Squad_On() || !pl || !pl->IsSubclassOfPlayer() || !next || !*next) {
+        return;
+    }
+    if (!Q_stricmp(Squad_Map(next).c_str(), Squad_Map(level.mapname.c_str()).c_str())) {
+        // (the level started over, as when you die: those who came with you come again)
+        game.Vars()->SetVariable("brutal_squad_arrived", 0);
+        return;
+    }
+    game.Vars()->SetVariable("brutal_squad_to", "");
+    game.Vars()->SetVariable("brutal_squad_arrived", 0);
+    if (Squad_OwnCarry() != squadOwnCarry) {
+        gi.Printf("squad: this level takes its own men on\n");
+        return;
+    }
+    for (int i = 0; i < globals.num_entities && n < SQUAD_MAX; i++) {
+        gentity_t *ed = &g_entities[i];
+        if (!ed->inuse || !ed->entity || !Cure_Ally(ed->entity)) {
+            continue;
+        }
+        Actor *a = (Actor *)ed->entity;
+        if (a->IsDead() || a->health <= 0 || G_HitReact_Downed(a) || a->GetVehicle() || a->GetTurret()) {
+            continue;
+        }
+        curePatient_t *q = Cure_Patient(a, false);
+        if ((q && q->down) || (a->origin - pl->origin).length() > 2000 || !a->model.length()) {
+            continue;
+        }
+        s += va("%s|%s|%s|", a->model.c_str(), a->m_csHeadModel ? Director.GetString(a->m_csHeadModel).c_str() : "",
+                a->m_csHeadSkin ? Director.GetString(a->m_csHeadSkin).c_str() : "");
+        n++;
+    }
+    // (the next level's name as the level will have it: the bsp's name, without the folder or .bsp)
+    str to = Squad_Map(next);
+    game.Vars()->SetVariable("brutal_squad", s.c_str());
+    game.Vars()->SetVariable("brutal_squad_to", to.c_str());
+    gi.Printf("squad: %d of your men go with you to %s\n", n, to.c_str());
+}
+
+static void Squad_Arrive(Player *p)
+{
+    Vector fwd, right;
+    AngleVectors(Vector(0, p->angles[1], 0), fwd, right, NULL);
+    for (int i = 0; i < squadNumPending; i++) {
+        // (behind you, side by side, where there's room for a man and floor under him)
+        Vector spot = p->origin - fwd * (80 + 48 * (i / 2)) + right * ((i & 1) ? 44.0f : -44.0f);
+        trace_t tr = G_Trace(p->origin + Vector(0, 0, 16), Vector(-16, -16, 0), Vector(16, 16, 72), spot + Vector(0, 0, 16), p,
+                             MASK_PLAYERSOLID, false, "Squad_Arrive");
+        spot = tr.endpos;
+        tr   = G_Trace(spot, Vector(-16, -16, 0), Vector(16, 16, 72), spot - Vector(0, 0, 128), p, MASK_PLAYERSOLID, false, "Squad_Arrive");
+        if (tr.startsolid || tr.fraction >= 1) {
+            spot = p->origin; // (no room: at your back, they step off)
+        } else {
+            spot = tr.endpos;
+        }
+        Event ev;
+        ev.AddString(squadPending[i].model);
+        ev.AddString(squadPending[i].head);
+        ev.AddString(squadPending[i].skin);
+        ev.AddVector(spot);
+        ev.AddVector(Vector(0, p->angles[1], 0));
+        Director.ExecuteThread("global/brutal_squad.scr", "arrive", ev);
+    }
+    gi.SendServerCommand(0, "print \"" HUD_MESSAGE_YELLOW "%d of your men are with you\n\"", squadNumPending);
+    squadNumPending = 0;
+    game.Vars()->SetVariable("brutal_squad_arrived", 1);
+}
+
+void G_Squad_Think(Player *p)
+{
+    if (!p || g_gametype->integer != GT_SINGLE_PLAYER) {
+        return;
+    }
+    if (squadNumPending > 0) {
+        // (once you're on your feet on the ground, free, out of any vehicle or scene, for two seconds)
+        const bool free = level.time > 3 && !level.playerfrozen && !level.cinematic && !p->GetVehicle() && !p->GetTurret()
+                       && p->client && p->client->ps.groundEntityNum != ENTITYNUM_NONE && !p->IsDead();
+        if (!free) {
+            squadSteadySince = -1;
+        } else if (squadSteadySince < 0) {
+            squadSteadySince = level.time;
+        } else if (level.time - squadSteadySince > 2) {
+            Squad_Arrive(p);
+        }
+    }
+    if (!Squad_OrdersOn() && !squadHold) {
+        return;
+    }
+    for (int i = 0; i < globals.num_entities; i++) {
+        gentity_t *ed = &g_entities[i];
+        if (!ed->inuse || !ed->entity || !Cure_Ally(ed->entity)) {
+            continue;
+        }
+        Actor    *a  = (Actor *)ed->entity;
+        const int id = (int)(ed->spawntime * 1000.0f) + 1;
+        if (squadHold) {
+            if (a->m_bDesiredEnableEnemy || a->m_bEnableEnemy) {
+                a->m_bDesiredEnableEnemy = false;
+                a->UpdateEnableEnemy();
+                if (squadHeld[i] != id) {
+                    gi.DPrintf("squad: %d holds his fire\n", i);
+                }
+                squadHeld[i] = id;
+            }
+        } else if (squadHeld[i]) {
+            if (squadHeld[i] == id) {
+                a->m_bDesiredEnableEnemy = true;
+                a->UpdateEnableEnemy();
+            }
+            squadHeld[i] = 0;
+        }
+    }
+}
+
+// "brutalorder": hold fire, or fire at will
+static bool Squad_Order(void)
+{
+    if (!Squad_OrdersOn()) {
+        gi.SendServerCommand(0, "print \"Orders to your men are off: tick them in the launcher's options or Mod Features.\n\"");
+        return true;
+    }
+    squadHold = !squadHold;
+    gi.Printf("squad: hold fire %d\n", squadHold ? 1 : 0);
+    gi.SendServerCommand(0, "print \"" HUD_MESSAGE_YELLOW "%s\n\"", squadHold ? "Your men: hold your fire" : "Your men: fire at will");
+    return true;
+}
+
 qboolean G_Cure_ClientCommand(gentity_t *ent, const char *cmd)
 {
+    if (!Q_stricmp(cmd, "brutalorder")) {
+        return Squad_Order();
+    }
     Player *p;
 
     if (!Q_stricmp(cmd, "curehit")) {
@@ -928,6 +1175,14 @@ out of the fight, and bleeds; treated in time (every wound's steps done) he gets
 every wound gone. Left, he dies when his blood runs out. Sentient::ArmorDamage asks, at health 0.
 =================
 */
+extern float g_brutalBlastShare; // weaputils.cpp
+
+static bool Cure_IsBlast(int mod)
+{
+    return mod == MOD_EXPLOSION || mod == MOD_EXPLODEWALL || mod == MOD_GRENADE || mod == MOD_ROCKET || mod == MOD_LANDMINE
+        || mod == MOD_AAGUN;
+}
+
 bool G_Cure_SaveAlly(Actor *a, Entity *attacker, int mod, int location)
 {
     curePatient_t *q;
@@ -937,8 +1192,22 @@ bool G_Cure_SaveAlly(Actor *a, Entity *attacker, int mod, int location)
     if (cureKilling || !G_Cure_On() || !a || !Cure_Ally(a) || a->IsDead()) {
         return false;
     }
-    if (location == HITLOC_HEAD || location == HITLOC_HELMET || mod == MOD_TELEFRAG || mod == MOD_LAVA || mod == MOD_CRUSH) {
-        return false; // (a head shot, or nothing left to save)
+    if (mod == MOD_TELEFRAG || mod == MOD_LAVA) {
+        return false; // (nothing left to save)
+    }
+    // Only a round through the head, one through the heart, or a blast right on him kills one of ours. A death
+    // the level's script deals (no one shooting: the world) he lives through too, down and to be saved.
+    const bool scripted = !attacker || attacker == world;
+    if (!scripted) {
+        if (location == HITLOC_HEAD || location == HITLOC_HELMET || G_HitReact_HeartShot(a)) {
+            return false;
+        }
+        if (Cure_IsBlast(mod) && g_brutalBlastShare >= Cure_BlastDirect()) {
+            return false;
+        }
+        if (mod == MOD_CRUSH) {
+            return false;
+        }
     }
     if (!(q = Cure_Patient(a, true))) {
         return false;
