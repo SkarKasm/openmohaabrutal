@@ -300,6 +300,12 @@ def main():
         for name in ('za_skeleton.obj', 'za_organs.obj', 'SOURCES.txt'):      # Z-Anatomy's bones and organs (zanatomy/make_za.py)
             with open(os.path.join(HERE, 'zanatomy', name), 'rb') as f:
                 z.writestr('models/brutalgore/' + (name if name != 'SOURCES.txt' else 'ZA-SOURCES.txt'), f.read())
+        # the aidman's kit in the treatment animations (kit/make_kit.py makes these)
+        kit = os.path.join(HERE, 'kit')
+        z.writestr('models/brutalgore/kit_meshes.txt', open(os.path.join(kit, 'kit_meshes.txt'), 'rb').read())
+        for name in sorted(os.listdir(kit)):
+            if name.endswith('.tga'):
+                z.writestr('textures/brutalgore/kit/' + name, open(os.path.join(kit, name), 'rb').read())
         for name, to in (('dog.obj', 'dog.obj'), ('SOURCES.txt', 'DOG-SOURCES.txt')):      # and inside the dogs (dog/make_dog.py)
             with open(os.path.join(HERE, 'dog', name), 'rb') as f:
                 z.writestr('models/brutalgore/' + to, f.read())

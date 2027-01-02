@@ -319,6 +319,21 @@ unchecked_shader "textures/menu/checkbox_unchecked"
 resource
 CheckBox
 {
+title "Real medical kit"
+name "cg_cureKit"
+rect 420 416 210 24
+fgcolor 1.00 1.00 1.00 1.00
+bgcolor 0.00 0.00 0.00 0.00
+borderstyle "NONE"
+font "facfont-20"
+linkcvar "cg_cureKit"
+checked_shader "textures/menu/checkbox_checked"
+unchecked_shader "textures/menu/checkbox_unchecked"
+}
+
+resource
+CheckBox
+{
 title "Treatment animations"
 name "cg_cureAnim"
 rect 116 448 210 24

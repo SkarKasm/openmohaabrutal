@@ -55,6 +55,7 @@ const BrutalOption brutalOptions[] = {
     {"cg_goreAnatomy",       "Z-Anatomy bones and organs (off: the old ones)",    1},
     {"cg_goreTissue",        "Z-Anatomy muscles and big vessels, torn and named", 1},
     {"cg_cureAnim",          "Treatment animations at the wound (medical menu)", 1},
+    {"cg_cureKit",           "Real 1944 medical kit models in the treatments", 1},
     {"g_squadCarry",         "Your men go with you into the next level",          1},
     {"g_squadOrders",        "Hold fire order for your men (B)",                  1},
 };

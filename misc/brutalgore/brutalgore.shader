@@ -274,3 +274,152 @@ brutalgore/hudspot
 		blendFunc blend
 	}
 }
+
+// the aidman's kit in the treatment animations (misc/brutalgore/kit/make_kit.py: made here, textures drawn there), lit by the game
+brutalgore/kit_steel
+{
+	cull none
+	{
+		map textures/brutalgore/kit/kit_steel.tga
+		rgbGen vertex
+	}
+}
+brutalgore/kit_steeldark
+{
+	cull none
+	{
+		map textures/brutalgore/kit/kit_steeldark.tga
+		rgbGen vertex
+	}
+}
+brutalgore/kit_insert
+{
+	cull none
+	{
+		map textures/brutalgore/kit/kit_insert.tga
+		rgbGen vertex
+	}
+}
+brutalgore/kit_alu
+{
+	cull none
+	{
+		map textures/brutalgore/kit/kit_alu.tga
+		rgbGen vertex
+	}
+}
+brutalgore/kit_cap
+{
+	cull none
+	{
+		map textures/brutalgore/kit/kit_cap.tga
+		rgbGen vertex
+	}
+}
+brutalgore/kit_rubber
+{
+	cull none
+	{
+		map textures/brutalgore/kit/kit_rubber.tga
+		rgbGen vertex
+	}
+}
+brutalgore/kit_wood
+{
+	cull none
+	{
+		map textures/brutalgore/kit/kit_wood.tga
+		rgbGen vertex
+	}
+}
+brutalgore/kit_cotton
+{
+	cull none
+	{
+		map textures/brutalgore/kit/kit_cotton.tga
+		rgbGen vertex
+	}
+}
+brutalgore/kit_paper
+{
+	cull none
+	{
+		map textures/brutalgore/kit/kit_paper.tga
+		rgbGen vertex
+	}
+}
+brutalgore/kit_canteen
+{
+	cull none
+	{
+		map textures/brutalgore/kit/kit_canteen.tga
+		rgbGen vertex
+	}
+}
+brutalgore/kit_plasma
+{
+	cull none
+	{
+		map textures/brutalgore/kit/kit_plasma.tga
+		rgbGen vertex
+	}
+}
+brutalgore/kit_plasmalabel
+{
+	cull none
+	{
+		map textures/brutalgore/kit/kit_plasmalabel.tga
+		rgbGen vertex
+	}
+}
+brutalgore/kit_syrette
+{
+	cull none
+	{
+		map textures/brutalgore/kit/kit_syrette.tga
+		rgbGen vertex
+	}
+}
+brutalgore/kit_ointment
+{
+	cull none
+	{
+		map textures/brutalgore/kit/kit_ointment.tga
+		rgbGen vertex
+	}
+}
+brutalgore/kit_sulfa
+{
+	cull none
+	{
+		map textures/brutalgore/kit/kit_sulfa.tga
+		rgbGen vertex
+	}
+}
+brutalgore/kit_gauze
+{
+	cull none
+	{
+		map textures/brutalgore/kit/kit_gauze.tga
+		rgbGen vertex
+	}
+}
+brutalgore/kit_dressing
+{
+	cull none
+	{
+		map textures/brutalgore/kit/kit_dressing.tga
+		rgbGen vertex
+	}
+}
+brutalgore/kit_glass
+{
+	cull none
+	sort additive
+	{
+		map textures/brutalgore/kit/kit_glass.tga
+		blendFunc GL_SRC_ALPHA GL_ONE_MINUS_SRC_ALPHA
+		rgbGen vertex
+		alphaGen vertex
+	}
+}

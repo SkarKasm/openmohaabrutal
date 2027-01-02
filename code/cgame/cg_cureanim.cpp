@@ -30,6 +30,7 @@ from the game or anyone else. The steps (ccSteps in cg_cure.cpp):
 
 #include <math.h>
 #include <vector>
+#include <string>
 
 namespace {
 
@@ -87,6 +88,8 @@ inline void ToWorld(const V &p, float *xyz)
     xyz[0] = w.x, xyz[1] = w.y, xyz[2] = w.z;
 }
 int       caPolys;
+// the kit's models: design units a centimetre (a little over life size beside his hands, so they read at a glance)
+const float KIT_K = 0.5f;
 const int CA_MAX_POLYS = 2000;
 
 const V SKIN = {0.84f, 0.64f, 0.51f}, SLEEVE = {0.35f, 0.34f, 0.21f}, CUFF = {0.28f, 0.27f, 0.17f}, STEEL = {0.70f, 0.72f, 0.75f},
@@ -279,6 +282,9 @@ void Patch(V c, V n, V e1, float r1, float r2, V col, int sides = 8, float ragge
     }
 }
 
+void QuadT(qhandle_t sh, V a, V b, V c, V d, float u0, float u1, float v0, float v1);
+qhandle_t caPadTex, caStripTex; // (a pad's top, a bandage's turns: woven, where the kit is drawn)
+
 // a pad on him (gauze, a dressing, tape): middle c, half-sizes along e1 and e2, thick, bent to lie on him
 void Pad(V c, V e1, V e2, float thick, V col)
 {
@@ -295,7 +301,11 @@ void Pad(V c, V e1, V e2, float thick, V col)
     }
     for (int i = 0; i < N; i++) {
         for (int j = 0; j < N; j++) {
-            Quad(top[i][j], top[i + 1][j], top[i + 1][j + 1], top[i][j + 1], col, 0.05f);
+            if (caPadTex) {
+                QuadT(caPadTex, top[i][j], top[i + 1][j], top[i + 1][j + 1], top[i][j + 1], (float)i / N, (float)(i + 1) / N, (float)j / N, (float)(j + 1) / N);
+            } else {
+                Quad(top[i][j], top[i + 1][j], top[i + 1][j + 1], top[i][j + 1], col, 0.05f);
+            }
         }
         Quad(top[i][0], top[i + 1][0], bot[i + 1][0], bot[i][0], col * 0.92f);
         Quad(top[i][N], top[i + 1][N], bot[i + 1][N], bot[i][N], col * 0.92f);
@@ -310,8 +320,210 @@ void Strip(const V *pts, const V *nrm, int n, float w, V col)
     for (int i = 0; i + 1 < n; i++) {
         V d  = pts[i + 1] - pts[i];
         V s0 = Norm(Cross(nrm[i], d)) * (w * 0.5f), s1 = Norm(Cross(nrm[i + 1], d)) * (w * 0.5f);
-        Quad(pts[i] - s0, pts[i] + s0, pts[i + 1] + s1, pts[i + 1] - s1, col, 0.05f);
+        if (caStripTex) {
+            QuadT(caStripTex, pts[i] - s0, pts[i] + s0, pts[i + 1] + s1, pts[i + 1] - s1, 0, 1, i * 0.3f, (i + 1) * 0.3f);
+        } else {
+            Quad(pts[i] - s0, pts[i] + s0, pts[i + 1] + s1, pts[i + 1] - s1, col, 0.05f);
+        }
     }
+}
+
+// ----------------------------------------------------------------------------- the aidman's kit
+// The tools as models (misc/brutalgore/kit/make_kit.py: each made here from the real 1944 item's measurements,
+// in centimetres, its labels drawn there too), read from models/brutalgore/kit_meshes.txt; each part has its own
+// textured shader, lit here corner by corner. cg_cureKit 0 (or no file) draws the simpler tools of v0.63.
+struct KitVert {
+    V     p, n;
+    float u, v;
+};
+struct KitPart {
+    qhandle_t            sh;
+    float                shine;
+    bool                 label; // (squeezed with the tube: the syrette's)
+    std::vector<int>     first, count;
+    std::vector<KitVert> v;
+    char                 shName[24];
+};
+struct KitMesh {
+    char                 name[24];
+    std::vector<KitPart> parts;
+};
+std::vector<KitMesh> kitMeshes;
+int                  kitState;      // 0 not read, 1 read, -1 none
+float                kitSquash = 0; // (the syrette, squeezed flat as it empties: its tube, behind x -0.2)
+float                kitClipX  = 1e9f; // (the plasma's level: nothing of the liquid above it)
+const char          *kitHide   = NULL; // (a part not drawn: the syrette's needle cover once off, the canteen's cap)
+
+bool KitOn()
+{
+    if (!cgi.Cvar_Get("cg_cureKit", "1", CVAR_ARCHIVE)->integer) {
+        return false;
+    }
+    if (kitState == 0) {
+        kitState = -1;
+        void *buf = NULL;
+        long  len = cgi.FS_ReadFile("models/brutalgore/kit_meshes.txt", &buf, qtrue);
+        if (len > 0 && buf) {
+            std::string txt((const char *)buf, len);
+            cgi.FS_FreeFile(buf);
+            const char *c = txt.c_str();
+            KitMesh    *m = NULL;
+            KitPart    *pt = NULL;
+            int         polysLeft = 0;
+            char        line[256];
+            while (*c) {
+                int n = 0;
+                while (c[n] && c[n] != '\n' && n < 255) {
+                    line[n] = c[n];
+                    n++;
+                }
+                line[n] = 0;
+                c += n;
+                if (*c == '\n') {
+                    c++;
+                }
+                if (!strncmp(line, "mesh ", 5)) {
+                    kitMeshes.push_back(KitMesh());
+                    m = &kitMeshes.back();
+                    Q_strncpyz(m->name, line + 5, sizeof(m->name));
+                    pt = NULL;
+                } else if (!strncmp(line, "part ", 5) && m) {
+                    char sh[64];
+                    if (sscanf(line + 5, "%63s %d", sh, &polysLeft) != 2) {
+                        continue;
+                    }
+                    m->parts.push_back(KitPart());
+                    pt        = &m->parts.back();
+                    pt->sh    = cgi.R_RegisterShader(va("brutalgore/%s", sh));
+                    pt->shine = !strcmp(sh, "kit_steel") ? 0.75f : !strcmp(sh, "kit_glass") ? 0.9f : !strcmp(sh, "kit_alu") ? 0.5f
+                              : !strcmp(sh, "kit_steeldark") || !strcmp(sh, "kit_cap") || !strcmp(sh, "kit_ointment") ? 0.3f
+                              : !strcmp(sh, "kit_syrette") ? 0.45f : 0.0f;
+                    pt->label = !strcmp(sh, "kit_syrette") || !strcmp(sh, "kit_ointment");
+                    Q_strncpyz(pt->shName, sh, sizeof(pt->shName));
+                } else if (pt && line[0] && !strchr(line, ' ')) {
+                    int cnt = atoi(line);
+                    pt->first.push_back((int)pt->v.size());
+                    pt->count.push_back(cnt);
+                } else if (pt && line[0]) {
+                    KitVert k;
+                    if (sscanf(line, "%f %f %f %f %f %f %f %f", &k.p.x, &k.p.y, &k.p.z, &k.n.x, &k.n.y, &k.n.z, &k.u, &k.v) == 8) {
+                        pt->v.push_back(k);
+                    }
+                }
+            }
+            if (!kitMeshes.empty()) {
+                kitState = 1;
+            }
+        }
+        if (kitState < 0) {
+            cgi.Printf("cureanim: no kit models (models/brutalgore/kit_meshes.txt), the plain tools drawn\n");
+        }
+    }
+    return kitState > 0;
+}
+
+// a model of the kit at o, its own x along ax, y along ay, z along az (the three square), its centimetres
+// KIT_K design units each times scale
+void Kit(const char *name, V o, V ax, V ay, V az, float scale = 1, float fade = 1)
+{
+    if (caNoDraw || !KitOn()) {
+        return;
+    }
+    const KitMesh *m = NULL;
+    for (auto &k : kitMeshes) {
+        if (!strcmp(k.name, name)) {
+            m = &k;
+        }
+    }
+    if (!m) {
+        return;
+    }
+    const float k = KIT_K * scale;
+    polyVert_t  pv[8];
+    for (auto &pt : m->parts) {
+        if (kitHide && !strcmp(pt.shName, kitHide)) {
+            continue;
+        }
+        for (size_t f = 0; f < pt.first.size(); f++) {
+            int n = pt.count[f];
+            if (n < 3 || n > 8 || caPolys >= CA_MAX_POLYS) {
+                continue;
+            }
+            V wp[8], wn[8];
+            for (int i = 0; i < n; i++) {
+                const KitVert &kv = pt.v[pt.first[f] + i];
+                V              p = kv.p, nn = kv.n;
+                if (pt.label && kitSquash > 0 && p.x < -0.2f) {
+                    p.z *= 1 - 0.7f * kitSquash;
+                }
+                if (p.x > kitClipX) {
+                    p.x = kitClipX;
+                }
+                wp[i] = o + (ax * p.x + ay * p.y + az * p.z) * k;
+                wn[i] = Norm(ax * nn.x + ay * nn.y + az * nn.z);
+            }
+            V     face = Cross(wp[1] - wp[0], wp[2] - wp[0]);
+            float flip = Dot(face, caEye - wp[0]) < 0 ? -1.0f : 1.0f;
+            (void)flip;
+            for (int i = 0; i < n; i++) {
+                const KitVert &kv    = pt.v[pt.first[f] + i];
+                V              nr    = wn[i];
+                V              toEye = Norm(caEye - wp[i]);
+                if (Dot(nr, toEye) < 0) {
+                    nr = nr * -1;
+                }
+                float lit  = 0.45f + 0.6f * Q_max(0.0f, Dot(nr, caLight)) + 0.1f * Q_max(0.0f, Dot(nr, toEye));
+                V     half = Norm(caLight + toEye);
+                float spec = pt.shine > 0 ? pt.shine * powf(Q_max(0.0f, Dot(nr, half)), 28.0f) : 0.0f;
+                ToWorld(wp[i], pv[i].xyz);
+                pv[i].st[0] = kv.u;
+                pv[i].st[1] = kv.v;
+                for (int c = 0; c < 3; c++) {
+                    float x           = (lit + spec) * 255;
+                    pv[i].modulate[c] = (byte)(x > 255 ? 255 : x < 0 ? 0 : x);
+                }
+                pv[i].modulate[3] = (byte)(255 * Clamp01(fade));
+            }
+            if (cgi.R_AddPolyToScene(pt.sh, n, pv, 0)) {
+                caPolys++;
+            }
+        }
+    }
+}
+
+// a textured face of four corners (a dressing's top, a label), its texture from (0,0) to (1,1)
+void QuadT(qhandle_t sh, V a, V b, V c, V d, float u0, float u1, float v0, float v1)
+{
+    if (caNoDraw || caPolys >= CA_MAX_POLYS) {
+        return;
+    }
+    V          p[4] = {a, b, c, d};
+    float      st[4][2] = {{u0, v0}, {u1, v0}, {u1, v1}, {u0, v1}};
+    polyVert_t pv[4];
+    V          nrm = Norm(Cross(b - a, c - a));
+    V          mid = (a + c) * 0.5f;
+    if (Dot(nrm, caEye - mid) < 0) {
+        nrm = nrm * -1;
+    }
+    float lit = 0.45f + 0.6f * Q_max(0.0f, Dot(nrm, caLight));
+    for (int i = 0; i < 4; i++) {
+        ToWorld(p[i], pv[i].xyz);
+        pv[i].st[0] = st[i][0];
+        pv[i].st[1] = st[i][1];
+        for (int k = 0; k < 3; k++) {
+            float x           = lit * 255;
+            pv[i].modulate[k] = (byte)(x > 255 ? 255 : x);
+        }
+        pv[i].modulate[3] = 255;
+    }
+    if (cgi.R_AddPolyToScene(sh, 4, pv, 0)) {
+        caPolys++;
+    }
+}
+
+qhandle_t KitShader(const char *name)
+{
+    return KitOn() ? cgi.R_RegisterShader(va("brutalgore/%s", name)) : 0;
 }
 
 // ----------------------------------------------------------------------------- hands
@@ -473,6 +685,27 @@ void Forceps(V grip, V dir, V across, float open, float len = 4.2f, bool holder 
             Tube(hinge, ring, 0.08f, 0.08f, 4, STEEL, 0.8f);
         }
     }
+}
+
+bool KitOn();
+void Kit(const char *name, V o, V ax, V ay, V az, float scale, float fade);
+// the kit's forceps (or needle holder): tips at tip, pointing dir, the jaws opening across `across`; where the
+// fingers go, the rings, comes back
+V KitForceps(V tip, V dir, V across, float open, bool holder)
+{
+    const float k = KIT_K;
+    dir    = Norm(dir);
+    across = Norm(across - dir * Dot(across, dir));
+    V           up    = Cross(dir, across);
+    const float joint = 9.0f, tipX = holder ? 12.5f : 14.3f;
+    V           hinge = tip - dir * ((tipX - joint) * k);
+    float       th    = 0.03f + 0.2f * open;
+    for (int j = 0; j < 2; j++) {
+        float a  = j ? th : -th;
+        V     ax = Turn(dir, up, a), ay = Turn(across, up, a) * (j ? -1.0f : 1.0f);
+        Kit(holder ? "holder" : "forceps", hinge - ax * (joint * k), ax, ay, Norm(Cross(ax, ay)), 1, 1);
+    }
+    return hinge - dir * ((joint + 0.2f) * k);
 }
 
 // a round as drawn out: a lead nose on a copper-brown jacket
@@ -834,7 +1067,11 @@ void Extract(const Site &s, float t, int seed)
     V dir      = Norm(Lerp(Norm(in * 0.5f + caRight * -0.85f + V {0, 0, -1} * 0.1f), Norm(in * 0.15f + caRight * -0.9f), show));
     float L    = 4.2f;
     V grip     = tip - dir * L;
-    Forceps(grip, dir, Norm(Cross(dir, s.out)), open);
+    if (KitOn()) {
+        grip = KitForceps(tip, dir, Norm(Cross(dir, s.out)), open, false);
+    } else {
+        Forceps(grip, dir, Norm(Cross(dir, s.out)), open);
+    }
     ToolHand(s, grip, dir, 0.75f - 0.2f * open);
     // the round in the jaws, from the moment they close on it
     if (t >= 0.55f) {
@@ -864,8 +1101,15 @@ void Iodine(const Site &s, float t, int seed)
     V dir     = Norm(s.out * -0.45f + caRight * -0.85f + V {0, 0, -1} * 0.15f);
     // the swab: a stick with a brown tip
     V g = tip - dir * 3.0f;
-    Tube(g - dir * 0.6f, tip - dir * 0.3f, 0.09f, 0.08f, 4, V {0.78f, 0.66f, 0.45f});
-    Tube(tip - dir * 0.55f, tip, 0.26f, 0.2f, 5, IODINE * 0.9f, 0, true);
+    if (KitOn()) {
+        V e1, e2;
+        Across(dir, e1, e2);
+        Kit("swab", tip - dir * (1.32f * KIT_K), dir, e1, e2, 1, 1);
+        g = tip - dir * (6.3f * KIT_K);
+    } else {
+        Tube(g - dir * 0.6f, tip - dir * 0.3f, 0.09f, 0.08f, 4, V {0.78f, 0.66f, 0.45f});
+        Tube(tip - dir * 0.55f, tip, 0.26f, 0.2f, 5, IODINE * 0.9f, 0, true);
+    }
     ToolHand(s, g, dir, 0.9f);
 }
 
@@ -889,8 +1133,14 @@ void Sulfa(const Site &s, float t, int seed)
     V mouth   = s.at + s.out * (3.2f + 5 * (1 - in) + tap) + caRight * (1.0f + 4 * (1 - in)) + s.along * (s.limb ? -0.6f : 0.6f);
     V dir     = Norm(s.out * -0.7f + caRight * -0.5f);
     V c       = mouth - dir * 1.5f;
-    Box(c, dir * 1.5f, s.side * 0.9f, Norm(Cross(dir, s.side)) * 0.12f, V {0.86f, 0.84f, 0.76f});
-    Box(c + Norm(Cross(dir, s.side)) * 0.13f, dir * 0.8f, s.side * 0.6f, Norm(Cross(dir, s.side)) * 0.01f, V {0.55f, 0.15f, 0.1f}); // (its print)
+    if (KitOn()) {
+        V sd = Norm(s.side - dir * Dot(s.side, dir));
+        Kit("sulfa", mouth - dir * (4.6f * KIT_K), dir, sd, Norm(Cross(dir, sd)), 1, 1);
+        c = mouth - dir * (5.5f * KIT_K);
+    } else {
+        Box(c, dir * 1.5f, s.side * 0.9f, Norm(Cross(dir, s.side)) * 0.12f, V {0.86f, 0.84f, 0.76f});
+        Box(c + Norm(Cross(dir, s.side)) * 0.13f, dir * 0.8f, s.side * 0.6f, Norm(Cross(dir, s.side)) * 0.01f, V {0.55f, 0.15f, 0.1f}); // (its print)
+    }
     // the powder falling
     for (int i = 0; i < 10 && t > 0.15f && t < 0.9f; i++) {
         float ph = fmodf(t * 5 + i * 0.1f, 1.0f);
@@ -916,13 +1166,26 @@ void StopBleeding(const Site &s, float t, int seed)
             pts[i]  = Around(s, a, h, tight + 0.05f);
             nrm[i]  = Norm(pts[i] - (s.centre + s.along * h));
         }
+        caStripTex = KitShader("kit_dressing");
         Strip(pts, nrm, Q_min(n + 1, m + 1), 1.3f, KHAKI);
+        caStripTex = 0;
+        if (KitOn()) {
+            // (its buckle, where the band starts)
+            V st0 = Around(s, 0.0f, h, tight + 0.12f), no = Norm(st0 - (s.centre + s.along * h));
+            V bd  = Norm(Cross(no, s.along));
+            Kit("buckle", st0 - bd * (0.7f * KIT_K), bd, s.along, no, 1, 1);
+        }
         // its stick, at the front, turned
         V c = Around(s, 0, h, tight + 0.35f);
         if (wrap > 0.9f) {
             float a   = turn * 2 * 2 * M_PI;
             V     d   = Turn(s.side, s.out, a);
-            Tube(c - d * 1.6f, c + d * 1.6f, 0.17f, 0.17f, 5, V {0.45f, 0.33f, 0.2f});
+            if (KitOn()) {
+                V ay = Norm(Cross(s.out, d));
+                Kit("windlass", c, d, ay, Norm(Cross(d, ay)), 1, 1);
+            } else {
+                Tube(c - d * 1.6f, c + d * 1.6f, 0.17f, 0.17f, 5, V {0.45f, 0.33f, 0.2f});
+            }
             // (the twist it makes in the band)
             Ball(c - s.out * 0.15f, 0.45f, KHAKI * 0.85f);
             Hand r;
@@ -963,7 +1226,9 @@ void StopBleeding(const Site &s, float t, int seed)
         Wound(s, 1.0f, seed, 1.0f - Phase(t, 0.5f, 0.95f));
         float in = Phase(t, 0.0f, 0.25f), press = t > 0.3f ? 0.5f + 0.5f * sinf(t * 18) : 0;
         V     c  = s.at + s.out * (0.3f + 6 * (1 - in) - 0.15f * press) + caRight * (3 * (1 - in));
+        caPadTex = KitShader("kit_gauze");
         Pad(c, s.along * 1.7f, s.side * 1.7f, 0.28f, GAUZE);
+        caPadTex = 0;
         if (t > 0.45f) {
             Patch(c + s.out * 0.29f, s.out, s.along, 0.9f * Phase(t, 0.45f, 1.0f), 0.8f * Phase(t, 0.45f, 1.0f), BLOOD, 8, 0.4f, seed);
         }
@@ -1006,13 +1271,18 @@ void Suture(const Site &s, float t, int seed)
     {
         V    tip = s.at + s.out * 0.3f - w * 0.55f + u * (-0.9f + 1.8f * (Q_min(k, NS - 1) + 0.5f) / NS);
         V    dir = Norm(s.out * -0.35f + caRight * 0.9f + V {0, 0, -1} * 0.1f);
-        Forceps(tip - dir * 3.4f, dir, u, 0.1f, 3.4f);
+        V    rings = tip - dir * 3.4f;
+        if (KitOn()) {
+            rings = KitForceps(tip, dir, u, 0.1f, false);
+        } else {
+            Forceps(rings, dir, u, 0.1f, 3.4f);
+        }
         Hand l;
         l.left  = true;
         l.fwd   = dir;
         V b     = Norm(s.out * 0.8f + V {0, 0, 1} * 0.5f + caRight * 0.2f);
         l.back  = Norm(b - dir * Dot(b, dir));
-        l.wrist = WristFor(tip - dir * 3.4f, l.fwd, l.back, true);
+        l.wrist = WristFor(rings, l.fwd, l.back, true);
         l.pinch = 0.75f;
         l.curl  = 0.35f;
         l.elbow = l.wrist - dir * 6 + s.out * 5 - caRight * 3.5f;
@@ -1054,8 +1324,13 @@ void Suture(const Site &s, float t, int seed)
         // the needle holder clamps the needle near its eye
         V hold = pts[4];
         V dir  = Norm(s.out * -0.35f + caRight * -0.9f);
-        Forceps(hold - dir * 4.0f, dir, s.out, 0.05f, 4.0f, true);
-        ToolHand(s, hold - dir * 4.0f, dir, 0.7f);
+        V hr = hold - dir * 4.0f;
+        if (KitOn()) {
+            hr = KitForceps(hold, dir, s.out, 0.05f, true);
+        } else {
+            Forceps(hr, dir, s.out, 0.05f, 4.0f, true);
+        }
+        ToolHand(s, hr, dir, 0.7f);
         (void)point;
     } else {
         ToolHand(s, s.at + s.out * 6 + caRight * 4, Norm(s.out * -0.5f - caRight * 0.8f), 0.7f);
@@ -1091,8 +1366,11 @@ void Dress(const Site &s, float t, int seed)
     if (!s.limb) {
         e1 = s.side, e2 = s.along;
     }
+    caPadTex = KitShader("kit_gauze");
     Pad(c, e1 * 1.9f, e2 * 1.7f, 0.3f, GAUZE);
+    caPadTex = KitShader("kit_dressing");
     Pad(c + s.out * 0.33f, e1 * 1.95f, e2 * 0.5f, 0.03f, KHAKI); // (its tails across it)
+    caPadTex = 0;
     if (t < 0.35f) {
         ToolHand(s, c + caRight * 1.9f + s.out * 0.2f, Norm(caRight * -0.9f - s.out * 0.2f), 0.9f);
         SteadyingHand(s, t, 0);
@@ -1101,7 +1379,9 @@ void Dress(const Site &s, float t, int seed)
     // and its tails wound round and tied
     V   end;
     float got = Phase(t, 0.38f, 0.92f);
+    caStripTex = KitShader("kit_dressing");
     BandageTurns(s, s.limb ? -1.6f : -1.3f, s.limb ? 1.6f : 1.3f, s.limb ? 2.5f : 1.2f, got, 0.38f, KHAKI, &end);
+    caStripTex = 0;
     Hand r;
     V    o  = Norm(end - (s.centre + s.along * Dot(end - s.centre, s.along)));
     r.fwd   = Norm(Cross(s.along, o) * -1.0f + s.out * -0.2f);
@@ -1144,7 +1424,9 @@ void Splint(const Site &s, float t, int seed)
             break;
         }
         float h = j == 0 ? -L + 1.5f : j == 1 ? L - 1.5f : 0;
+        caStripTex = KitShader("kit_gauze");
         BandageTurns(s, h - 0.7f, h + 0.7f, 1.6f, g, 0.75f, GAUZE, &end);
+        caStripTex = 0;
     }
     Hand r;
     V    oo = Norm(end - (s.centre + s.along * Dot(end - s.centre, s.along)));
@@ -1187,9 +1469,20 @@ void Burn(const Site &s, float t, int seed)
         // the tube in the right hand, squeezed; the left's fingers spreading it in circles
         V  nz  = s.at + s.out * (1.0f + 4 * (1 - Phase(t, 0, 0.12f))) + caRight * 1.2f;
         V  dir = Norm(s.out * -0.5f + caRight * -0.8f);
-        Tube(nz - dir * 3.4f, nz - dir * 0.5f, 0.45f, 0.45f - 0.2f * sp, 6, V {0.88f, 0.88f, 0.9f}, 0.5f);
-        Tube(nz - dir * 0.5f, nz, 0.2f, 0.15f, 5, V {0.2f, 0.3f, 0.55f}, 0.3f);
-        ToolHand(s, nz - dir * 2.2f, dir, 0.6f + 0.3f * sp);
+        V th = nz - dir * 2.2f;
+        if (KitOn()) {
+            V e1, e2;
+            Across(dir, e1, e2);
+            V o = nz - dir * (0.62f * KIT_K);
+            kitSquash = 0.6f * sp;
+            Kit("ointment", o, dir, e1, e2, 1, 1);
+            kitSquash = 0;
+            th = nz - dir * (4.0f * KIT_K);
+        } else {
+            Tube(nz - dir * 3.4f, nz - dir * 0.5f, 0.45f, 0.45f - 0.2f * sp, 6, V {0.88f, 0.88f, 0.9f}, 0.5f);
+            Tube(nz - dir * 0.5f, nz, 0.2f, 0.15f, 5, V {0.2f, 0.3f, 0.55f}, 0.3f);
+        }
+        ToolHand(s, th, dir, 0.6f + 0.3f * sp);
         Hand l;
         l.left  = true;
         float a = t * 30;
@@ -1206,7 +1499,9 @@ void Burn(const Site &s, float t, int seed)
     // then the gauze laid on and smoothed flat
     float in = Phase(t, 0.5f, 0.72f);
     V     c  = s.at + s.out * (0.3f + 6 * (1 - in)) + caRight * (3 * (1 - in));
+    caPadTex = KitShader("kit_gauze");
     Pad(c, s.along * 2.5f, s.side * 2.2f, 0.05f, GAUZE);
+    caPadTex = 0;
     Hand r;
     float sm = t > 0.72f ? sinf(t * 20) * 0.9f : 0;
     r.fwd   = Norm(s.along * -0.25f - s.out * 0.2f + caRight * -0.9f);
@@ -1225,6 +1520,25 @@ void Morphine(const Site &s, float t, int seed)
     V     dir   = Norm(s.out * -0.7f + caRight * -0.7f);
     V     tipAt = s.at + s.out * (0.2f + 6 * (1 - in) + 3 * out) + caRight * (3 * (1 - in)) + dir * (0.7f * (jab - out * jab));
     V     hub   = tipAt - dir * 1.0f;
+    if (KitOn()) {
+        // the syrette: its needle's glassine cover off before it goes in; squeezed flat from the back
+        V e1, e2;
+        Across(dir, e1, e2);
+        V ay = Norm(caRight - dir * Dot(caRight, dir));
+        V o  = tipAt - dir * (2.9f * KIT_K * 1.5f);
+        kitSquash = sq;
+        kitHide   = in > 0.85f ? "kit_glass" : NULL;
+        Kit("syrette", o, dir, ay, Norm(Cross(dir, ay)), 1.5f, 1);
+        kitSquash = 0;
+        kitHide   = NULL;
+        ToolHand(s, o - dir * (2.6f * KIT_K * 1.5f), dir, 0.6f + 0.35f * sq);
+        if (jab > 0.5f && out < 0.5f) {
+            Ball(s.at + s.out * 0.05f, 0.12f, BLOOD);
+        }
+        SteadyingHand(s, t, 0.5f);
+        (void)seed, (void)e1, (void)e2;
+        return;
+    }
     Tube(tipAt, hub, 0.03f, 0.04f, 3, STEEL, 0.9f, false);
     V back = hub - dir * 2.3f;
     // (squeezed: flatter one way, as it empties)
@@ -1269,8 +1583,16 @@ void Tablets(const Site &s, float t, int seed, const refEntity_t *body)
         V     base = neck - d * -1.0f - d * 5.5f;
         V     top  = neck - d * 0.8f;
         base       = top - d * 5.0f;
-        Tube(base, top, 1.5f, 1.5f, 8, V {0.27f, 0.3f, 0.2f}, 0.1f);                  // (in its cover)
-        Tube(top, neck, 0.6f, 0.5f, 6, V {0.35f, 0.35f, 0.33f}, 0.6f);
+        if (KitOn()) {
+            // the M1910 in its cover, its cap off (left hanging on its chain)
+            V ay = Norm(Cross(s.out, d));
+            kitHide = "kit_cap";
+            Kit("canteen", neck - d * (8.2f * KIT_K * 0.7f), d, ay, Norm(Cross(d, ay)), 0.7f, 1);
+            kitHide = NULL;
+        } else {
+            Tube(base, top, 1.5f, 1.5f, 8, V {0.27f, 0.3f, 0.2f}, 0.1f);                  // (in its cover)
+            Tube(top, neck, 0.6f, 0.5f, 6, V {0.35f, 0.35f, 0.33f}, 0.6f);
+        }
         Hand r;
         r.fwd   = Norm(Cross(d, s.out) * -1.0f);
         r.back  = Norm(s.out + caRight * 0.5f);
@@ -1299,12 +1621,24 @@ void Plasma(const Site &s, float t, int seed)
     // the bottle held up by the left hand, the tube down to the crook of his arm
     V     up    = {0, 0, 1};
     float raise = Phase(t, 0.0f, 0.15f);
-    V     bot   = s.at + s.out * 6 + up * (2 + 5 * raise) - caRight * 6;
+    V     bot   = s.at + s.out * 7 + up * (-2 + 3 * raise) - caRight * 7;
     V     top   = bot + up * 4.5f;
-    Tube(bot, top, 1.2f, 1.2f, 8, V {0.75f, 0.8f, 0.85f}, 0.9f, true);
     float level = 1 - Phase(t, 0.35f, 1.0f) * 0.8f;
-    Tube(bot + up * 0.15f, bot + up * (0.15f + 3.9f * level), 1.08f, 1.08f, 8, V {0.86f, 0.72f, 0.32f}, 0.3f, true); // (the plasma, going down)
-    Tube(bot - up * 0.6f, bot, 0.35f, 0.6f, 6, V {0.5f, 0.3f, 0.25f});                                             // (its stopper, mouth down)
+    V     stopper = bot - up * 0.6f;
+    if (KitOn()) {
+        // the Army-Navy bottle, hung mouth down, its label to you; the plasma in it going down
+        V ay = Norm(s.out - up * Dot(s.out, up));
+        V o  = bot + up * (6.9f * KIT_K * 0.75f);
+        kitClipX = -5.0f + 10.5f * level;
+        Kit("plasmaliquid", o, up, ay, Norm(Cross(up, ay)), 0.75f, 1);
+        kitClipX = 1e9f;
+        Kit("plasma", o, up, ay, Norm(Cross(up, ay)), 0.75f, 1);
+        stopper = o - up * (8.6f * KIT_K * 0.75f);
+    } else {
+        Tube(bot, top, 1.2f, 1.2f, 8, V {0.75f, 0.8f, 0.85f}, 0.9f, true);
+        Tube(bot + up * 0.15f, bot + up * (0.15f + 3.9f * level), 1.08f, 1.08f, 8, V {0.86f, 0.72f, 0.32f}, 0.3f, true); // (the plasma, going down)
+        Tube(bot - up * 0.6f, bot, 0.35f, 0.6f, 6, V {0.5f, 0.3f, 0.25f});                                             // (its stopper, mouth down)
+    }
     Hand l;
     l.left  = true;
     l.fwd   = Norm(caRight * 1.0f);
@@ -1323,7 +1657,7 @@ void Plasma(const Site &s, float t, int seed)
     Tube(hub, hub - dir * 0.5f, 0.15f, 0.15f, 5, V {0.4f, 0.4f, 0.45f}, 0.5f);
     // the tube from the stopper down to it, hanging
     {
-        V a = bot - up * 0.6f, b = hub - dir * 0.5f;
+        V a = stopper, b = hub - dir * 0.5f;
         V prev = a;
         for (int i = 1; i <= 8; i++) {
             float f = i / 8.0f;
