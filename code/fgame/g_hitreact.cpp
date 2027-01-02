@@ -86,6 +86,8 @@ typedef struct {
     float bleedSlow;    // mL/s from torn flesh and small vessels: it slows as it clots
     int   bleedTick;    // HR_Bleed last counted it then
     int   hemo;         // how far it's gone: 0, 1 weakened (30%), 2 collapsed (40%)
+    int   muscles;      // the muscles torn (HR_MUS_*, the client's Z-Anatomy ones), and what they cost his aim and his legs
+    float musAim, musRun;   // (1 or 0: nothing)
 } hrState_t;
 
 static hrState_t hrState[MAX_GENTITIES];
@@ -1103,7 +1105,67 @@ he coughs blood (the client's) and fights on.
 */
 static void HR_Vessels(Actor *self, hrState_t *s, int vessels, int cells, bool rifle);
 
-static void HR_OrganShot(int num, int kinds, int vessels = 0, int cells = 0)
+/*
+===============
+HR_Muscles
+
+The muscles a round tore (the client's Z-Anatomy muscles, "hrorgan"'s fifth word): a torn arm's muscles shake
+his aim, a torn thigh or calf slows him, the diaphragm or the muscles between the ribs leave him short of breath
+and his aim with it. Each tear again, less each time; treated (G_HitReact_Revive), all of it is taken off.
+===============
+*/
+#define HR_MUS_ARM_L  1
+#define HR_MUS_ARM_R  2
+#define HR_MUS_LEG_L  4
+#define HR_MUS_LEG_R  8
+#define HR_MUS_TRUNK  16
+#define HR_MUS_BREATH 32
+
+static void HR_Muscles(Actor *self, hrState_t *s, int muscles, bool rifle)
+{
+    float aim = 1, run = 1;
+
+    if (!muscles || self->IsDead()) {
+        return;
+    }
+    for (int bit = 1; bit <= HR_MUS_BREATH; bit <<= 1) {
+        if (!(muscles & bit)) {
+            continue;
+        }
+        const float more = s->muscles & bit ? 0.5f : 1.0f; // (torn there again: it costs him less)
+        if (bit & (HR_MUS_ARM_L | HR_MUS_ARM_R)) {
+            aim *= 1.0f - (rifle ? 0.28f : 0.18f) * more;
+        } else if (bit & (HR_MUS_LEG_L | HR_MUS_LEG_R)) {
+            run *= 1.0f - (rifle ? 0.25f : 0.15f) * more;
+        } else if (bit & HR_MUS_BREATH) {
+            aim *= 1.0f - 0.12f * more;
+            run *= 1.0f - 0.10f * more;
+        } else {
+            aim *= 1.0f - 0.06f * more;
+        }
+    }
+    s->muscles |= muscles;
+    if (s->musAim <= 0) {
+        s->musAim = s->musRun = 1;
+    }
+    if (s->musAim * aim < 0.25f) {
+        aim = 0.25f / s->musAim;
+    }
+    if (s->musRun * run < 0.4f) {
+        run = 0.4f / s->musRun;
+    }
+    s->musAim *= aim;
+    s->musRun *= run;
+    self->mAccuracy *= aim;
+    self->m_fRunAnimRate *= run;
+    if (s->lungAt) {
+        s->baseAccuracy *= aim;     // (the lung's toll is worked out from these: it keeps the muscles' too)
+        s->baseRunRate *= run;
+    }
+    HR_Debug(self, va("muscles torn (%x): aim x%.2f, legs x%.2f", muscles, s->musAim, s->musRun));
+}
+
+static void HR_OrganShot(int num, int kinds, int vessels = 0, int cells = 0, int muscles = 0)
 {
     Entity    *e, *by;
     Actor     *self;
@@ -1144,6 +1206,7 @@ static void HR_OrganShot(int num, int kinds, int vessels = 0, int cells = 0)
         s->bled += hrShots[num].blood;
     }
     HR_Vessels(self, s, vessels, cells, hrShots[num].rifle != 0);
+    HR_Muscles(self, s, muscles, hrShots[num].rifle != 0);
     if (kinds & (HR_ORG_BRAIN | HR_ORG_SPINE)) {
         hrShots[num].time = 0;
         HR_KillNow(self, by, hrShots[num].mod, kinds & HR_ORG_BRAIN ? HITLOC_HEAD : HITLOC_NECK,
@@ -1579,6 +1642,10 @@ void G_HitReact_Revive(Actor *self)
     if (s->lungAt) {
         self->mAccuracy = s->baseAccuracy; // (the lung's toll off him)
         self->m_fRunAnimRate = s->baseRunRate;
+    }
+    if (s->musAim > 0 && s->musRun > 0) {
+        self->mAccuracy /= s->musAim; // (and the torn muscles')
+        self->m_fRunAnimRate /= s->musRun;
     }
     if (s->lefty) {
         gi.SendServerCommand(0, "hrpose %d 0", self->entnum);
@@ -2237,7 +2304,8 @@ qboolean G_HitReact_ClientCommand(gentity_t *ent, const char *cmd)
     }
     if (!Q_stricmp(cmd, "hrorgan")) {
         if (gi.Argc() >= 3) {
-            HR_OrganShot(atoi(gi.Argv(1)), atoi(gi.Argv(2)), gi.Argc() >= 5 ? atoi(gi.Argv(3)) : 0, gi.Argc() >= 5 ? atoi(gi.Argv(4)) : 0);
+            HR_OrganShot(atoi(gi.Argv(1)), atoi(gi.Argv(2)), gi.Argc() >= 5 ? atoi(gi.Argv(3)) : 0, gi.Argc() >= 5 ? atoi(gi.Argv(4)) : 0,
+                         gi.Argc() >= 6 ? atoi(gi.Argv(5)) : 0);
         }
         return qtrue;
     }

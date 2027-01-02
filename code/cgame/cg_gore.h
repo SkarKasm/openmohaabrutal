@@ -215,6 +215,10 @@ const vrGoreDraw_t *Gore_XRay( int body, const float *pose, const float from[3],
 // which organs a path through the body as posed crosses: bit n-1 for organ n (Gore_OrganName)
 int         Gore_OrgansOnPath( int body, const float *pose, const float from[3], const float to[3] );
 const char *Gore_OrganName( int n );
+// the big vessels and the muscles a path through the body as posed goes through: their organ numbers, each once
+int         Gore_TissuesOnPath( int body, const float *pose, const float from[3], const float to[3], int *out, int max );
+int         Gore_OrganKind( int n );        // 0 an organ, 1 a big vessel, 2 a muscle
+void        Gore_Tissues( int on );         // the muscles and vessels drawn, torn and named (cg_goreTissue)
 
 // a blade into body at point along dir (the pose it was drawn in). limbRadius 0: a slit where it
 // went in, reach its half length (units), turned by roll. limbRadius over 0: a cut across the limb

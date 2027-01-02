@@ -272,6 +272,21 @@ unchecked_shader "textures/menu/checkbox_unchecked"
 }
 
 resource
+CheckBox
+{
+title "Muscles and vessels (next map)"
+name "cg_goreTissue"
+rect 24 416 300 24
+fgcolor 1.00 1.00 1.00 1.00
+bgcolor 0.00 0.00 0.00 0.00
+borderstyle "NONE"
+font "facfont-20"
+linkcvar "cg_goreTissue"
+checked_shader "textures/menu/checkbox_checked"
+unchecked_shader "textures/menu/checkbox_unchecked"
+}
+
+resource
 PulldownMenuContainer
 {
 title "list"

@@ -322,3 +322,152 @@ for name, ob, g, keep, cell, close, colour, fold, mottle in ORGANS:
     lines += ['f %d %d %d' % tuple(t + base) for t in f]
     base += len(v)
 open(os.path.join(out, 'za_organs.obj'), 'w', newline='\n').write('\n'.join(lines) + '\n')
+
+
+# ---------------------------------------------------------------- the muscles and the big vessels (stage 2)
+# Each group is cut where its bones meet: every triangle goes with the bone it lies nearest (arm, thigh, trunk, neck),
+# so a vessel down the thigh bends with the thigh and the same vessel in the groin stays with the pelvis. Each piece
+# is then fitted as that bone's group was. A tissue is drawn and named, never voxels of its own (the flesh is still
+# the flesh): "#seg <from>|<to>|tissue <vessel or muscle> <name>".
+VESSELS = [     # name, pattern (either side's objects of one side are taken by the name's side), artery
+    ('aorta', r'^(Aortic arch|Thoracic aorta|Abdominal aorta|Ascending aorta|Brachiocephalic trunk)$', True),
+    ('vena_cava', r'^(Superior vena cava|Inferior vena cava.*|Right brachiocephalic vein|Left brachiocephalic vein)$', False),
+    ('carotid_%s', r'^((Right|Left) common carotid artery|(Internal|External) carotid artery)$', True),
+    ('jugular_%s', r'^((Internal|External|Anterior) jugular vein)$', False),
+    ('subclavian_%s', r'^((Right|Left) subclavian (artery|vein)|Axillary (artery|vein))$', None),
+    ('brachial_%s', r'^(Brachial (artery|veins)|Deep brachial artery)$', None),
+    ('forearm_vessels_%s', r'^(Radial artery|Ulnar artery|Radial veins|Ulnar veins)$', None),
+    ('iliac_%s', r'^(Common|External|Internal) iliac (artery|vein)$', None),
+    ('femoral_%s', r'^(Femoral (artery|vein)|Deep femoral (artery|vein))$', None),
+    ('popliteal_%s', r'^Popliteal (artery|vein)$', None),
+    ('shin_vessels_%s', r'^((Anterior|Posterior) tibial (artery|veins)|Fibular (artery|veins))$', None),
+]
+MUSCLES = [
+    ('deltoid_%s', r'part of deltoid muscle|^(Supraspinatus|Infraspinatus|Teres major|Teres minor|Subscapularis) muscle'),
+    ('pectoral_%s', r'pectoralis (major|minor) muscle|^Pectoralis minor'),
+    ('biceps_%s', r'head of biceps brachii$|^(Brachialis|Coracobrachialis) muscle'),
+    ('triceps_%s', r'head of triceps brachii$|^Anconeus muscle'),
+    ('forearm_muscles_%s', r'^(Brachioradialis muscle|Extensor carpi radialis (brevis|longus)|Flexor carpi radialis|Palmaris longus muscle|'
+                           r'Humeral head of (extensor|flexor) carpi ulnaris|.*head of flexor digitorum superficialis|Flexor digitorum profundus|'
+                           r'Extensor digitorum|Flexor pollicis longus|Abductor pollicis longus|Extensor pollicis (brevis|longus)|Supinator|'
+                           r'.*head of pronator teres|Pronator quadratus|Extensor indicis|Extensor digiti minimi)$'),
+    ('quadriceps_%s', r'^(Rectus femoris|Vastus (lateralis|medialis|intermedius)|Sartorius) muscle$'),
+    ('hamstrings_%s', r'head of biceps femoris$|^(Semitendinosus|Semimembranosus) muscle$'),
+    ('adductors_%s', r'^(Adductor (brevis|longus|magnus)|Gracilis muscle|Pectineus muscle)$'),
+    ('gluteus_%s', r'^Gluteus (maximus|medius|minimus) muscle$'),
+    ('hip_flexors_%s', r'^(Psoas major|Iliacus muscle)$'),
+    ('calf_%s', r'head of gastrocnemius$|^(Soleus|Plantaris|Popliteus|Tibialis posterior) muscle$|^Flexor (digitorum|hallucis) longus$'),
+    ('shin_muscles_%s', r'^(Tibialis anterior muscle|Extensor digitorum longus|Extensor hallucis longus|Fibularis (longus|brevis|tertius) muscle)$'),
+    ('abdominals', r'^(Rectus abdominis muscle|External abdominal oblique muscle|Internal abdominal oblique muscle|Transversus abdominis muscle|Pyramidalis muscle)$'),
+    ('back_muscles', r'^(Latissimus dorsi muscle|(Ascending|Descending|Transverse) part of trapezius muscle|Rhomboid (major|minor) muscle|'
+                     r'Iliocostalis (lumborum|thoracis) muscle|Longissimus thoracis muscle|Spinalis thoracis muscle|Multifidus (lumborum|thoracis) muscle|'
+                     r'Quadratus lumborum muscle|Serratus posterior (inferior|superior) muscle|Serratus anterior muscle)$'),
+    ('neck_muscles', r'^(Sternocleidomastoid muscle|Scalenus (anterior|medius|posterior) muscle|Splenius (capitis|colli) muscle|Levator scapulae|'
+                     r'Semispinalis colli muscle|Longus colli muscle|Longus capitis muscle)$'),
+    ('intercostals', r'^(External|Internal|Innermost) intercostal muscles$'),
+    ('diaphragm', r'^Diaphragm$'),
+]
+
+
+def side_of(n):
+    if re.search(r'\.l$', n) or n.startswith('Left '):
+        return 'l'
+    if re.search(r'\.r$', n) or n.startswith('Right '):
+        return 'r'
+    return None
+
+
+# the bones each piece may follow: (group, from, to, radius in inches, side)
+SEGS = [(T, 'Bip01 Pelvis', 'Bip01 Neck', 6.5, None), (N, 'Bip01 Neck', 'Bip01 Head', 2.6, None)]
+for S, s in (('L', 'l'), ('R', 'r')):
+    for a, b, r in (('UpperArm', 'Forearm', 2.2), ('Forearm', 'Hand', 1.8), ('Hand', 'Finger22', 1.2), ('Thigh', 'Calf', 3.3),
+                    ('Calf', 'Foot', 2.4), ('Foot', 'Toe0', 1.5)):
+        SEGS.append(('Bip01 %s %s|Bip01 %s %s' % (S, a, S, b), 'Bip01 %s %s' % (S, a), 'Bip01 %s %s' % (S, b), r, s))
+
+
+def split_by_bone(p, side):
+    """p: triangles (n*3 x 3) in Z-Anatomy's space; which SEGS each goes with"""
+    c = p.reshape(-1, 3, 3).mean(axis=1)
+    best = np.full(len(c), 1e18)
+    who = np.zeros(len(c), dtype=int)
+    for i, (g, a, b, r, sd) in enumerate(SEGS):
+        if sd and side and sd != side:
+            continue
+        A, B = ZJ[a], ZJ[b]
+        e = B - A
+        t = ((c - A) @ e) / (e @ e)
+        over = np.maximum(0, np.maximum(-t, t - 1)) * np.linalg.norm(e)
+        d = np.linalg.norm(c - (A + np.clip(t, 0, 1)[:, None] * e), axis=1)
+        score = d - r * np.maximum(0, 1 - over / 2.0)
+        take = score < best
+        best[take] = score[take]
+        who[take] = i
+    return who
+
+
+tissues = []        # (name, kind, artery, group, triangles in Z-Anatomy's space)
+used = set()
+for kind, table in (('vessel', VESSELS), ('muscle', MUSCLES)):
+    for row in table:
+        name, pat = row[0], row[1]
+        sided = '%s' in name
+        for sd in (('l', 'r') if sided else (None,)):
+            obs = [n for n in idx if idx[n]['kind'] in ('vessel', 'muscle') and re.search(pat, re.sub(r'\.[lr]$', '', n)) and n not in used]
+            if sided:
+                obs = [n for n in obs if (side_of(n) or ('l' if idx[n]['lo'][1] + idx[n]['hi'][1] > 0 else 'r')) == sd]
+            if not obs:
+                print('  (no %s)' % (name % sd if sided else name))
+                continue
+            used.update(obs)
+            nm = name % sd if sided else name
+            for art in ((True, False) if kind == 'vessel' else (None,)):
+                if kind == 'vessel':
+                    fixed = row[2]
+                    sel = [n for n in obs if (('artery' in n.lower() or 'aort' in n.lower() or 'trunk' in n.lower()) == art)] if fixed is None else (obs if fixed == art else [])
+                else:
+                    sel = obs
+                if not sel:
+                    continue
+                p = np.vstack([tris(o) for o in sel])
+                who = split_by_bone(p, sd)
+                t3 = p.reshape(-1, 3, 3)
+                for i in sorted(set(who.tolist())):
+                    q = t3[who == i].reshape(-1, 3)
+                    if len(q) < 3 * 20:
+                        continue
+                    tissues.append((nm, kind, art, SEGS[i][0], q, len(sel)))
+
+TBUDGET = {'vessel': 14000, 'muscle': 16000}
+lines2 = []
+tot = {'vessel': 0, 'muscle': 0}
+placed2 = []
+for nm, kind, art, g, q, nobj in tissues:
+    w = fits[g](q)
+    placed2.append((nm, kind, art, g, w, area(w)))
+for kind in ('vessel', 'muscle'):
+    kk = TBUDGET[kind] / sum(max(1.0, x[5]) ** 0.75 for x in placed2 if x[1] == kind)
+    for nm, kd, art, g, w, ar in placed2:
+        if kd != kind:
+            continue
+        keep = int(max(80 if kind == 'vessel' else 40, min(1600, kk * max(1.0, ar) ** 0.75)))
+        cell = 0.0006 if kind == 'vessel' else 0.0012
+        v, f = mesh(w, cell, keep, 1)
+        if not len(f):
+            continue
+        colour, fold, mottle = (((0.66, 0.07, 0.06), (0.36, 0.02, 0.02), 0.06) if art else ((0.30, 0.09, 0.20), (0.15, 0.03, 0.10), 0.06)) \
+            if kind == 'vessel' else ((0.54, 0.12, 0.11), (0.30, 0.05, 0.05), 0.12)
+        order = np.sort(v[:, 3])
+        lo, hi = order[len(order) // 20], order[len(order) * 19 // 20]
+        lines2.append('#seg %s|tissue %s %s' % (g, kind, nm))
+        for x, y, z, k4 in v:
+            gg = max(0.0, min(1.0, (k4 - lo) / max(1e-6, hi - lo))) ** 1.5
+            m = 1 + mottle * rnd.uniform(-1, 1)
+            rgb = [max(0, min(1, (p + (qq - p) * gg) * m)) for p, qq in zip(colour, fold)]
+            lines2.append('v %.3f %.3f %.3f %.2f %.2f %.2f' % (x, y, z, *rgb))
+        lines2 += ['f %d %d %d' % tuple(t + base) for t in f]
+        base += len(v)
+        tot[kind] += len(f)
+        print('  %-8s %-22s %-34s %5d tris' % (kind, nm, g, len(f)))
+print('tissues: vessels %d tris, muscles %d tris, %d names' % (tot['vessel'], tot['muscle'], len(set(x[0] for x in tissues))))
+lines += ['# The muscles and the big vessels: drawn where a round goes and named, no voxels of their own.'] + lines2
+open(os.path.join(out, 'za_organs.obj'), 'w', newline='\n').write('\n'.join(lines) + '\n')

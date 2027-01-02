@@ -79,6 +79,8 @@ static qhandle_t bgFleshShader, bgInsideShader, bgDropShader, bgSoakShader;
 static qhandle_t bgXRayShader, bgXRayBackShader, bgXRayBoneShader; // the kill cam's (cg_xray.cpp)
 static cvar_t   *cg_goreSlowLog;    // slow frames, and what they were spent on, into brutalgore_slow.txt
 static float     bgUnitLoaded;      // the unit the models were made in (a change starts afresh)
+static int       bgSkelLoads;       // how many times the skeleton and organs were read (BG_HaveTissues looks again)
+static cvar_t   *cg_goreTissue;     // Z-Anatomy's muscles and vessels (Gore_Tissues)
 
 typedef struct {
     dtiki_t *tiki;
@@ -333,6 +335,9 @@ void CG_BrutalGore_Init(void)
     cg_goreGuts      = cgi.Cvar_Get("cg_goreGuts", "1", CVAR_ARCHIVE);
     cg_goreBlastRibs = cgi.Cvar_Get("cg_goreBlastRibs", "1", CVAR_ARCHIVE);
     cg_goreBlastLimbs = cgi.Cvar_Get("cg_goreBlastLimbs", "1", CVAR_ARCHIVE);
+    // Z-Anatomy's muscles and big vessels in the bodies: torn where a round goes, named in the kill cam
+    cg_goreTissue = cgi.Cvar_Get("cg_goreTissue", "1", CVAR_ARCHIVE);
+    Gore_Tissues(cg_goreTissue->integer);
 
     CG_BB_Init();
     BG_FreeAll();
@@ -371,6 +376,7 @@ void CG_BrutalGore_Init(void)
                 : 0;
         if (len > 0 && buf) {
             int n = Gore_SetOrgans((const char *)buf, (int)len);
+            bgSkelLoads++;
             if (cg_goreDebug->integer) {
                 cgi.Printf("brutal gore: %d organs\n", n);
             }
@@ -1584,7 +1590,89 @@ static float BG_VesselNear(bgEnt_t *e, bgModel_t *m, const vec3_t a, const vec3_
     return Gore_FromBone(e->body, e->pose, a, b, (const char *)m->names, from, to, f0, f1);
 }
 
+/*
+=================
+With Z-Anatomy's muscles and vessels in him (za_organs.obj's tissues, cg_goreAnatomy 1, cg_goreTissue 1) the vessels
+are where they are, not guessed from the bones: a round tears the ones it goes through (Gore_TissuesOnPath), and
+the muscles it goes through are torn too (BG_MUS_*: the server's, g_hitreact.cpp HR_Muscles).
+=================
+*/
+#define BG_MUS_ARM_L  1  // the left arm's muscles: shoulder, chest, upper arm, forearm
+#define BG_MUS_ARM_R  2
+#define BG_MUS_LEG_L  4  // the left leg's: buttock, hip, thigh, calf, shin
+#define BG_MUS_LEG_R  8
+#define BG_MUS_TRUNK  16 // the belly's, the back's, the neck's
+#define BG_MUS_BREATH 32 // the diaphragm, or the muscles between the ribs
+
+static qboolean BG_HaveTissues(void)
+{
+    static int had = -1, at = -1;
+    // (looked for again each time the skeleton is loaded: BG_FreeAll sets bgTissuesAt)
+    if (at != bgSkelLoads) {
+        at  = bgSkelLoads;
+        had = 0;
+        for (int n = 1; n < 256 && !had; n++) {
+            had = Gore_OrganKind(n) != 0;
+        }
+    }
+    return had && (!cg_goreTissue || cg_goreTissue->integer) ? qtrue : qfalse;
+}
+
+// the big vessels and the muscles the way from a to b goes through (in the model's units, as posed)
+static int BG_TissuesOn(bgEnt_t *e, const vec3_t a, const vec3_t b, int *vessels, int *muscles)
+{
+    int organs[64], n;
+
+    *vessels = *muscles = 0;
+    n = Gore_TissuesOnPath(e->body, e->pose, a, b, organs, ARRAY_LEN(organs));
+    for (int i = 0; i < n; i++) {
+        const char *nm = Gore_OrganName(organs[i]);
+        const int   left = nm && Q_stristr(nm, "_l") == nm + strlen(nm) - 2;
+        if (!nm) {
+            continue;
+        }
+        if (Gore_OrganKind(organs[i]) == 1) {
+            if (!Q_stricmpn(nm, "aorta", 5) || !Q_stricmpn(nm, "vena_cava", 9) || !Q_stricmpn(nm, "carotid", 7)
+                || !Q_stricmpn(nm, "jugular", 7) || !Q_stricmpn(nm, "subclavian", 10)) {
+                *vessels |= BG_VES_GREAT;
+            } else if (!Q_stricmpn(nm, "brachial", 8)) {
+                *vessels |= BG_VES_BRACHIAL;
+            } else if (!Q_stricmpn(nm, "iliac", 5) || !Q_stricmpn(nm, "femoral", 7) || !Q_stricmpn(nm, "popliteal", 9)) {
+                *vessels |= BG_VES_FEMORAL;
+            } else {
+                *vessels |= BG_VES_MINOR;
+            }
+        } else if (!Q_stricmpn(nm, "deltoid", 7) || !Q_stricmpn(nm, "pectoral", 8) || !Q_stricmpn(nm, "biceps", 6)
+                   || !Q_stricmpn(nm, "triceps", 7) || !Q_stricmpn(nm, "forearm", 7)) {
+            *muscles |= left ? BG_MUS_ARM_L : BG_MUS_ARM_R;
+        } else if (!Q_stricmpn(nm, "quadriceps", 10) || !Q_stricmpn(nm, "hamstrings", 10) || !Q_stricmpn(nm, "adductors", 9)
+                   || !Q_stricmpn(nm, "gluteus", 7) || !Q_stricmpn(nm, "hip_flexors", 11) || !Q_stricmpn(nm, "calf", 4)
+                   || !Q_stricmpn(nm, "shin", 4)) {
+            *muscles |= left ? BG_MUS_LEG_L : BG_MUS_LEG_R;
+        } else if (!Q_stricmp(nm, "diaphragm") || !Q_stricmp(nm, "intercostals")) {
+            *muscles |= BG_MUS_BREATH;
+        } else {
+            *muscles |= BG_MUS_TRUNK;
+        }
+    }
+    return n;
+}
+
+static int BG_VesselsNear(bgEnt_t *e, bgModel_t *m, const vec3_t a, const vec3_t b);
+
 static int BG_VesselsOn(bgEnt_t *e, bgModel_t *m, const vec3_t a, const vec3_t b)
+{
+    int v, mus;
+
+    if (!BG_HaveTissues()) {
+        return BG_VesselsNear(e, m, a, b);
+    }
+    BG_TissuesOn(e, a, b, &v, &mus);
+    return v;
+}
+
+// with no vessels in him: where anatomy puts them beside the bones
+static int BG_VesselsNear(bgEnt_t *e, bgModel_t *m, const vec3_t a, const vec3_t b)
 {
     static const char *side[2] = {"L", "R"};
     int                v = 0;
@@ -1706,9 +1794,24 @@ static void BG_Organs(int entityNum, bgEnt_t *e, bgModel_t *m, const goreShot_t 
                 vessels & BG_VES_FEMORAL ? "femoral artery " : "", vessels & BG_VES_MINOR ? "small artery " : "",
                 vessels & BG_FRAC_FEMUR ? "thigh bone broken " : "", vessels & BG_FRAC_HUMERUS ? "upper arm bone broken " : "", cells);
         }
+        // the muscles it tore (Z-Anatomy's, when they're in him)
+        int muscles = 0, tv;
+        if (BG_HaveTissues()) {
+            int mus;
+            BG_TissuesOn(e, r->entry, r->exit, &tv, &muscles);
+            if (on) {
+                BG_TissuesOn(e, on->entry, on->exit, &tv, &mus);
+                muscles |= mus;
+            }
+            if (cg_goreDebug->integer && muscles) {
+                cgi.Printf("brutal gore: %d's muscles torn: %s%s%s%s%s%s\n", entityNum, muscles & BG_MUS_ARM_L ? "left arm " : "",
+                    muscles & BG_MUS_ARM_R ? "right arm " : "", muscles & BG_MUS_LEG_L ? "left leg " : "", muscles & BG_MUS_LEG_R ? "right leg " : "",
+                    muscles & BG_MUS_TRUNK ? "trunk " : "", muscles & BG_MUS_BREATH ? "diaphragm or between the ribs " : "");
+            }
+        }
         // (said of every round, flesh alone too: the server waits for it, g_organsOnly)
         e->lastVessels = vessels;
-        cgi.SendClientCommand(va("hrorgan %d %d %d %d", entityNum, kinds, vessels, cells));
+        cgi.SendClientCommand(va("hrorgan %d %d %d %d %d", entityNum, kinds, vessels, cells, muscles));
     }
     if (kinds) {
         CG_Ragdoll_Organ(entityNum, kinds);
@@ -2760,6 +2863,53 @@ static const char *BG_PlainOrgan(const char *nm, int *grave)
     if (!Q_stricmpn(nm, "eye", 3)) {
         *grave = 3;
         return "EYE";
+    }
+    {
+        // Z-Anatomy's vessels and muscles ("femoral_l", "quadriceps_r", "aorta")
+        static const struct {
+            const char *name, *says;
+            int         grave;
+        } tissues[] = {
+            {"aorta", "AORTA", 3},
+            {"vena_cava", "VENA CAVA", 3},
+            {"carotid", "CAROTID ARTERY", 3},
+            {"jugular", "JUGULAR VEIN", 2},
+            {"subclavian", "SUBCLAVIAN ARTERY", 2},
+            {"brachial", "BRACHIAL ARTERY", 2},
+            {"forearm_vessels", "FOREARM ARTERIES", 1},
+            {"iliac", "ILIAC ARTERY", 2},
+            {"femoral", "FEMORAL ARTERY", 2},
+            {"popliteal", "POPLITEAL ARTERY", 2},
+            {"shin_vessels", "TIBIAL ARTERIES", 1},
+            {"deltoid", "SHOULDER MUSCLES", 0},
+            {"pectoral", "PECTORAL MUSCLE", 0},
+            {"biceps", "BICEPS", 0},
+            {"triceps", "TRICEPS", 0},
+            {"forearm_muscles", "FOREARM MUSCLES", 0},
+            {"quadriceps", "QUADRICEPS", 1},
+            {"hamstrings", "HAMSTRINGS", 1},
+            {"adductors", "ADDUCTORS", 0},
+            {"gluteus", "GLUTEAL MUSCLES", 0},
+            {"hip_flexors", "PSOAS", 1},
+            {"calf", "CALF MUSCLES", 0},
+            {"shin_muscles", "SHIN MUSCLES", 0},
+            {"abdominals", "ABDOMINAL MUSCLES", 0},
+            {"back_muscles", "BACK MUSCLES", 0},
+            {"neck_muscles", "NECK MUSCLES", 1},
+            {"intercostals", "INTERCOSTAL MUSCLES", 1},
+            {"diaphragm", "DIAPHRAGM", 2},
+        };
+        static char says[40];
+        const size_t len = strlen(nm);
+        const qboolean sided = len > 2 && nm[len - 2] == '_' && (nm[len - 1] == 'l' || nm[len - 1] == 'r');
+        for (int i = 0; i < (int)ARRAY_LEN(tissues); i++) {
+            const size_t k = strlen(tissues[i].name);
+            if (!Q_stricmpn(nm, tissues[i].name, (int)k) && (nm[k] == 0 || (sided && k == len - 2))) {
+                *grave = tissues[i].grave;
+                Com_sprintf(says, sizeof(says), "%s%s", sided ? (nm[len - 1] == 'l' ? "LEFT " : "RIGHT ") : "", tissues[i].says);
+                return says;
+            }
+        }
     }
     *grave = 1;
     return nm;

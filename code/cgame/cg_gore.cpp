@@ -235,6 +235,13 @@ struct BodyRuns {
 
 int rebuildsLeft = 1;               // wounds worked out again this frame (Gore_NewFrame)
 bool skullOpens = true;             // Gore_SkullOpens
+// by organ number - 1: 0 an organ, 1 a big vessel, 2 a muscle (za_organs.obj's "tissue" pieces). A tissue is a mesh in him
+// like a bone: drawn where a round goes, cut by it and named, with no voxels of its own (the flesh is still the flesh)
+std::vector<uint8_t> organKind;
+static bool tissuesOn = true;         // Gore_Tissues
+static int TissueKind( int organ ) {
+	return organ >= 1 && organ <= (int)organKind.size() ? organKind[organ - 1] : 0;
+}
 
 // the model's own loose parts, so they're never taken for pieces shot off (or crumbs)
 void MarkIslands( Model &m ) {
@@ -1477,6 +1484,11 @@ void BonesShown( Body &b, const Model &m ) {
 		if ( t / 3 < b.boneGone.size() && b.boneGone[t / 3] ) {
 			continue;
 		}
+		// (a vessel shows in a wound, torn; a muscle is the flesh itself there: only the kill cam shows it)
+		const int tissue = TissueKind( m.boneV[q[0]].organ );
+		if ( tissue && ( tissue == 2 || !tissuesOn ) ) {
+			continue;
+		}
 		const V3 mid = ( m.boneV[q[0]].p + m.boneV[q[1]].p + m.boneV[q[2]].p ) * ( 1.0f / 3 );
 		const int i = BoneCell( vb, mid );
 		if ( i < 0 || !( open[i] || ( skull && m.boneV[q[0]].bone[0] == m.headBone && !m.boneV[q[0]].organ ) ) ) {
@@ -2046,6 +2058,7 @@ struct SkelPiece {
 	bool shell = false;             // the skull: only its surface is bone (the brains stay inside)
 	int organ = 0;                  // 1 up: an organ, not a bone (skelPieces has them last)
 	int room = 0;                   // an organ: 1 the guts, 2 what the ribs hold in (OrganRoom)
+	int tissue = 0;                 // an organ number that is a vessel (1) or a muscle (2): drawn and named, no voxels of its own
 	bool jaw = false;               // a dog's lower jaw: goes in with the skull, hangs on the jaw's bone
 	bool thin = false;              // there is little flesh where it goes (a dog's testicles)
 	std::vector<V3> c;              // an organ's vertices' colours
@@ -2400,6 +2413,10 @@ int SkelBody( Model &m, const char *names, int numBones, std::vector<uint8_t> &c
 				chain = { a, b };
 			}
 			const V3 mid = ( ma + mb ) * ( 0.5f * METRES );
+			if ( sp.tissue ) {
+				AddBoneMesh( m, w, sp, chain, mid, false );      // (a mesh only: the flesh round it is still flesh)
+				continue;
+			}
 			if ( sp.organ ) {
 				AddOrgan( m, w, sp, chain, mid, false, organs );
 				continue;
@@ -2850,6 +2867,32 @@ static int ReadPieces( const char *text, int size, std::vector<SkelPiece> &skelP
 				cur.shell = line.compare( b2 + 1, std::string::npos, "shell" ) == 0;
 				cur.jaw = line.compare( b2 + 1, std::string::npos, "jaw" ) == 0;
 				cur.organ = 0;
+				cur.tissue = 0;
+				if ( line.compare( b2 + 1, 7, "tissue " ) == 0 ) {
+					// "tissue vessel <name>" or "tissue muscle <name>"
+					const std::string rest = line.substr( b2 + 8 );
+					const size_t sp = rest.find( ' ' );
+					const std::string nm = sp == std::string::npos ? std::string() : rest.substr( sp + 1 );
+					const int kind = rest.compare( 0, 6, "vessel" ) == 0 ? 1 : 2;
+					if ( nm.empty() ) {
+						continue;
+					}
+					const size_t at = std::find( organNames.begin(), organNames.end(), nm ) - organNames.begin();
+					if ( at == organNames.size() && at < 255 ) {
+						organNames.push_back( nm );
+					}
+					if ( at >= 255 ) {
+						continue;
+					}
+					organKind.resize( organNames.size(), 0 );
+					organKind[at] = (uint8_t)kind;
+					cur.organ = (int)at + 1;
+					cur.tissue = kind;
+					cur.room = 0;
+					have = true;
+					first = v.size();
+					continue;
+				}
 				if ( line.compare( b2 + 1, 5, "organ" ) == 0 ) {
 					const std::string nm = line.size() > b2 + 7 ? line.substr( b2 + 7 ) : std::string();
 					const size_t at = std::find( organNames.begin(), organNames.end(), nm ) - organNames.begin();
@@ -2895,6 +2938,7 @@ int Gore_SetSkeleton( const char *text, int size ) {
 	skelSocket = V3 { 3.05f, 1.55f, 44.15f };
 	skelPieces.clear();
 	organNames.clear();
+	organKind.clear();
 	skelJoints.clear();
 	dogPieces.clear();
 	dogJoints.clear();
@@ -4523,6 +4567,81 @@ int Gore_OrgansOnPath( int body, const float *pose, const float from[3], const f
 	return mask;
 }
 
+// The big vessels and the muscles (za_organs.obj's tissues) a path through the body as posed goes through: their
+// organ numbers into out, each once, in no order. Each triangle is taken back into its own bone's rest pose
+// and the path with it, so a thigh's vessels are where the thigh is now. A vessel is also torn by a round that
+// passes within a wound's width of it (a centimetre and a half), not only through it.
+int Gore_TissuesOnPath( int body, const float *pose, const float from[3], const float to[3], int *out, int max ) {
+	Body *b = GetBody( body );
+	Model *m = b ? GetModel( b->model ) : nullptr;
+	if ( !m || !pose || b->piece || m->numBones <= 1 || organKind.empty() || !tissuesOn || max <= 0 ) {
+		return 0;
+	}
+	std::vector<uint8_t> hit( organNames.size() + 1, 0 );
+	std::vector<int> bonesWith( m->numBones, 0 );
+	for ( size_t t = 0; t + 2 < m->boneT.size(); t += 3 ) {
+		const Model::BoneVert &v = m->boneV[m->boneT[t]];
+		if ( TissueKind( v.organ ) && v.bone[0] < m->numBones ) {
+			bonesWith[v.bone[0]] = 1;
+		}
+	}
+	std::vector<V3> ra( m->numBones ), rc( m->numBones );
+	for ( int k = 0; k < m->numBones; k++ ) {
+		if ( bonesWith[k] ) {
+			const Xf toRest = Mul( m->rest[k], Inverse( PoseBone( pose, k ) ) );
+			ra[k] = Point( toRest, ToV3( from ) ) * METRES;
+			rc[k] = Point( toRest, ToV3( to ) ) * METRES;
+		}
+	}
+	int n = 0;
+	for ( size_t t = 0; t + 2 < m->boneT.size(); t += 3 ) {
+		const int *q = &m->boneT[t];
+		const Model::BoneVert &A = m->boneV[q[0]], &B = m->boneV[q[1]], &C = m->boneV[q[2]];
+		const int kind = TissueKind( A.organ );
+		if ( !kind || A.bone[0] >= m->numBones || hit[A.organ] || ( t / 3 < b->boneGone.size() && b->boneGone[t / 3] ) ) {
+			continue;
+		}
+		const V3 a = ra[A.bone[0]], d = rc[A.bone[0]] - a;
+		const float L = gore::len( d );
+		if ( L < 1e-5f ) {
+			continue;
+		}
+		const V3 dn = d * ( 1.0f / L ), mid = ( A.p + B.p + C.p ) * ( 1.0f / 3 );
+		const float s = gore::dot( mid - a, dn ), off = gore::len( mid - ( a + dn * std::max( 0.0f, std::min( L, s ) ) ) );
+		if ( off > 0.06f ) {
+			continue;       // (nowhere near it)
+		}
+		bool in = kind == 1 && s > 0 && s < L && off < 0.015f;     // (what the kill cam shows severed: within its hole)
+		if ( !in ) {
+			const V3 e1 = B.p - A.p, e2 = C.p - A.p, h = gore::cross( d, e2 );
+			const float det = gore::dot( e1, h );
+			if ( fabsf( det ) > 1e-12f ) {
+				const V3 w = a - A.p, g = gore::cross( w, e1 );
+				const float u = gore::dot( w, h ) / det, vv = gore::dot( d, g ) / det, k = gore::dot( e2, g ) / det;
+				in = u >= 0 && vv >= 0 && u + vv <= 1 && k >= 0 && k <= 1;
+			}
+		}
+		if ( in ) {
+			hit[A.organ] = 1;
+			out[n++] = A.organ;
+			if ( n >= max ) {
+				break;
+			}
+		}
+	}
+	return n;
+}
+
+// 0: organ n is an organ; 1 a big vessel, 2 a muscle (za_organs.obj's tissues)
+int Gore_OrganKind( int n ) {
+	return TissueKind( n );
+}
+
+// the muscles and vessels drawn, torn and named (cg_goreTissue): off, they are as if they weren't there
+void Gore_Tissues( int on ) {
+	tissuesOn = on != 0;
+}
+
 // organ n's name in organs.obj ("lung_l", "heart", "brain"...), NULL if there's none
 const char *Gore_OrganName( int n ) {
 	return n >= 1 && n <= (int)organNames.size() && !organNames[n - 1].empty() ? organNames[n - 1].c_str() : nullptr;
@@ -4924,6 +5043,23 @@ const vrGoreDraw_t *Gore_XRay( int body, const float *pose, const float from[3],
 		if ( t / 3 < b->boneGone.size() && b->boneGone[t / 3] ) {
 			continue;
 		}
+		// the big vessels all along; a muscle only round the round's way, where it tears it (the rest of it would
+		// hide the bones)
+		if ( const int tissue = TissueKind( m->boneV[q[0]].organ ) ) {
+			if ( !tissuesOn ) {
+				continue;
+			}
+			if ( tissue == 2 ) {
+				if ( hole.len <= 0 ) {
+					continue;
+				}
+				const V3 mid = ( at[q[0]].p + at[q[1]].p + at[q[2]].p ) * ( 1.0f / 3 );
+				const float s = gore::dot( mid - hole.a, hole.d );
+				if ( s < -0.03f || s > hole.len + 0.03f || gore::len( mid - ( hole.a + hole.d * s ) ) > 0.04f ) {
+					continue;
+				}
+			}
+		}
 		if ( hole.len > 0 ) {
 			Model::BoneVert c[3] = { at[q[0]], at[q[1]], at[q[2]] };
 			const bool moved = ( skullIn >= 0 || clipped ) && OfSkull( q ) && Shard( q, c );
@@ -4984,9 +5120,11 @@ const vrGoreDraw_t *Gore_XRay( int body, const float *pose, const float from[3],
 			in.push_back( { skullOut, 0 } );        // (where it burst them out: always one)
 		}
 		std::sort( in.begin(), in.end(), []( const goreXHit_t &x, const goreXHit_t &y ) { return x.t < y.t; } );
-		float last[2] = { -1, -1 };
+		// (the bones as one; each organ, vessel and muscle by itself: a lung just past a rib, or a vessel in a muscle)
+		float last[256];
+		std::fill( last, last + 256, -1.0f );
 		for ( const goreXHit_t &h : in ) {
-			const int kind = h.organ ? 1 : 0;
+			const int kind = h.organ;
 			if ( last[kind] >= 0 && h.t - last[kind] < 0.012f ) {
 				last[kind] = h.t;
 				continue;

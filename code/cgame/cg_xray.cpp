@@ -2329,9 +2329,11 @@ qboolean CG_XRay_Draw2D(void)
                 continue;
             }
             if (s->organ) {
-                // (gone on past it, or stopped in it)
+                // (gone on past it, or stopped in it: a vessel severed, a muscle torn)
                 qboolean through = !m->stops || i + 1 < m->numStructs;
-                Com_sprintf(line, sizeof(line), "%s   %s   %s", s->name, through ? "PERFORATED" : "ROUND LODGED", graves[s->grave & 3]);
+                const int kind = Gore_OrganKind(s->organ);
+                Com_sprintf(line, sizeof(line), "%s   %s   %s", s->name,
+                            !through ? "ROUND LODGED" : kind == 1 ? "SEVERED" : kind == 2 ? "TORN" : "PERFORATED", graves[s->grave & 3]);
             } else {
                 Com_sprintf(line, sizeof(line), "%s   %s   %s", s->name, s->grave >= 2 ? "SHATTERED" : "BROKEN", graves[s->grave & 3]);
             }
@@ -2340,7 +2342,11 @@ qboolean CG_XRay_Draw2D(void)
             cgi.R_DrawString(cgs.media.objectiveFont, line, x / scale[0], y / scale[1], -1, scale);
             y += lh;
         }
-        if (m->vessels && (xr.phase > XR_BODY || m->structsShown)) {
+        int named = 0;      // (Z-Anatomy's vessels are in the list by name: no line for them)
+        for (int i = 0; i < m->numStructs; i++) {
+            named |= m->structs[i].organ && Gore_OrganKind(m->structs[i].organ) == 1;
+        }
+        if (m->vessels && !named && (xr.phase > XR_BODY || m->structsShown)) {
             float c[4] = {1, 0.3f, 0.3f, 0.95f};
             cgi.R_SetColor(c);
             cgi.R_DrawString(cgs.media.objectiveFont,

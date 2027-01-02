@@ -1,4 +1,5 @@
-za_skeleton.obj and za_organs.obj: the bones and the organs MoH Brutal Assault puts inside the bodies.
+za_skeleton.obj and za_organs.obj: the bones, the organs, the muscles and the big vessels MoH Brutal Assault
+puts inside the bodies.
 
 Made by za_export.py and make_za.py (this folder) from:
 
@@ -8,7 +9,8 @@ Z-Anatomy, https://github.com/Z-Anatomy/Models-of-human-anatomy (Z-Anatomy.zip, 
   Z-Anatomy is itself based on BodyParts3D, (c) The Database Center for Life Science,
   licensed under CC Attribution-Share Alike 2.1 Japan, https://dbarchive.biosciencedbc.jp/en/bodyparts3d/
 
-Changed: only the outer surface of each bone and organ kept, far fewer triangles, organs coloured,
+Changed: only the outer surface of each bone, organ, muscle and vessel kept, far fewer triangles, organs,
+muscles and vessels coloured, muscles and vessels grouped by region and cut where their bones meet,
 everything scaled and fitted to the player skeleton's rest pose group by group.
 
 These two files are licensed under CC BY-SA 4.0, as Z-Anatomy is. The rest of the mod is not.
