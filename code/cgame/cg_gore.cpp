@@ -2055,6 +2055,7 @@ struct SkelPiece {
 std::vector<SkelPiece> skelPieces;
 std::vector<std::string> organNames;  // by organ number - 1 (organs.obj's order)
 std::vector<std::pair<std::string, V3>> skelJoints;
+static V3 skelSocket { 3.05f, 1.55f, 44.15f };  // the middle of his left eye socket in the head's pieces (#socket)
 std::vector<SkelPiece> dogPieces;     // the dogs' own (Gore_SetDog)
 std::vector<std::pair<std::string, V3>> dogJoints;
 
@@ -2665,7 +2666,7 @@ int SkelHead( gore::VoxelBody &vb, const std::vector<V3> &headAt, float minDepth
 	// where a point of the skull goes, as the head faces
 	V3 eyeAt[2], pivot { 0, 0, 0 }, about { 0, 0, 0 };
 	float down = 1;
-	static const V3 socket { 3.05f, 1.55f, 44.15f };        // (skeleton.obj's: the middle of his left eye)
+	const V3 socket = skelSocket;        // (skeleton.obj's: the middle of his left eye)
 	auto Put = [&]( V3 q ) -> V3 {
 		q = q * METRES;
 		if ( !eyes ) {
@@ -2832,7 +2833,9 @@ static int ReadPieces( const char *text, int size, std::vector<SkelPiece> &skelP
 		if ( !line.empty() && line.back() == '\r' ) {
 			line.pop_back();
 		}
-		if ( !line.compare( 0, 3, "#j " ) ) {
+		if ( !line.compare( 0, 8, "#socket " ) && &skelJoints == &::skelJoints ) {
+			sscanf( line.c_str() + 8, "%f %f %f", &skelSocket.x, &skelSocket.y, &skelSocket.z );
+		} else if ( !line.compare( 0, 3, "#j " ) ) {
 			size_t bar = line.find( '|' );
 			V3 j;
 			if ( bar != std::string::npos && sscanf( line.c_str() + bar + 1, "%f %f %f", &j.x, &j.y, &j.z ) == 3 ) {
@@ -2889,6 +2892,7 @@ static int ReadPieces( const char *text, int size, std::vector<SkelPiece> &skelP
 }
 
 int Gore_SetSkeleton( const char *text, int size ) {
+	skelSocket = V3 { 3.05f, 1.55f, 44.15f };
 	skelPieces.clear();
 	organNames.clear();
 	skelJoints.clear();

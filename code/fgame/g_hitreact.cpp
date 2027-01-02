@@ -29,6 +29,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "g_phys.h"
 #include "g_spawn.h"
 #include "game.h"
+#include "g_cure.h"
 
 // timings, from RealRTCW-VR (g_vrextras.c), in ms
 #define HR_STUN_MS    1100 // shot and still on his feet: stunned this long...
@@ -2345,7 +2346,14 @@ void G_HitReact_ClientBegin(gentity_t *ent)
     if (len > 4 && !Q_stricmp(name + len - 4, ".bsp")) {
         name[len -= 4] = 0;
     }
-    if (len >= 2 && name[len - 1] == '1' && (name[len - 2] == 'l' || name[len - 2] == 'L')) {
+    // (a mission's first level: m1l1, or m3l1a where the first is in parts)
+    if (len >= 3 && (name[len - 1] == 'a' || name[len - 1] == 'A') && name[len - 2] == '1'
+        && (name[len - 3] == 'l' || name[len - 3] == 'L')) {
+        len--;
+    }
+    const bool first = len >= 2 && name[len - 1] == '1' && (name[len - 2] == 'l' || name[len - 2] == 'L');
+    G_Cure_MissionStart(name, first);
+    if (first) {
         v = game.Vars()->GetVariable("brutal_warcrimes_from");
         if (!v || Q_stricmp(v->stringValue().c_str(), name)) {
             game.Vars()->SetVariable("brutal_warcrimes", 0);

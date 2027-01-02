@@ -52,6 +52,7 @@ const BrutalOption brutalOptions[] = {
     {"g_prone",              "Prone (Z)",                                         1},
     {"cg_warCrimes",         "War crimes",                                        1},
     {"g_cure",               "Advanced medical system (N)",                       0},
+    {"cg_goreAnatomy",       "Z-Anatomy bones and organs (off: the old ones)",    1},
 };
 const int brutalNumOptions = sizeof(brutalOptions) / sizeof(brutalOptions[0]);
 

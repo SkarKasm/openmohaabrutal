@@ -343,12 +343,22 @@ void CG_BrutalGore_Init(void)
     // bone, skull and jaw included), or without it bone rods and a skull shell
     Gore_SetSkeleton(NULL, 0);
     if (cg_goreSkeleton->integer) {
+        // (Z-Anatomy's, cg_goreAnatomy 1; 0: the Brutally RealRTCW VR skeleton and the old organs)
+        const qboolean za = cgi.Cvar_Get("cg_goreAnatomy", "1", CVAR_ARCHIVE | CVAR_LATCH)->integer != 0;
         void *buf = NULL;
-        long  len = cgi.FS_ReadFile("models/vr_gore/skeleton.obj", &buf, qtrue);
+        long  len = za ? cgi.FS_ReadFile("models/brutalgore/za_skeleton.obj", &buf, qtrue) : 0;
+        qboolean zaIn = len > 0 && buf;
+        if (!zaIn) {
+            if (buf) {
+                cgi.FS_FreeFile(buf);
+            }
+            buf = NULL;
+            len = cgi.FS_ReadFile("models/vr_gore/skeleton.obj", &buf, qtrue);
+        }
         if (len > 0 && buf) {
             int n = Gore_SetSkeleton((const char *)buf, (int)len);
             if (cg_goreDebug->integer) {
-                cgi.Printf("brutal gore: skeleton: %d bones\n", n);
+                cgi.Printf("brutal gore: skeleton: %d bones (%s)\n", n, zaIn ? "Z-Anatomy" : "the old one");
             }
         }
         if (buf) {
@@ -357,7 +367,7 @@ void CG_BrutalGore_Init(void)
         // and the organs round them (zz_brutalgore.pk3)
         buf = NULL;
         len = cgi.Cvar_Get("cg_goreOrgans", "1", CVAR_ARCHIVE | CVAR_LATCH)->integer
-                ? cgi.FS_ReadFile("models/brutalgore/organs.obj", &buf, qtrue)
+                ? cgi.FS_ReadFile(zaIn ? "models/brutalgore/za_organs.obj" : "models/brutalgore/organs.obj", &buf, qtrue)
                 : 0;
         if (len > 0 && buf) {
             int n = Gore_SetOrgans((const char *)buf, (int)len);

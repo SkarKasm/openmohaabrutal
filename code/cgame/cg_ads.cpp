@@ -551,6 +551,16 @@ static void Ads_Kick(refEntity_t *arms, int iTag, vec3_t kickOrigin, vec3_t kick
             kickAxis[i][j] = DotProduct(tag.axis[i], adsRestAxis[j]);
         }
     }
+    // (a fire animation that poses only some of his bones, as the StG 44's, puts the gun's tag far off
+    // where nothing holds it: a kick of two feet is none, and the gun stays at the eye)
+    if (VectorLength(kickOrigin) > 8.0f || kickAxis[0][0] < 0.9f || kickAxis[2][2] < 0.9f) {
+        VectorClear(kickOrigin);
+        AxisClear(kickAxis);
+    }
+    if (cgi.Cvar_Get("cg_adsDebug", "0", 0)->integer > 2) {
+        cgi.Printf("ads kick: anim %d  origin %.2f %.2f %.2f  fwd %.3f %.3f %.3f\n", cg.snap->ps.iViewModelAnim, kickOrigin[0],
+                   kickOrigin[1], kickOrigin[2], kickAxis[0][0], kickAxis[0][1], kickAxis[0][2]);
+    }
 }
 
 /*

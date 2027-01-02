@@ -198,6 +198,42 @@ bool G_Cure_On(void)
     return g_cure->integer != 0 && g_gametype->integer == GT_SINGLE_PLAYER;
 }
 
+static void Cure_Save(void);
+static void Cure_Load(void);
+
+/*
+===============
+G_Cure_MissionStart
+
+A whole mission's first level (Arzew, Omaha...), come to fresh: he starts it with a full kit, once.
+The game's variables (kept in a save, and from level to level) remember which first level last
+gave it, so loading a save of that level doesn't fill it again.
+===============
+*/
+void G_Cure_MissionStart(const char *map, bool first)
+{
+    ScriptVariable *v;
+
+    if (!first || !G_Cure_On()) {
+        return;
+    }
+    v = game.Vars()->GetVariable("brutal_cure_from");
+    if (v && !Q_stricmp(v->stringValue().c_str(), map)) {
+        return;
+    }
+    if (!kit.loaded) {
+        Cure_Load();
+    }
+    for (int i : {S_DRESS_S, S_DRESS_L, S_TOURNIQ, S_IODINE, S_SULFA_P, S_SULFA_T, S_WATER, S_MORPHINE, S_BURN, S_SPLINT,
+                  S_SUTURE, S_PLASMA}) {
+        kit.supplies[i] = cureCap[i];
+    }
+    kit.changed = true;
+    Cure_Save();
+    game.Vars()->SetVariable("brutal_cure_from", map);
+    gi.Printf("cure: a new mission (%s): a full medical kit\n", map);
+}
+
 static int Cure_Part(int location)
 {
     switch (location) {

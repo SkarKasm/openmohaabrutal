@@ -19,6 +19,7 @@ enum {
 };
 
 bool     G_Cure_On(void);
+void     G_Cure_MissionStart(const char *map, bool first); // a new mission: a full kit
 void     G_Cure_Damage(Player *p, float damage, int mod, int location); // Player::ArmorDamage
 void     G_Cure_Think(Player *p);                                       // Player::Think
 void     G_Cure_Pickup(Player *p, int amount);                          // Health::PickupHealth
