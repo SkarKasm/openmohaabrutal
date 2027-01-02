@@ -1621,7 +1621,7 @@ void Plasma(const Site &s, float t, int seed)
     // the bottle held up by the left hand, the tube down to the crook of his arm
     V     up    = {0, 0, 1};
     float raise = Phase(t, 0.0f, 0.15f);
-    V     bot   = s.at + s.out * 7 + up * (-2 + 3 * raise) - caRight * 7;
+    V     bot   = s.at + s.out * 6 + up * (-3.5f + 2 * raise) - caRight * 4.5f;
     V     top   = bot + up * 4.5f;
     float level = 1 - Phase(t, 0.35f, 1.0f) * 0.8f;
     V     stopper = bot - up * 0.6f;
