@@ -94,9 +94,14 @@ const V SKIN = {0.84f, 0.64f, 0.51f}, SLEEVE = {0.35f, 0.34f, 0.21f}, CUFF = {0.
         KHAKI = {0.62f, 0.56f, 0.40f}, IODINE = {0.46f, 0.20f, 0.06f}, POWDER = {0.95f, 0.94f, 0.88f};
 
 // one flat polygon, lit as it faces: shine 0 cloth and skin, up to 1 steel and glass
+bool caNoDraw; // (the hand's own polys, worked out but not drawn: the game's arms are drawn in their place)
+
 void Poly(const V *p, int n, V col, float shine)
 {
     polyVert_t v[8];
+    if (caNoDraw) {
+        return;
+    }
     if (caPolys >= CA_MAX_POLYS || n < 3 || n > 8) {
         return;
     }
@@ -138,6 +143,9 @@ void Quad(V a, V b, V c, V d, V col, float shine = 0)
 void PolyN(const V *p, const V *nn, int n, V col, float shine)
 {
     polyVert_t v[8];
+    if (caNoDraw) {
+        return;
+    }
     if (caPolys >= CA_MAX_POLYS || n < 3 || n > 8) {
         return;
     }
@@ -333,7 +341,35 @@ V WristFor(V g, V fwd, V back, bool left)
     return g - x * GRIP_LOCAL.x - y * GRIP_LOCAL.y - z * GRIP_LOCAL.z;
 }
 
+// each hand the step wants this frame, for the game's own first-person arms to be put there (FpsArms)
+struct HandRec {
+    V     wrist, fwd, back, grip;
+    float curl, pinch, flat;
+    bool  left;
+};
+std::vector<HandRec> caHands;
+bool caOwnHands; // (cg_cureAnimHands 1: the hands made of polys, as in v0.63)
+
+void DrawHandPolys(Hand &h);
+
 void DrawHand(Hand &h)
+{
+    caNoDraw = !caOwnHands;
+    DrawHandPolys(h);
+    caNoDraw = false;
+    HandRec r;
+    r.wrist = h.wrist, r.fwd = h.fwd, r.back = h.back, r.grip = h.grip;
+    r.curl = h.curl, r.pinch = h.pinch, r.flat = h.flat, r.left = h.left;
+    for (auto &o : caHands) {
+        if (o.left == r.left) {
+            o = r; // (one of each: the last wins)
+            return;
+        }
+    }
+    caHands.push_back(r);
+}
+
+void DrawHandPolys(Hand &h)
 {
     V x = Norm(h.fwd), y = Norm(Cross(h.back, x));
     V z = Cross(x, y);
@@ -1244,16 +1280,16 @@ void Tablets(const Site &s, float t, int seed, const refEntity_t *body)
         r.elbow = r.wrist + s.out * 6 + caRight * 4 - V {0, 0, 4};
         DrawHand(r);
     }
-    // the left holds his head up, at the back of it
+    // the left on his chest, below his chin, steadying him
     Hand l;
     l.left  = true;
-    V hold  = s.centre - fwd * (s.radius * 0.9f) - s.side * 1.0f;
-    l.fwd   = Norm(fwd * 0.5f + V {0, 0, 0.7f});
-    l.back  = Norm(fwd * -1.0f);
+    V hold  = s.centre + fwd * (s.radius * 0.8f) + V {0, 0, -6.5f} - caRight * 2.5f;
+    l.fwd   = Norm(caRight * 0.75f + V {0, 0, 0.35f} - fwd * 0.2f);
+    l.back  = Norm(fwd);
     l.back  = Norm(l.back - l.fwd * Dot(l.back, l.fwd));
-    l.wrist = hold - l.fwd * (3.5f * HS) - fwd * (0.8f * HS);
-    l.curl  = 0.3f;
-    l.elbow = l.wrist - V {0, 0, 6} - caRight * 5 + s.out * 4;
+    l.wrist = hold - l.fwd * 3.0f + fwd * 0.6f;
+    l.curl  = 0.25f;
+    l.flat  = 0.5f;
     DrawHand(l);
     (void)seed;
 }
@@ -1314,6 +1350,372 @@ void Plasma(const Site &s, float t, int seed)
     (void)seed;
 }
 
+
+// ----------------------------------------------------------------------------- the game's own arms
+// The first-person arms you see holding your weapons (your player model's _fps one), posed here: each arm
+// reaching where the step put its hand (two bones, the elbow out and down), the hand turned as the step
+// has it, its fingers between the game's open hand (unarmed) and its grip on a rifle by how far they curl.
+struct M3 {
+    float m[9]; // (by rows, as the pose has it)
+};
+M3 MGet(const float *b)
+{
+    M3 r;
+    memcpy(r.m, b, sizeof(r.m));
+    return r;
+}
+M3 MMul(const M3 &a, const M3 &b)
+{
+    M3 r;
+    for (int i = 0; i < 3; i++) {
+        for (int j = 0; j < 3; j++) {
+            r.m[i * 3 + j] = a.m[i * 3] * b.m[j] + a.m[i * 3 + 1] * b.m[3 + j] + a.m[i * 3 + 2] * b.m[6 + j];
+        }
+    }
+    return r;
+}
+M3 MT(const M3 &a)
+{
+    M3 r;
+    for (int i = 0; i < 3; i++) {
+        for (int j = 0; j < 3; j++) {
+            r.m[i * 3 + j] = a.m[j * 3 + i];
+        }
+    }
+    return r;
+}
+V MV(const M3 &a, V v)
+{
+    return {a.m[0] * v.x + a.m[1] * v.y + a.m[2] * v.z, a.m[3] * v.x + a.m[4] * v.y + a.m[5] * v.z,
+            a.m[6] * v.x + a.m[7] * v.y + a.m[8] * v.z};
+}
+// columns x, y, z
+M3 MCols(V x, V y, V z)
+{
+    M3 r = {{x.x, y.x, z.x, x.y, y.y, z.y, x.z, y.z, z.z}};
+    return r;
+}
+// the turn taking a onto b, the least one
+M3 MFromTo(V a, V b)
+{
+    a = Norm(a), b = Norm(b);
+    V     k = Cross(a, b);
+    float sn = Len(k), c = Dot(a, b);
+    if (sn < 1e-6f) {
+        M3 id = {{1, 0, 0, 0, 1, 0, 0, 0, 1}};
+        if (c > 0) {
+            return id;
+        }
+        V e1, e2;
+        Across(a, e1, e2);
+        k = e1, sn = 0, c = -1;
+    } else {
+        k = k * (1.0f / sn);
+    }
+    const float t = 1 - c;
+    M3          r = {{c + k.x * k.x * t, k.x * k.y * t - k.z * sn, k.x * k.z * t + k.y * sn, k.y * k.x * t + k.z * sn,
+                      c + k.y * k.y * t, k.y * k.z * t - k.x * sn, k.z * k.x * t - k.y * sn, k.z * k.y * t + k.x * sn,
+                      c + k.z * k.z * t}};
+    return r;
+}
+M3 MOrtho(M3 a)
+{
+    V x = Norm(V {a.m[0], a.m[3], a.m[6]}), y = V {a.m[1], a.m[4], a.m[7]};
+    y   = Norm(y - x * Dot(x, y));
+    return MCols(x, y, Cross(x, y));
+}
+V    PT(const float *b) { return {b[9], b[10], b[11]}; }
+void PSet(float *b, const M3 &m, V t)
+{
+    memcpy(b, m.m, sizeof(m.m));
+    b[9] = t.x, b[10] = t.y, b[11] = t.z;
+}
+
+struct FpsSide {
+    int ua = -1, fa = -1, hand = -1, tag = -1;
+    int fing[15];  // Finger0, 01, 02, 1, 11, 12 ... 4, 41, 42 (-1: none)
+};
+
+void FpsArms(V camW)
+{
+    enum { MAXB = 128 };
+    static dtiki_t   *was;
+    static int        nb, parents[MAXB];
+    static char       names[MAXB * 32];
+    static FpsSide    side[2];
+    static int        animOpen, animGrip;
+    static float      A[MAXB * 12], G[MAXB * 12], P[MAXB * 12];
+    static qhandle_t  own;
+    dtiki_t          *tiki = cg.pPlayerFPSModel;
+    qhandle_t         hModel = cg.hPlayerFPSModelHandle;
+
+    if (!tiki || !hModel) {
+        if (!own) {
+            own = cgi.R_RegisterModel("models/player/american_army_fps.tik");
+        }
+        hModel = own;
+        tiki   = own ? cgi.R_Model_GetHandle(own) : NULL;
+    }
+    if (!tiki || caHands.empty()) {
+        return;
+    }
+    if (tiki != was) {
+        was = tiki;
+        nb  = cgi.TIKI_GetSkeleton(tiki, ENTITYNUM_NONE, 1.0f, MAXB, parents, names, 32, NULL);
+        for (int k = 0; k < 2; k++) {
+            const char *sd = k ? "L" : "R";
+            side[k]        = FpsSide();
+            for (int f = 0; f < 15; f++) {
+                side[k].fing[f] = -1;
+            }
+            for (int i = 0; i < nb; i++) {
+                const char *nm = names + i * 32;
+                char        want[40];
+                if (!Q_stricmp(nm, va("Bip01 %s UpperArm", sd))) {
+                    side[k].ua = i;
+                } else if (!Q_stricmp(nm, va("Bip01 %s Forearm", sd))) {
+                    side[k].fa = i;
+                } else if (!Q_stricmp(nm, va("Bip01 %s Hand", sd))) {
+                    side[k].hand = i;
+                } else if (!Q_stricmp(nm, k ? "tag_weapon_left" : "tag_weapon_right")) {
+                    side[k].tag = i;
+                }
+                for (int f = 0; f < 5; f++) {
+                    for (int j = 0; j < 3; j++) {
+                        Com_sprintf(want, sizeof(want), j ? "Bip01 %s Finger%d%d" : "Bip01 %s Finger%d", sd, f, j);
+                        if (!Q_stricmp(nm, want)) {
+                            side[k].fing[f * 3 + j] = i;
+                        }
+                    }
+                }
+            }
+        }
+        if (cgi.Cvar_Get("cg_cureAnimDebug", "0", 0)->integer) {
+            for (int i = 0; i < nb; i++) {
+                cgi.Printf("cureanim fps bone %d %s parent %d\n", i, names + i * 32, parents[i]);
+            }
+        }
+        animOpen = cgi.Anim_NumForName(tiki, "unarmed_idle");
+        animGrip = cgi.Anim_NumForName(tiki, "garand_idle1");
+    }
+    if (nb <= 0 || nb > MAXB || side[0].hand < 0 || side[1].hand < 0 || side[0].ua < 0 || side[1].ua < 0) {
+        return;
+    }
+    refEntity_t e;
+    memset(&e, 0, sizeof(e));
+    e.hModel       = hModel;
+    e.tiki         = tiki;
+    e.scale        = 1;
+    e.entityNumber = ENTITYNUM_NONE;
+    e.actionWeight = 1;
+    e.frameInfo[0].weight = 1;
+    e.frameInfo[0].index  = animOpen >= 0 ? animOpen : 0;
+    if (cgi.Gore_GetPose(&e, A, MAXB) != nb) {
+        return;
+    }
+    e.frameInfo[0].index = animGrip >= 0 ? animGrip : e.frameInfo[0].index;
+    if (cgi.Gore_GetPose(&e, G, MAXB) != nb) {
+        return;
+    }
+    e.frameInfo[0].index = animOpen >= 0 ? animOpen : 0;
+    memcpy(P, A, sizeof(float) * 12 * nb);
+
+    // where he is: facing the way you look, his shoulders short of the hands and below
+    const V   at = caPivot, fwd = Norm(at - camW);
+    const V   right = Norm(caRight - fwd * Dot(caRight, fwd)), up = Cross(right, fwd);
+    const float s  = tiki->load_scale > 0 ? tiki->load_scale : 0.52f;
+    V         ax[3] = {fwd, right * -1.0f, up};
+    const V   lo    = FromVec(tiki->load_origin);
+    auto      ToModel = [&](V w, V o) {
+        V d = w - o;
+        return V {Dot(d, ax[0]) / s - lo.x, Dot(d, ax[1]) / s - lo.y, Dot(d, ax[2]) / s - lo.z};
+    };
+    auto DirModel = [&](V d) { return V {Dot(d, ax[0]), Dot(d, ax[1]), Dot(d, ax[2])}; };
+    const float reach = (Len(PT(A + side[0].fa * 12) - PT(A + side[0].ua * 12)) + Len(PT(A + side[0].hand * 12) - PT(A + side[0].fa * 12))) * s;
+    V mid = {0, 0, 0};
+    for (const HandRec &h : caHands) {
+        mid = mid + (caPivot + (h.wrist - caPivot) * caPS);
+    }
+    mid = mid * (1.0f / caHands.size());
+    V Sm = (PT(A + side[0].ua * 12) + PT(A + side[1].ua * 12)) * 0.5f, Sw = mid - fwd * (0.45f * reach) - up * (0.62f * reach);
+    if (Dot(Sw - camW, fwd) < 6.0f) {
+        Sw = Sw + fwd * (6.0f - Dot(Sw - camW, fwd));
+    }
+    V O = Sw - (ax[0] * (Sm.x + lo.x) + ax[1] * (Sm.y + lo.y) + ax[2] * (Sm.z + lo.z)) * s;
+    VectorSet(e.origin, O.x, O.y, O.z);
+    for (int k = 0; k < 3; k++) {
+        VectorSet(e.axis[k], ax[k].x, ax[k].y, ax[k].z);
+    }
+
+    for (int k = 0; k < 2; k++) {
+        const FpsSide &sd   = side[k];
+        const bool     left = k == 1;
+        const HandRec *h    = NULL;
+        for (const HandRec &o : caHands) {
+            if (o.left == left) {
+                h = &o;
+            }
+        }
+        const M3 hA = MGet(A + sd.hand * 12), hG = MGet(G + sd.hand * 12);
+        const V  hAt = PT(A + sd.hand * 12), hGt = PT(G + sd.hand * 12);
+        // the hand's own frame as the game has it: fingers, the thumb's side, its back
+        V        f2 = sd.fing[6] >= 0 ? PT(A + sd.fing[6] * 12) : hAt + MV(hA, V {1, 0, 0});
+        V        f1 = sd.fing[3] >= 0 ? PT(A + sd.fing[3] * 12) : hAt, f4 = sd.fing[12] >= 0 ? PT(A + sd.fing[12] * 12) : hAt;
+        V        mx = Norm(f2 - hAt), th = f1 - f4;
+        th          = Norm(th - mx * Dot(th, mx));
+        V   mb      = left ? Cross(th, mx) : Cross(mx, th);
+        M3  Bm      = MCols(mx, mb, Cross(mx, mb));
+        // its fingers: from open to the grip, in the hand's own frame
+        float grip  = h ? Clamp01(Q_max(h->curl * 1.1f, h->pinch * 0.85f) * (1 - h->flat)) : 0.3f;
+        M3  Hn;
+        V   W;
+        if (h) {
+            V tx = Norm(DirModel(h->fwd)), tb = DirModel(h->back);
+            tb   = Norm(tb - tx * Dot(tb, tx));
+            M3 Bt = MCols(tx, tb, Cross(tx, tb));
+            Hn    = MOrtho(MMul(MMul(Bt, MT(Bm)), hA));
+        } else {
+            Hn = hA;
+        }
+        // (the fingers set first, with the hand where it is in the open pose, so as to know where its pinch is)
+        float *hb = P + sd.hand * 12;
+        PSet(hb, Hn, hAt);
+        for (int i = 0; i < nb; i++) {
+            bool mine = i == sd.tag;
+            for (int f = 0; f < 15; f++) {
+                mine |= sd.fing[f] == i;
+            }
+            if (!mine || parents[i] < 0) {
+                continue;
+            }
+            const int p  = parents[i];
+            // (its place on its parent, in the open pose and in the grip, blended)
+            M3  pA = MGet(A + p * 12), pG = MGet(G + p * 12);
+            M3  lA = MMul(MT(pA), MGet(A + i * 12)), lG = MMul(MT(pG), MGet(G + i * 12));
+            V   tA = MV(MT(pA), PT(A + i * 12) - PT(A + p * 12)), tG = MV(MT(pG), PT(G + i * 12) - PT(G + p * 12));
+            M3  l;
+            for (int q = 0; q < 9; q++) {
+                l.m[q] = lA.m[q] + (lG.m[q] - lA.m[q]) * grip;
+            }
+            l        = MOrtho(l);
+            V   t    = tA + (tG - tA) * grip;
+            M3  pn   = MGet(P + p * 12);
+            PSet(P + i * 12, MMul(pn, l), PT(P + p * 12) + MV(pn, t));
+        }
+        (void)hG, (void)hGt;
+        if (h) {
+            // the pinch (between thumb tip and the forefinger's) where the step holds its tool, or the wrist
+            V thumb = sd.fing[2] >= 0 ? PT(P + sd.fing[2] * 12) : hAt, index = sd.fing[5] >= 0 ? PT(P + sd.fing[5] * 12) : hAt;
+            V pinch = (thumb + index) * 0.5f;
+            V gW = caPivot + (h->grip - caPivot) * caPS, wW = caPivot + (h->wrist - caPivot) * caPS;
+            if (h->pinch > 0.3f) {
+                W = ToModel(gW, O) - (pinch - hAt);
+            } else {
+                W = ToModel(wW, O);
+            }
+        } else {
+            // (no hand wanted this side: the arm down, out of the picture)
+            W = PT(A + sd.ua * 12) + DirModel(up * -0.9f + fwd * 0.3f) * (reach / s * 0.9f);
+        }
+        // the arm to it: upper arm and forearm, the elbow out to its side and down
+        const V   U = PT(A + sd.ua * 12), F = PT(A + sd.fa * 12);
+        const float L1 = Len(F - U), L2 = Len(hAt - F);
+        V         d  = W - U;
+        float     dist = Q_max(0.5f, Q_min(Len(d), (L1 + L2) * 0.995f));
+        V         dir  = Norm(d);
+        W              = U + dir * dist;
+        V         pole = DirModel(up * -0.65f + right * (left ? -0.75f : 0.75f));
+        pole           = Norm(pole - dir * Dot(pole, dir));
+        float     a    = (L1 * L1 - L2 * L2 + dist * dist) / (2 * dist);
+        V         E    = U + dir * a + pole * sqrtf(Q_max(0.0f, L1 * L1 - a * a));
+        M3        R1   = MFromTo(F - U, E - U);
+        M3        uR   = MMul(R1, MGet(A + sd.ua * 12));
+        PSet(P + sd.ua * 12, uR, U);
+        M3        R2   = MFromTo(MV(R1, hAt - F), W - E);
+        PSet(P + sd.fa * 12, MMul(MMul(R2, R1), MGet(A + sd.fa * 12)), E);
+        // and the hand and all it carries moved to the wrist's new place
+        V   shift = W - hAt;
+        for (int i = 0; i < nb; i++) {
+            bool mine = i == sd.hand || i == sd.tag;
+            for (int f = 0; f < 15; f++) {
+                mine |= sd.fing[f] == i;
+            }
+            if (mine) {
+                P[i * 12 + 9] += shift.x, P[i * 12 + 10] += shift.y, P[i * 12 + 11] += shift.z;
+            }
+        }
+    }
+    // (every other bone of his arms, the twist bones among them, carried along with its parent as it is in
+    // the open pose: else the skin on them stays where the arms were)
+    {
+        static bool moved[MAXB];
+        memset(moved, 0, sizeof(moved));
+        for (int k = 0; k < 2; k++) {
+            const FpsSide &sd = side[k];
+            moved[sd.ua] = moved[sd.fa] = moved[sd.hand] = true;
+            if (sd.tag >= 0) {
+                moved[sd.tag] = true;
+            }
+            for (int f = 0; f < 15; f++) {
+                if (sd.fing[f] >= 0) {
+                    moved[sd.fing[f]] = true;
+                }
+            }
+        }
+        static bool follow[MAXB];
+        memcpy(follow, moved, sizeof(follow));
+        // (his helper bones go by what they help: the shoulder and elbow by the upper arm, the wrist by the
+        //  hand, whatever their parent, as they come off the clavicle too)
+        for (int i = 0; i < nb; i++) {
+            const char *nm = names + i * 32;
+            if (Q_stricmpn(nm, "helper", 6)) {
+                continue;
+            }
+            const char *w  = nm + 6;
+            while (*w == ' ') {
+                w++;
+            }
+            int k = -1;
+            for (int q = parents[i]; q >= 0 && q < nb && k < 0; q = parents[q]) {
+                for (int j = 0; j < 2; j++) {
+                    if (q == side[j].hand || q == side[j].fa || q == side[j].ua || q == parents[side[j].ua]) {
+                        k = j;
+                    }
+                }
+            }
+            if (k < 0) {
+                continue;
+            }
+            const int ref = Q_stristr(w, "wrist") ? side[k].hand : side[k].ua;
+            if (ref < 0) {
+                continue;
+            }
+            M3 rA = MGet(A + ref * 12), rn = MGet(P + ref * 12);
+            M3 l  = MMul(MT(rA), MGet(A + i * 12));
+            V  t  = MV(MT(rA), PT(A + i * 12) - PT(A + ref * 12));
+            PSet(P + i * 12, MMul(rn, l), PT(P + ref * 12) + MV(rn, t));
+            moved[i] = follow[i] = true;
+        }
+        for (int i = 0; i < nb; i++) {
+            const int p = parents[i];
+            if (moved[i] || p < 0 || p >= nb || !follow[p]) {
+                continue;
+            }
+            M3 pA = MGet(A + p * 12), pn = MGet(P + p * 12);
+            M3 l  = MMul(MT(pA), MGet(A + i * 12));
+            V  t  = MV(MT(pA), PT(A + i * 12) - PT(A + p * 12));
+            PSet(P + i * 12, MMul(pn, l), PT(P + p * 12) + MV(pn, t));
+            follow[i] = true;
+        }
+    }
+    e.goreBones = P;
+    int gs      = cgi.Surface_NameToNum(tiki, "garandhand");
+    if (gs >= 0 && gs < MAX_MODEL_SURFACES) {
+        e.surfaces[gs] |= MDL_SURFACE_NODRAW;
+    }
+    cgi.R_AddRefEntityToScene(&e, ENTITYNUM_NONE);
+}
+
 } // namespace
 
 /*
@@ -1324,6 +1726,21 @@ Where the menu's camera goes for a step: close up on where it's done, facing it 
 whole man and that). qfalse: nowhere to go.
 =================
 */
+namespace {
+// where the camera ends up for a step, closed in on the spot
+V NearEye(const Site &s, V cam, int step)
+{
+    V look = s.at + s.out * 0.5f;
+    if (step == 11) {
+        look = look + V {0, 0, 7};
+    } else if (step == 10) {
+        look = look + V {0, 0, -1.5f};
+    }
+    V right = Norm(Cross(V {0, 0, 1}, Norm(s.at - cam)) * -1.0f);
+    return look + Norm(s.out * 1.0f + V {0, 0, 0.3f} + right * 0.2f) * (step == 11 ? 64.0f : 48.0f);
+}
+} // namespace
+
 qboolean CG_CureAnim_View(const refEntity_t *body, int part, int step, const vec3_t camera, float zoom, vec3_t org, vec3_t axis[3])
 {
     Site s;
@@ -1345,8 +1762,7 @@ qboolean CG_CureAnim_View(const refEntity_t *body, int part, int step, const vec
     } else if (step == 10) {
         look = look + V {0, 0, -1.5f};
     }
-    V right = Norm(Cross(V {0, 0, 1}, Norm(s.at - cam)) * -1.0f);
-    V near  = look + Norm(s.out * 1.0f + V {0, 0, 0.3f} + right * 0.2f) * (step == 11 ? 64.0f : 48.0f);
+    V near  = NearEye(s, cam, step);
     V eye  = Lerp(cam, near, Smooth(zoom));
     V whole = {cam.x - 1, cam.y, cam.z};        // (as the menu looks: along -x)
     V fwd  = Norm(Lerp(Norm(whole - cam), Norm(look - eye), Smooth(zoom)));
@@ -1385,6 +1801,7 @@ void CG_CureAnim_Add(const refEntity_t *body, int part, int step, float t, float
     if (!FindSite(body, part, cam, s)) {
         return;
     }
+    const V near = NearEye(s, cam, step);
     // (the scene's own size: hands, tools, wounds as big beside him as they'd be)
     caPS    = 1.6f;
     caPivot = s.at;
@@ -1398,6 +1815,8 @@ void CG_CureAnim_Add(const refEntity_t *body, int part, int step, float t, float
     caUp    = Norm(Cross(caRight, Norm(s.at - cam)));
     caPolys = 0;
     caSite  = &s;
+    caHands.clear();
+    caOwnHands = cgi.Cvar_Get("cg_cureAnimHands", "0", CVAR_ARCHIVE)->integer != 0;
     t       = Clamp01(t);
     (void)secs;
     switch (step) {
@@ -1438,4 +1857,7 @@ void CG_CureAnim_Add(const refEntity_t *body, int part, int step, float t, float
         break;
     }
     caSite = nullptr;
+    if (!caOwnHands) {
+        FpsArms(near);
+    }
 }
