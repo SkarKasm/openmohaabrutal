@@ -1518,7 +1518,9 @@ void FpsArms(V camW)
         return;
     }
     e.frameInfo[0].index = animOpen >= 0 ? animOpen : 0;
-    memcpy(P, A, sizeof(float) * 12 * nb);
+    // (the arms from the rifle pose, where they are in sight as the game made them to be seen, the seams of the
+    //  sleeves underneath: the open hand's pose only for the fingers)
+    memcpy(P, G, sizeof(float) * 12 * nb);
 
     // where he is: facing the way you look, his shoulders short of the hands and below
     const V   at = caPivot, fwd = Norm(at - camW);
@@ -1531,13 +1533,13 @@ void FpsArms(V camW)
         return V {Dot(d, ax[0]) / s - lo.x, Dot(d, ax[1]) / s - lo.y, Dot(d, ax[2]) / s - lo.z};
     };
     auto DirModel = [&](V d) { return V {Dot(d, ax[0]), Dot(d, ax[1]), Dot(d, ax[2])}; };
-    const float reach = (Len(PT(A + side[0].fa * 12) - PT(A + side[0].ua * 12)) + Len(PT(A + side[0].hand * 12) - PT(A + side[0].fa * 12))) * s;
+    const float reach = (Len(PT(G + side[0].fa * 12) - PT(G + side[0].ua * 12)) + Len(PT(G + side[0].hand * 12) - PT(G + side[0].fa * 12))) * s;
     V mid = {0, 0, 0};
     for (const HandRec &h : caHands) {
         mid = mid + (caPivot + (h.wrist - caPivot) * caPS);
     }
     mid = mid * (1.0f / caHands.size());
-    V Sm = (PT(A + side[0].ua * 12) + PT(A + side[1].ua * 12)) * 0.5f, Sw = mid - fwd * (0.45f * reach) - up * (0.62f * reach);
+    V Sm = (PT(G + side[0].ua * 12) + PT(G + side[1].ua * 12)) * 0.5f, Sw = mid - fwd * (0.18f * reach) - up * (0.9f * reach);
     if (Dot(Sw - camW, fwd) < 6.0f) {
         Sw = Sw + fwd * (6.0f - Dot(Sw - camW, fwd));
     }
@@ -1602,7 +1604,6 @@ void FpsArms(V camW)
             M3  pn   = MGet(P + p * 12);
             PSet(P + i * 12, MMul(pn, l), PT(P + p * 12) + MV(pn, t));
         }
-        (void)hG, (void)hGt;
         if (h) {
             // the pinch (between thumb tip and the forefinger's) where the step holds its tool, or the wrist
             V thumb = sd.fing[2] >= 0 ? PT(P + sd.fing[2] * 12) : hAt, index = sd.fing[5] >= 0 ? PT(P + sd.fing[5] * 12) : hAt;
@@ -1615,24 +1616,27 @@ void FpsArms(V camW)
             }
         } else {
             // (no hand wanted this side: the arm down, out of the picture)
-            W = PT(A + sd.ua * 12) + DirModel(up * -0.9f + fwd * 0.3f) * (reach / s * 0.9f);
+            W = PT(G + sd.ua * 12) + DirModel(up * -0.9f + fwd * 0.3f) * (reach / s * 0.9f);
         }
-        // the arm to it: upper arm and forearm, the elbow out to its side and down
-        const V   U = PT(A + sd.ua * 12), F = PT(A + sd.fa * 12);
-        const float L1 = Len(F - U), L2 = Len(hAt - F);
-        V         d  = W - U;
-        float     dist = Q_max(0.5f, Q_min(Len(d), (L1 + L2) * 0.995f));
-        V         dir  = Norm(d);
-        W              = U + dir * dist;
-        V         pole = DirModel(up * -0.65f + right * (left ? -0.75f : 0.75f));
-        pole           = Norm(pole - dir * Dot(pole, dir));
-        float     a    = (L1 * L1 - L2 * L2 + dist * dist) / (2 * dist);
-        V         E    = U + dir * a + pole * sqrtf(Q_max(0.0f, L1 * L1 - a * a));
-        M3        R1   = MFromTo(F - U, E - U);
-        M3        uR   = MMul(R1, MGet(A + sd.ua * 12));
+        // the arm to it, as your own arms come into the picture from below: the forearm back from the wrist,
+        // down and toward you, the elbow below the picture, the upper arm on from there out of sight (its
+        // shoulder where that leaves it: the sleeve's shoulder end, never drawn to be seen, is never in view)
+        const V     U0 = PT(G + sd.ua * 12), F = PT(G + sd.fa * 12);
+        const float L1 = Len(F - U0), L2 = Len(hGt - F);
+        const V     out = right * (left ? -1.0f : 1.0f);
+        // (back along the hand, as a wrist bends only so far, and down toward you)
+        V           back = h ? Norm(h->fwd * -1.0f) : V {0, 0, 0};
+        V           fdir = Norm(DirModel(Norm(up * -0.78f - fwd * 0.42f + out * 0.32f) * 0.55f + back * 0.6f));
+        V           udir = Norm(DirModel(up * -0.5f - fwd * 0.72f + out * 0.3f));
+        if (!h) {
+            fdir = Norm(DirModel(up * -0.9f - fwd * 0.3f + out * 0.2f)), udir = fdir;
+        }
+        const V E = W + fdir * L2, U = E + udir * L1;
+        M3      R1 = MFromTo(F - U0, E - U);
+        M3      uR = MMul(R1, MGet(G + sd.ua * 12));
         PSet(P + sd.ua * 12, uR, U);
-        M3        R2   = MFromTo(MV(R1, hAt - F), W - E);
-        PSet(P + sd.fa * 12, MMul(MMul(R2, R1), MGet(A + sd.fa * 12)), E);
+        M3 R2 = MFromTo(MV(R1, hGt - F), W - E);
+        PSet(P + sd.fa * 12, MMul(MMul(R2, R1), MGet(G + sd.fa * 12)), E);
         // and the hand and all it carries moved to the wrist's new place
         V   shift = W - hAt;
         for (int i = 0; i < nb; i++) {
@@ -1690,9 +1694,11 @@ void FpsArms(V camW)
             if (ref < 0) {
                 continue;
             }
-            M3 rA = MGet(A + ref * 12), rn = MGet(P + ref * 12);
-            M3 l  = MMul(MT(rA), MGet(A + i * 12));
-            V  t  = MV(MT(rA), PT(A + i * 12) - PT(A + ref * 12));
+            // (the hand's own base is the open pose's, the upper arm's the rifle's)
+            const float *B0 = ref == side[k].hand ? A : G;
+            M3 rA = MGet(B0 + ref * 12), rn = MGet(P + ref * 12);
+            M3 l  = MMul(MT(rA), MGet(B0 + i * 12));
+            V  t  = MV(MT(rA), PT(B0 + i * 12) - PT(B0 + ref * 12));
             PSet(P + i * 12, MMul(rn, l), PT(P + ref * 12) + MV(rn, t));
             moved[i] = follow[i] = true;
         }
@@ -1701,9 +1707,9 @@ void FpsArms(V camW)
             if (moved[i] || p < 0 || p >= nb || !follow[p]) {
                 continue;
             }
-            M3 pA = MGet(A + p * 12), pn = MGet(P + p * 12);
-            M3 l  = MMul(MT(pA), MGet(A + i * 12));
-            V  t  = MV(MT(pA), PT(A + i * 12) - PT(A + p * 12));
+            M3 pA = MGet(G + p * 12), pn = MGet(P + p * 12);
+            M3 l  = MMul(MT(pA), MGet(G + i * 12));
+            V  t  = MV(MT(pA), PT(G + i * 12) - PT(G + p * 12));
             PSet(P + i * 12, MMul(pn, l), PT(P + p * 12) + MV(pn, t));
             follow[i] = true;
         }
